@@ -39,9 +39,10 @@ router.post("/login", signInLimit, handle((req) => auth.login(req.body)));
 router.post("/verify-email", codeLimit, handle((req) => auth.verifyEmail(req.body)));
 router.post("/verify-email/resend", emailLimit, handle((req) => auth.resendVerification(req.body)));
 
+// Forgotten password, three steps: email a code -> verify it -> set the new password.
+// Calling /forgot-password again is how "Resend code" works (60 s cooldown, 5 per hour).
 router.post("/forgot-password", emailLimit, handle((req) => auth.forgotPassword(req.body)));
-// The reset token goes in the body, not the URL, so it doesn't end up in access logs.
-router.post("/reset-password/check", codeLimit, handle((req) => auth.checkResetLink(req.body)));
+router.post("/reset-password/verify", codeLimit, handle((req) => auth.verifyResetCode(req.body)));
 router.post("/reset-password", codeLimit, handle((req) => auth.resetPassword(req.body)));
 
 // ── Signed-in account ─────────────────────────────────────────────────────

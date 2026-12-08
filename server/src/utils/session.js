@@ -16,7 +16,9 @@ export function createSessionToken(user) {
 export function readSessionToken(token) {
   if (!token) return null;
   try {
-    return jwt.verify(token, config.jwt.secret);
+    const payload = jwt.verify(token, config.jwt.secret);
+    // Other signed tokens (e.g. password-reset tickets) have a "typ"; they are never sessions.
+    return payload.typ || !Number.isInteger(payload.id) ? null : payload;
   } catch {
     return null;
   }

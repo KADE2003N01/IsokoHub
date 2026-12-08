@@ -50,9 +50,8 @@ export function sendVerificationCode(user, code) {
   return send(user, message, "verify-email");
 }
 
-export function sendPasswordReset(user, token) {
-  const link = `${config.clientUrl}/reset-password?token=${encodeURIComponent(token)}`;
-  const message = templates.passwordResetTemplate({ name: user.name, link, minutes: config.expiry.resetLinkMinutes });
+export function sendPasswordResetCode(user, code) {
+  const message = templates.passwordResetTemplate({ name: user.name, code, minutes: config.expiry.resetCodeMinutes });
   return send(user, message, "password-reset");
 }
 

@@ -30,12 +30,20 @@ function durationMinutes(name, fallback) {
   return value;
 }
 
-const clientUrl = optional("CLIENT_URL", "http://localhost:5173").replace(/\/$/, "");
+// CLIENT_URL may list several frontend addresses separated by commas, e.g.
+// "https://isokohub.onrender.com,http://localhost:5173". All of them may call the API (CORS);
+// the FIRST one is used to build links in emails and the page Google returns to.
+const clientUrls = optional("CLIENT_URL", "http://localhost:5173")
+  .split(",")
+  .map((url) => url.trim().replace(/\/$/, ""))
+  .filter(Boolean);
+const clientUrl = clientUrls[0];
 
 export const config = {
   isProduction,
   port: Number(optional("PORT", "3001")),
   clientUrl,
+  clientUrls,
   databaseUrl: required("DATABASE_URL"),
 
   jwt: {
@@ -47,7 +55,8 @@ export const config = {
   expiry: {
     // The 6-digit email code (the OTP) used to confirm an email address.
     verifyCodeMinutes: durationMinutes("EMAIL_VERIFICATION_EXPIRES_IN", "15m"),
-    resetLinkMinutes: durationMinutes("PASSWORD_RESET_EXPIRES_IN", "30m"),
+    // The 6-digit code emailed for a password reset.
+    resetCodeMinutes: durationMinutes("PASSWORD_RESET_EXPIRES_IN", "10m"),
   },
 
   brevo: {
@@ -60,7 +69,7 @@ export const config = {
     clientId: optional("GOOGLE_CLIENT_ID"),
     clientSecret: optional("GOOGLE_CLIENT_SECRET"),
     // Must exactly match an "Authorized redirect URI" in Google Cloud Console.
-    callbackUrl: optional("GOOGLE_CALLBACK_URL", "http://localhost:5173/api/v1/auth/google/callback"),
+    callbackUrl: optional("GOOGLE_CALLBACK_URL", "http://localhost:3001/api/v1/auth/google/callback"),
   },
 };
 
@@ -84,7 +93,7 @@ if (Boolean(google.clientId) !== Boolean(google.clientSecret)) {
 // Not fatal (the rest of the app works), but Google would redirect to a page that doesn't exist.
 const CALLBACK_PATH = "/api/v1/auth/google/callback";
 if (config.google.enabled && !config.google.callbackUrl.endsWith(CALLBACK_PATH)) {
-  console.warn(`Warning: GOOGLE_CALLBACK_URL should end with ${CALLBACK_PATH} (local: http://localhost:5173${CALLBACK_PATH}). Google sign-in will fail until it does.`);
+  console.warn(`Warning: GOOGLE_CALLBACK_URL should end with ${CALLBACK_PATH} (local: http://localhost:3001${CALLBACK_PATH}). Google sign-in will fail until it does.`);
 }
 
 if (isProduction && config.jwt.secret.length < 32) {

@@ -24,7 +24,7 @@ const port = config.port;
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 // Only the frontend origin may call the API from a browser. Auth uses a Bearer header, not cookies.
-app.use(cors({ origin: config.clientUrl }));
+app.use(cors({ origin: config.clientUrls }));
 app.use(express.json({ limit: "1mb" }));
 app.use(sanitizeBody);
 

@@ -1,11 +1,16 @@
-// One-time secrets sent by email, stored in the AuthToken table:
-//   VERIFY_EMAIL    6-digit code, short-lived, max 5 wrong guesses
-//   RESET_PASSWORD  long random link token, short-lived
-// Only an HMAC of each secret is stored, so a database leak does not reveal usable codes.
-// A new secret cancels the older unused ones of the same purpose, and each works once.
+// One-time 6-digit codes sent by email, stored in the AuthToken table:
+//   VERIFY_EMAIL    confirms the email address after sign-up
+//   RESET_PASSWORD  proves inbox ownership before a password reset
+// Only an HMAC of each code is stored. A new code cancels older unused ones of the same
+// purpose; each code works once, expires, and allows MAX_CODE_ATTEMPTS wrong guesses.
+//
+// After a correct RESET_PASSWORD code, the user gets a short-lived "reset ticket"
+// (a signed token) that authorises exactly one password change. It carries the user's
+// token_version, and the password change bumps that number, so a ticket cannot be reused.
 import crypto from "node:crypto";
 import prisma from "../utils/prisma.js";
 import { AppError } from "../utils/errors.js";
+import jwt from "jsonwebtoken";
 import { config } from "../config/env.js";
 
 const MAX_CODE_ATTEMPTS = 5;
@@ -55,78 +60,74 @@ async function storeNewSecret(userId, purpose, secret, minutes) {
   ]);
 }
 
-// ── Email verification codes ──────────────────────────────────────────────
+// ── Codes (shared by both purposes) ──────────────────────────────────────
 
-/** Creates a fresh 6-digit code. Throws 429 if the user asked too recently or too often. */
-export async function createVerificationCode(userId) {
-  const wait = await secondsUntilNextSend(userId, "VERIFY_EMAIL");
+/** Creates a fresh 6-digit code. Throws 429 (RESEND_TOO_SOON) if asked too recently or too often. */
+export async function createCode(userId, purpose) {
+  const wait = await secondsUntilNextSend(userId, purpose);
   if (wait) throw new AppError(`Please wait ${wait} seconds before asking for another code.`, 429, "RESEND_TOO_SOON");
+  // crypto.randomInt is cryptographically secure (unlike Math.random).
   const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
-  await storeNewSecret(userId, "VERIFY_EMAIL", code, config.expiry.verifyCodeMinutes);
+  const minutes = purpose === "VERIFY_EMAIL" ? config.expiry.verifyCodeMinutes : config.expiry.resetCodeMinutes;
+  await storeNewSecret(userId, purpose, code, minutes);
   return code;
 }
 
 /**
- * Uses the user's newest verification code. On success the code is spent and the
- * email marked verified in one transaction. Wrong guesses count toward the limit.
+ * Checks a code against the user's newest unused code of that purpose and spends it
+ * on success. Never throws for a bad code; returns what happened so each flow can
+ * choose its own wording:
+ *   { ok: true }
+ *   { ok: false, reason: "expired" }                 no usable code (none, expired, used or locked)
+ *   { ok: false, reason: "incorrect", attemptsLeft }  wrong code (counts toward the limit)
  */
-export async function useVerificationCode(user, code) {
-  const expired = new AppError("This code has expired. Request a new one.", 400, "CODE_EXPIRED");
+export async function useCode(userId, purpose, code) {
   const token = await prisma.authToken.findFirst({
-    where: { user_id: user.id, purpose: "VERIFY_EMAIL", used_at: null },
+    where: { user_id: userId, purpose, used_at: null },
     orderBy: { created_at: "desc" },
   });
-  if (!token || token.expires_at < new Date() || token.attempts >= MAX_CODE_ATTEMPTS) throw expired;
-
-  if (!sameHash(token.token_hash, hashSecret("VERIFY_EMAIL", user.id, code))) {
-    const { attempts } = await prisma.authToken.update({ where: { id: token.id }, data: { attempts: { increment: 1 } } });
-    const left = MAX_CODE_ATTEMPTS - attempts;
-    if (left <= 0) throw new AppError("Too many wrong attempts. Request a new code.", 400, "CODE_EXPIRED");
-    throw new AppError(`That code is incorrect. ${left} ${left === 1 ? "attempt" : "attempts"} left.`, 400, "CODE_INCORRECT");
+  if (!token || token.expires_at < new Date() || token.attempts >= MAX_CODE_ATTEMPTS) {
+    return { ok: false, reason: "expired" };
   }
 
-  const now = new Date();
-  const [spent, verifiedUser] = await prisma.$transaction([
-    // used_at: null in the filter makes a second, simultaneous use match nothing.
-    prisma.authToken.updateMany({ where: { id: token.id, used_at: null }, data: { used_at: now } }),
-    prisma.user.update({ where: { id: user.id }, data: { email_verified_at: user.email_verified_at ?? now } }),
-  ]);
-  if (spent.count !== 1) throw expired;
-  return verifiedUser;
+  if (!sameHash(token.token_hash, hashSecret(purpose, userId, code))) {
+    const { attempts } = await prisma.authToken.update({ where: { id: token.id }, data: { attempts: { increment: 1 } } });
+    const attemptsLeft = MAX_CODE_ATTEMPTS - attempts;
+    return attemptsLeft > 0 ? { ok: false, reason: "incorrect", attemptsLeft } : { ok: false, reason: "expired" };
+  }
+
+  // used_at: null in the filter makes a second, simultaneous use match nothing.
+  const { count } = await prisma.authToken.updateMany({ where: { id: token.id, used_at: null }, data: { used_at: new Date() } });
+  return count === 1 ? { ok: true } : { ok: false, reason: "expired" };
 }
 
-// ── Password reset links ──────────────────────────────────────────────────
-
-/** Creates a reset token, or returns null if one was sent too recently (the caller stays silent). */
-export async function createResetToken(userId) {
-  if (await secondsUntilNextSend(userId, "RESET_PASSWORD")) return null;
-  const token = crypto.randomBytes(32).toString("base64url");
-  // The user id travels inside the link so the hash can be recomputed on the way back.
-  const linkToken = `${userId}.${token}`;
-  await storeNewSecret(userId, "RESET_PASSWORD", token, config.expiry.resetLinkMinutes);
-  return linkToken;
+/** Cancels every unused code of a purpose, e.g. all reset codes once the password is changed. */
+export function cancelCodes(userId, purpose, tx = prisma) {
+  return tx.authToken.updateMany({ where: { user_id: userId, purpose, used_at: null }, data: { used_at: new Date() } });
 }
 
-/** Finds the unexpired, unused reset token behind a link, or null. */
-export async function findResetToken(linkToken) {
-  const match = /^(\d+)\.([\w-]{43})$/.exec(String(linkToken || ""));
-  if (!match) return null;
-  const userId = Number(match[1]);
-  const token = await prisma.authToken.findFirst({
-    where: {
-      user_id: userId,
-      purpose: "RESET_PASSWORD",
-      token_hash: hashSecret("RESET_PASSWORD", userId, match[2]),
-      used_at: null,
-      expires_at: { gt: new Date() },
-    },
-    include: { user: true },
-  });
-  return token;
+// ── Password-reset tickets ───────────────────────────────────────────────
+
+const RESET_TICKET_MINUTES = 10;
+const RESET_TICKET_TYPE = "password-reset";
+
+/** Issued after a correct reset code. Lets the holder set a new password once, within 10 minutes. */
+export function createResetTicket(user) {
+  return {
+    resetToken: jwt.sign({ typ: RESET_TICKET_TYPE, sub: String(user.id), tv: user.token_version }, config.jwt.secret, {
+      expiresIn: `${RESET_TICKET_MINUTES}m`,
+    }),
+    expiresInMinutes: RESET_TICKET_MINUTES,
+  };
 }
 
-/** Spends a reset token inside a transaction. Returns false if it was already used. */
-export async function spendResetToken(tx, tokenId) {
-  const { count } = await tx.authToken.updateMany({ where: { id: tokenId, used_at: null }, data: { used_at: new Date() } });
-  return count === 1;
+/** Returns { userId, tokenVersion } for a valid, unexpired ticket, otherwise null. */
+export function readResetTicket(ticket) {
+  try {
+    const payload = jwt.verify(String(ticket || ""), config.jwt.secret);
+    if (payload.typ !== RESET_TICKET_TYPE) return null;
+    return { userId: Number(payload.sub), tokenVersion: payload.tv };
+  } catch {
+    return null;
+  }
 }

@@ -21,7 +21,7 @@ function session(user) {
 
 /** Creates a code and emails it. Returns "brevo" | "console" | null (failed). */
 async function sendNewVerificationCode(user) {
-  const code = await tokens.createVerificationCode(user.id);
+  const code = await tokens.createCode(user.id, "VERIFY_EMAIL");
   const { via } = await email.sendVerificationCode(user, code);
   return via;
 }
@@ -68,16 +68,29 @@ export async function login(input) {
 
 // ── Email verification ────────────────────────────────────────────────────
 
+/** "123 456" -> "123456"; anything that isn't 6 digits is refused before touching the database. */
+function cleanCode(value) {
+  const code = requireString(value, "Enter the 6-digit code").replace(/\s/g, "");
+  if (!/^\d{6}$/.test(code)) throw new AppError("The code is 6 digits", 400, "CODE_FORMAT");
+  return code;
+}
+
 export async function verifyEmail(input) {
   const emailAddress = cleanEmail(input.email);
-  const code = requireString(input.code, "Enter the 6-digit code").replace(/\s/g, "");
-  if (!/^\d{6}$/.test(code)) throw new AppError("The code is 6 digits", 400, "CODE_INCORRECT");
+  const code = cleanCode(input.code);
 
   const user = await prisma.user.findUnique({ where: { email: emailAddress } });
   if (!user) throw new AppError("This code has expired. Request a new one.", 400, "CODE_EXPIRED");
   if (user.email_verified_at) throw new AppError("This email is already confirmed. You can log in.", 409, "ALREADY_VERIFIED");
 
-  const verified = await tokens.useVerificationCode(user, code);
+  const result = await tokens.useCode(user.id, "VERIFY_EMAIL", code);
+  if (result.reason === "incorrect") {
+    const left = result.attemptsLeft;
+    throw new AppError(`That code is incorrect. ${left} ${left === 1 ? "attempt" : "attempts"} left.`, 400, "CODE_INCORRECT");
+  }
+  if (!result.ok) throw new AppError("This code has expired or was used too many times. Request a new one.", 400, "CODE_EXPIRED");
+
+  const verified = await prisma.user.update({ where: { id: user.id }, data: { email_verified_at: new Date() } });
   await email.sendWelcome(verified);
   return session(verified);
 }
@@ -94,44 +107,62 @@ export async function resendVerification(input) {
   return { message: "If that account still needs confirming, a new code is on its way." };
 }
 
-// ── Forgotten password ────────────────────────────────────────────────────
+// ── Forgotten password: email -> 6-digit code -> reset ticket -> new password ──
+//
+// Every answer before the password step is identical whether or not the email has an
+// account, so this flow can't be used to find out who is registered.
 
-/** Always answers the same way, whether or not the email has an account. */
+const RESET_CODE_INVALID = () =>
+  new AppError("That code is incorrect or has expired. Check the newest email, or request a new code.", 400, "RESET_CODE_INVALID");
+const RESET_TICKET_INVALID = () =>
+  new AppError("Your reset session has expired. Please start again.", 400, "RESET_SESSION_EXPIRED");
+
+/** Step 1: email a reset code (to registered addresses only, but always answer the same). */
 export async function forgotPassword(input) {
   const emailAddress = cleanEmail(input.email);
   const user = await prisma.user.findUnique({ where: { email: emailAddress } });
   if (user) {
-    const linkToken = await tokens.createResetToken(user.id);
-    // Not awaited: waiting for Brevo would make "account exists" answers measurably slower.
-    if (linkToken) email.sendPasswordReset(user, linkToken);
-  }
-  return { message: "If an account uses that email, we've sent a link to reset the password." };
-}
-
-const RESET_LINK_INVALID = () =>
-  new AppError("This reset link is invalid or has expired. Ask for a new one.", 400, "RESET_LINK_INVALID");
-
-export async function checkResetLink(input) {
-  if (!(await tokens.findResetToken(input.token))) throw RESET_LINK_INVALID();
-  return { valid: true };
-}
-
-export async function resetPassword(input) {
-  const password = checkNewPassword(input.password);
-  const token = await tokens.findResetToken(input.token);
-  if (!token) throw RESET_LINK_INVALID();
-
-  const password_hash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-  const user = await prisma.$transaction(async (tx) => {
-    if (!(await tokens.spendResetToken(tx, token.id))) throw RESET_LINK_INVALID();
-    return tx.user.update({
-      where: { id: token.user_id },
-      data: {
-        password_hash,
-        token_version: { increment: 1 }, // signs out every existing session
-        email_verified_at: token.user.email_verified_at ?? new Date(), // the link proved they own the inbox
-      },
+    const code = await tokens.createCode(user.id, "RESET_PASSWORD").catch((err) => {
+      if (err instanceof AppError) return null; // asked too recently: stay silent
+      throw err;
     });
+    // Not awaited: waiting for Brevo would make "account exists" answers measurably slower.
+    if (code) email.sendPasswordResetCode(user, code);
+  }
+  return { message: "If an account uses that email, we've sent it a 6-digit code." };
+}
+
+/** Step 2: a correct code is exchanged for a 10-minute reset ticket. */
+export async function verifyResetCode(input) {
+  const emailAddress = cleanEmail(input.email);
+  const code = cleanCode(input.code);
+  const user = await prisma.user.findUnique({ where: { email: emailAddress } });
+  if (!user) throw RESET_CODE_INVALID();
+
+  const result = await tokens.useCode(user.id, "RESET_PASSWORD", code);
+  if (!result.ok) throw RESET_CODE_INVALID();
+  return tokens.createResetTicket(user);
+}
+
+/** Step 3: set the new password. The ticket works once (the change bumps token_version). */
+export async function resetPassword(input) {
+  const ticket = tokens.readResetTicket(input.resetToken);
+  if (!ticket) throw RESET_TICKET_INVALID();
+  const password = checkNewPassword(input.password);
+  const password_hash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+
+  const user = await prisma.$transaction(async (tx) => {
+    // Matching token_version makes a second use of the same ticket update nothing.
+    const { count } = await tx.user.updateMany({
+      where: { id: ticket.userId, token_version: ticket.tokenVersion },
+      data: { password_hash, token_version: { increment: 1 } }, // also signs out every session
+    });
+    if (count !== 1) throw RESET_TICKET_INVALID();
+    await tokens.cancelCodes(ticket.userId, "RESET_PASSWORD", tx);
+    const updated = await tx.user.findUnique({ where: { id: ticket.userId } });
+    // The code proved they own the inbox.
+    if (updated.email_verified_at) return updated;
+    return tx.user.update({ where: { id: updated.id }, data: { email_verified_at: new Date() } });
   });
 
   await email.sendPasswordChanged(user);

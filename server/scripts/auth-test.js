@@ -67,7 +67,10 @@ async function emailTo(server, to, fromIndex, subjectPart = "") {
   return null;
 }
 const codeIn = (email) => /verification code is: (\d{6})/.exec(email || "")?.[1];
-const resetTokenIn = (email) => /reset-password\?token=([\w.%-]+)/.exec(email || "")?.[1];
+const resetCodeIn = (email) => /password reset code is: (\d{6})/.exec(email || "")?.[1];
+/** Lets the test skip the 60 s resend cooldown by ageing the user's existing codes. */
+const ageCodes = (email, extra = {}) =>
+  prisma.authToken.updateMany({ where: { user: { email } }, data: { created_at: new Date(Date.now() - 120_000), ...extra } });
 
 // ── Tests ─────────────────────────────────────────────────────────────────
 
@@ -132,34 +135,81 @@ async function emailPasswordFlows(api) {
   r = await call(api, "GET", "/vendor/profile", { token: session1 });
   check(r.status === 403, "a vendor-only route refuses a student", r.status);
 
-  console.log("\nForgotten password");
+  console.log("\nForgotten password (6-digit code)");
   mark = api.output.length;
   const unknown = await call(api, "POST", "/auth/forgot-password", { body: { email: testEmail("nobody") } });
   const known = await call(api, "POST", "/auth/forgot-password", { body: { email } });
   check(unknown.status === 200 && JSON.stringify(unknown.data) === JSON.stringify(known.data), "same answer for known and unknown emails", [unknown.data, known.data]);
-  const linkToken = decodeURIComponent(resetTokenIn(await emailTo(api, email, mark, "Reset")) || "");
-  check(!!linkToken, "reset email contains a link");
+  const resetEmail = await emailTo(api, email, mark, "password reset code");
+  const code1 = resetCodeIn(resetEmail);
+  check(!!code1, "reset email contains a 6-digit code");
+  check(/Never share this code/.test(resetEmail) && /expires in \d+ minutes/.test(resetEmail), "email warns not to share and states the expiry");
   check(!(await emailTo(api, testEmail("nobody"), mark)), "no email is sent for an unknown address");
+  check(!JSON.stringify(known.data).includes(code1) && !api.output.replace(resetEmail, "").includes(code1), "the code is in no API response or log line (only the email)");
+  const storedReset = await prisma.authToken.findFirst({ where: { user: { email }, purpose: "RESET_PASSWORD" }, orderBy: { id: "desc" } });
+  check(storedReset && storedReset.token_hash.length === 64 && storedReset.token_hash !== code1, "only an HMAC of the code is stored");
 
-  r = await call(api, "POST", "/auth/reset-password/check", { body: { token: `${linkToken}x` } });
-  check(r.status === 400 && r.data?.code === "RESET_LINK_INVALID", "a tampered link is refused", r.data);
-  r = await call(api, "POST", "/auth/reset-password/check", { body: { token: linkToken } });
-  check(r.status === 200, "the real link is accepted", r.data);
-  r = await call(api, "POST", "/auth/reset-password", { body: { token: linkToken, password: "short" } });
-  check(r.status === 400, "a weak new password is refused", r.data);
   mark = api.output.length;
-  r = await call(api, "POST", "/auth/reset-password", { body: { token: linkToken, password: "secondPass456" } });
+  r = await call(api, "POST", "/auth/forgot-password", { body: { email } });
+  check(r.status === 200 && !(await emailTo(api, email, mark, "password reset code")), "resend within 60 s: same answer, no new email (cooldown)");
+
+  r = await call(api, "POST", "/auth/reset-password", { body: { resetToken: "", password: "secondPass456" } });
+  check(r.status === 400 && r.data?.code === "RESET_SESSION_EXPIRED", "password can't be changed without a verified code", r.data);
+  r = await call(api, "POST", "/auth/reset-password", { body: { resetToken: session1, password: "secondPass456" } });
+  check(r.status === 400 && r.data?.code === "RESET_SESSION_EXPIRED", "a login token can't be used as a reset token", r.data);
+
+  const wrongCode = code1 === "000000" ? "000001" : "000000";
+  const wrong = await call(api, "POST", "/auth/reset-password/verify", { body: { email, code: wrongCode } });
+  check(wrong.status === 400 && wrong.data?.code === "RESET_CODE_INVALID", "an incorrect code is refused", wrong.data);
+  r = await call(api, "POST", "/auth/reset-password/verify", { body: { email: testEmail("nobody"), code: wrongCode } });
+  check(JSON.stringify(r.data) === JSON.stringify(wrong.data), "unknown email gets the identical answer", r.data);
+
+  // Expire the code (and age it so a new one may be sent straight away).
+  await ageCodes(email, { expires_at: new Date(Date.now() - 1000) });
+  r = await call(api, "POST", "/auth/reset-password/verify", { body: { email, code: code1 } });
+  check(r.status === 400 && r.data?.code === "RESET_CODE_INVALID", "an expired code is refused, even if correct", r.data);
+
+  mark = api.output.length;
+  await call(api, "POST", "/auth/forgot-password", { body: { email } });
+  const code2 = resetCodeIn(await emailTo(api, email, mark, "password reset code"));
+  check(!!code2, "a new code can be requested after the cooldown");
+  r = await call(api, "POST", "/auth/reset-password/verify", { body: { email, code: code2 } });
+  check(r.status === 200 && r.data?.resetToken && r.data.expiresInMinutes === 10, "correct code returns a 10-minute reset token", r.data);
+  const resetToken = r.data.resetToken;
+  r = await call(api, "POST", "/auth/reset-password/verify", { body: { email, code: code2 } });
+  check(r.status === 400 && r.data?.code === "RESET_CODE_INVALID", "the same code can't be used twice", r.data);
+  r = await call(api, "GET", "/auth/me", { token: resetToken });
+  check(r.status === 401, "the reset token is not a login token", r.status);
+
+  r = await call(api, "POST", "/auth/reset-password", { body: { resetToken, password: "short" } });
+  check(r.status === 400 && /8 characters/.test(r.data?.error), "a weak new password is refused", r.data);
+  mark = api.output.length;
+  r = await call(api, "POST", "/auth/reset-password", { body: { resetToken, password: "secondPass456" } });
   check(r.status === 200 && r.data?.token, "password is reset and a new session issued", r.data);
   const session2 = r.data.token;
+  const savedHash = (await prisma.user.findUnique({ where: { email } })).password_hash;
+  check(savedHash.startsWith("$2") && !savedHash.includes("secondPass456"), "the new password is stored as a bcrypt hash");
   check(!!(await emailTo(api, email, mark, "password was changed")), "a security notice is emailed");
   r = await call(api, "GET", "/auth/me", { token: session1 });
   check(r.status === 401, "sessions from before the reset are signed out", r.status);
-  r = await call(api, "POST", "/auth/reset-password", { body: { token: linkToken, password: "thirdPass789" } });
-  check(r.status === 400 && r.data?.code === "RESET_LINK_INVALID", "the link works only once", r.data);
+  r = await call(api, "POST", "/auth/reset-password", { body: { resetToken, password: "thirdPass789" } });
+  check(r.status === 400 && r.data?.code === "RESET_SESSION_EXPIRED", "the reset token works only once", r.data);
+  const openCodes = await prisma.authToken.count({ where: { user: { email }, purpose: "RESET_PASSWORD", used_at: null } });
+  check(openCodes === 0, "no reset code is left usable after the reset", openCodes);
   r = await call(api, "POST", "/auth/login", { body: { email, password: "firstPass123" } });
   check(r.status === 401, "old password no longer works", r.status);
   r = await call(api, "POST", "/auth/login", { body: { email, password: "secondPass456" } });
   check(r.status === 200, "new password works", r.status);
+
+  console.log("\nReset code attempt limit");
+  await ageCodes(email);
+  mark = api.output.length;
+  await call(api, "POST", "/auth/forgot-password", { body: { email } });
+  const code3 = resetCodeIn(await emailTo(api, email, mark, "password reset code"));
+  const bad = code3 === "111111" ? "222222" : "111111";
+  for (let i = 0; i < 5; i++) await call(api, "POST", "/auth/reset-password/verify", { body: { email, code: bad } });
+  r = await call(api, "POST", "/auth/reset-password/verify", { body: { email, code: code3 } });
+  check(r.status === 400 && r.data?.code === "RESET_CODE_INVALID", "after 5 wrong tries even the right code is refused", r.data);
 
   console.log("\nChange password and sign out everywhere");
   r = await call(api, "POST", "/auth/me/password", { token: session2, body: { current_password: "nope", new_password: "fourthPass000" } });

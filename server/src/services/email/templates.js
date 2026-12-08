@@ -88,26 +88,32 @@ export function verifyEmailTemplate({ name, code, link, minutes }) {
   };
 }
 
-export function passwordResetTemplate({ name, link, minutes }) {
+/** 6-digit code for resetting a forgotten password. */
+export function passwordResetTemplate({ name, code, minutes }) {
   return {
-    subject: `Reset your ${BRAND} password`,
+    subject: `${code} is your ${BRAND} password reset code`,
     html: layout({
-      preview: `Use this link within ${minutes} minutes to choose a new password.`,
+      preview: `Your password reset code is ${code}. It expires in ${minutes} minutes.`,
       body: [
         p(`Hi ${escapeHtml(firstName(name))},`),
-        p(`We received a request to reset the password for your ${BRAND} account. Choose a new password here:`),
-        button(link, "Choose a new password"),
-        muted(`This link expires in ${minutes} minutes and works once. If you didn't ask for a reset, ignore this email: your password stays the same.`),
+        p(`We received a request to reset the password for your ${BRAND} account. Enter this code on the reset page:`),
+        codeBox(code),
+        p(`The code expires in <strong>${minutes} minutes</strong> and can be used once.`),
+        `<div style="margin:16px 0 0;padding:12px 14px;border-left:3px solid ${TEAL};background:#f7f9fb;font-size:14px;">
+          <strong>Never share this code.</strong> ${BRAND} staff will never ask for it. Anyone with the code can change your password.
+        </div>`,
+        muted(`If you didn't ask to reset your password, ignore this email: your password stays the same.`),
       ].join("\n"),
     }),
     text: [
       `Hi ${firstName(name)},`,
       ``,
-      `We received a request to reset your ${BRAND} password. Choose a new one here:`,
-      link,
+      `Your ${BRAND} password reset code is: ${code}`,
       ``,
-      `This link expires in ${minutes} minutes and works once.`,
-      `If you didn't ask for a reset, ignore this email: your password stays the same.`,
+      `It expires in ${minutes} minutes and can be used once.`,
+      `Never share this code. ${BRAND} staff will never ask for it.`,
+      ``,
+      `If you didn't ask to reset your password, ignore this email: your password stays the same.`,
     ].join("\n"),
   };
 }
