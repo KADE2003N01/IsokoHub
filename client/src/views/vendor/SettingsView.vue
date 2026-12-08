@@ -7,6 +7,7 @@ import { useToast } from "../../composables/useToast.js";
 import { errMsg } from "../../composables/useApi.js";
 import ShopForm from "../../components/vendor/ShopForm.vue";
 import FoodImage from "../../components/ui/FoodImage.vue";
+import PasswordInput from "../../components/auth/PasswordInput.vue";
 
 const shop = useShopStore();
 const auth = useAuthStore();
@@ -153,15 +154,15 @@ async function changePassword() {
         <form v-else class="grid gap-4 sm:grid-cols-3" @submit.prevent="changePassword">
           <div>
             <label class="label" for="pw-cur">Current</label>
-            <input id="pw-cur" v-model="pw.current_password" type="password" class="field" required autocomplete="current-password" />
+            <PasswordInput id="pw-cur" v-model="pw.current_password" required autocomplete="current-password" />
           </div>
           <div>
             <label class="label" for="pw-new">New</label>
-            <input id="pw-new" v-model="pw.new_password" type="password" class="field" required minlength="8" maxlength="72" autocomplete="new-password" />
+            <PasswordInput id="pw-new" v-model="pw.new_password" required minlength="8" maxlength="72" autocomplete="new-password" />
           </div>
           <div>
             <label class="label" for="pw-con">Repeat new</label>
-            <input id="pw-con" v-model="pw.confirm" type="password" class="field" required minlength="8" maxlength="72" autocomplete="new-password" />
+            <PasswordInput id="pw-con" v-model="pw.confirm" required minlength="8" maxlength="72" autocomplete="new-password" />
           </div>
           <div class="flex justify-end sm:col-span-3">
             <button class="btn btn-outline" :disabled="savingPw">{{ savingPw ? "Updating…" : "Update password" }}</button>

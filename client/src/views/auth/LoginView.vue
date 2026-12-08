@@ -1,12 +1,14 @@
 <script setup>
-import { ref } from "vue";
+import { ref, onMounted } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useAuthStore } from "../../stores/auth.js";
 import { errMsg, errCode } from "../../composables/useApi.js";
 import { afterLoginPath } from "../../lib/authRedirect.js";
+import { emailProblem, focusField } from "../../lib/authForm.js";
 import AuthShell from "./AuthShell.vue";
 import AuthAlert from "../../components/auth/AuthAlert.vue";
 import GoogleButton from "../../components/auth/GoogleButton.vue";
+import PasswordInput from "../../components/auth/PasswordInput.vue";
 
 const auth = useAuthStore();
 const router = useRouter();
@@ -14,23 +16,41 @@ const route = useRoute();
 const email = ref(String(route.query.email || ""));
 const password = ref("");
 const error = ref("");
+const errorCode = ref(""); // decides which follow-up link to show under the message
 const busy = ref(false);
 // Set by other pages, e.g. after a password reset elsewhere or an expired session.
 const notice = ref(route.query.notice === "expired" ? "Your session has expired. Please log in again." : "");
 
+// Email first; if it came prefilled (e.g. from "Sign in instead"), the password.
+onMounted(() => focusField(email.value ? "password" : "email", { onPageLoad: true }));
+
+function fail(message, code, field) {
+  error.value = message;
+  errorCode.value = code;
+  if (field) focusField(field, { select: true });
+}
+
 async function submit() {
+  if (busy.value) return; // no double submissions
   error.value = "";
+  errorCode.value = "";
+  const badEmail = emailProblem(email.value);
+  if (badEmail) return fail(badEmail, "", "email");
+  if (!password.value) return fail("Enter your password", "", "password");
+
   busy.value = true;
   try {
     const { user } = await auth.login({ email: email.value, password: password.value });
+    password.value = ""; // only after success; on failure both fields keep what was typed
     router.push(afterLoginPath(user, route.query.redirect));
   } catch (e) {
-    if (errCode(e) === "EMAIL_NOT_VERIFIED") {
+    const code = errCode(e);
+    if (code === "EMAIL_NOT_VERIFIED") {
       // The server has just emailed a fresh code.
-      router.push({ name: "verify-email", query: { email: email.value, redirect: route.query.redirect, sent: "1" } });
+      router.push({ name: "verify-email", query: { email: email.value.trim(), redirect: route.query.redirect, sent: "1" } });
       return;
     }
-    error.value = errMsg(e);
+    fail(errMsg(e), code, code === "ACCOUNT_NOT_FOUND" ? "email" : code === "INVALID_PASSWORD" ? "password" : "");
   } finally {
     busy.value = false;
   }
@@ -50,21 +70,25 @@ async function submit() {
       <GoogleButton :redirect="String(route.query.redirect || '')" />
     </div>
 
-    <form class="space-y-4" @submit.prevent="submit">
+    <form class="space-y-4" novalidate @submit.prevent="submit">
       <AuthAlert v-if="notice" tone="info">{{ notice }}</AuthAlert>
       <div>
         <label class="label" for="email">Email</label>
-        <input id="email" v-model="email" type="email" class="field" autocomplete="email" required />
+        <input id="email" v-model="email" type="email" class="field" autocomplete="email" inputmode="email" required />
+        <div class="mt-1.5 text-right">
+          <RouterLink :to="{ name: 'forgot-password', query: email ? { email: email.trim() } : {} }" class="link text-xs">Forgot password?</RouterLink>
+        </div>
       </div>
       <div>
-        <div class="flex items-baseline justify-between">
-          <label class="label" for="password">Password</label>
-          <RouterLink :to="{ name: 'forgot-password', query: email ? { email } : {} }" class="link text-xs">Forgot password?</RouterLink>
-        </div>
-        <input id="password" v-model="password" type="password" class="field" autocomplete="current-password" required />
+        <label class="label" for="password">Password</label>
+        <PasswordInput id="password" v-model="password" autocomplete="current-password" required />
       </div>
-      <AuthAlert v-if="error">{{ error }}</AuthAlert>
-      <button class="btn btn-primary btn-lg w-full" :disabled="busy">{{ busy ? "Logging in…" : "Log in" }}</button>
+      <AuthAlert v-if="error">
+        {{ error }}
+        <RouterLink v-if="errorCode === 'ACCOUNT_NOT_FOUND'" :to="{ name: 'register', query: { ...route.query, email: email.trim() } }" class="font-semibold underline">Sign up with this email</RouterLink>
+        <RouterLink v-else-if="errorCode === 'INVALID_PASSWORD' || errorCode === 'GOOGLE_ACCOUNT' || errorCode === 'TOO_MANY_FAILED_LOGINS'" :to="{ name: 'forgot-password', query: { email: email.trim() } }" class="font-semibold underline">Reset password</RouterLink>
+      </AuthAlert>
+      <button class="btn btn-primary btn-lg w-full" :disabled="busy" :aria-busy="busy">{{ busy ? "Logging in…" : "Log in" }}</button>
     </form>
 
     <p class="mt-6 text-sm text-ink-2">New here? <RouterLink :to="{ name: 'register', query: route.query }" class="link">Create an account</RouterLink></p>

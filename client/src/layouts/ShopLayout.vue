@@ -5,6 +5,7 @@ import { useAuthStore } from "../stores/auth.js";
 import { useCartStore } from "../stores/cart.js";
 import Logo from "../components/ui/Logo.vue";
 import CartDrawer from "../components/shop/CartDrawer.vue";
+import SiteFooter from "../components/shop/SiteFooter.vue";
 import ThemeToggle from "../components/ui/ThemeToggle.vue";
 import { onMounted, onBeforeUnmount } from "vue";
 import { on } from "../composables/useRealtime.js";
@@ -161,30 +162,7 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
       <slot />
     </main>
 
-    <footer class="mt-20 border-t border-line">
-      <div class="mx-auto grid max-w-6xl gap-8 px-4 py-10 text-sm sm:grid-cols-[1.5fr_1fr_1fr] sm:px-6">
-        <div>
-          <Logo />
-          <p class="mt-3 max-w-xs text-muted">Pre-order from food stalls and cafés on the UR-CST campus in Nyarugenge. Pay with MoMo or cash, skip the queue.</p>
-        </div>
-        <div>
-          <p class="eyebrow mb-3">For students</p>
-          <ul class="space-y-2 text-ink-2">
-            <li><RouterLink to="/" class="hover:text-ink">Browse shops</RouterLink></li>
-            <li><RouterLink to="/search" class="hover:text-ink">Compare prices</RouterLink></li>
-            <li><RouterLink to="/orders" class="hover:text-ink">Track an order</RouterLink></li>
-            <li><RouterLink to="/about" class="hover:text-ink">How it works &amp; your data</RouterLink></li>
-          </ul>
-        </div>
-        <div>
-          <p class="eyebrow mb-3">For vendors</p>
-          <ul class="space-y-2 text-ink-2">
-            <li><RouterLink :to="{ name: 'register', query: { as: 'vendor' } }" class="hover:text-ink">List your stall</RouterLink></li>
-            <li><RouterLink to="/login" class="hover:text-ink">Vendor login</RouterLink></li>
-          </ul>
-        </div>
-      </div>
-    </footer>
+    <SiteFooter />
 
     <CartDrawer />
   </div>

@@ -32,7 +32,10 @@ export function useApi() {
 }
 
 export function errMsg(e, fallback = "Something went wrong. Try again.") {
-  if (!e?.response) return "Can't reach the server. Check your connection.";
+  if (!e?.response) return "Can't reach the server. Check your connection and try again.";
+  // Never show raw server/database failures; the server already hides details, this
+  // also covers proxies and gateways (502/503/504) that answer with HTML.
+  if (e.response.status >= 500) return "Something went wrong on our side. Please try again in a moment.";
   return e.response.data?.error || fallback;
 }
 

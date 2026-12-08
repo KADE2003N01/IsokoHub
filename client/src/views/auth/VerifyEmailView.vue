@@ -7,6 +7,7 @@ import { useAuthStore } from "../../stores/auth.js";
 import { errMsg, errCode } from "../../composables/useApi.js";
 import { useCooldown } from "../../composables/useCooldown.js";
 import { afterLoginPath } from "../../lib/authRedirect.js";
+import { focusField } from "../../lib/authForm.js";
 import AuthShell from "./AuthShell.vue";
 import AuthAlert from "../../components/auth/AuthAlert.vue";
 import CodeInput from "../../components/auth/CodeInput.vue";
@@ -32,6 +33,11 @@ if (route.query.sent === "1") {
 }
 
 async function submit() {
+  if (busy.value) return; // no double submissions
+  if (code.value.length !== 6) {
+    error.value = "Enter the 6-digit code from the email";
+    return focusField("v-code");
+  }
   error.value = "";
   errorCode.value = "";
   busy.value = true;
@@ -41,13 +47,16 @@ async function submit() {
   } catch (e) {
     error.value = errMsg(e);
     errorCode.value = errCode(e);
+    // A wrong code stays (selected, so typing replaces it); an expired one is useless.
     if (errorCode.value === "CODE_EXPIRED") code.value = "";
+    focusField("v-code", { select: true });
   } finally {
     busy.value = false;
   }
 }
 
 async function resend() {
+  if (busy.value) return;
   error.value = "";
   info.value = "";
   busy.value = true;
@@ -55,6 +64,8 @@ async function resend() {
     await auth.resendVerification(email.value);
     info.value = `If ${email.value} still needs confirming, a new code is on its way. Only the newest code works.`;
     cooldown.start();
+    code.value = ""; // a new code makes the old one useless
+    focusField("v-code");
   } catch (e) {
     error.value = errMsg(e);
   } finally {
@@ -69,6 +80,7 @@ function onCodeComplete() {
 // Opened from the email link: the code is already filled in.
 onMounted(() => {
   if (email.value && code.value.length === 6) submit();
+  else focusField("v-code", { onPageLoad: true });
 });
 </script>
 
@@ -77,7 +89,7 @@ onMounted(() => {
     <h1 class="display text-[2.1rem] font-semibold">Confirm your email</h1>
     <p class="mt-1 text-sm text-muted">Enter the 6-digit code we emailed you. It works once, for a short time.</p>
 
-    <form class="mt-8 space-y-4" @submit.prevent="submit">
+    <form class="mt-8 space-y-4" novalidate @submit.prevent="submit">
       <AuthAlert v-if="info" tone="success">{{ info }}</AuthAlert>
       <div>
         <label class="label" for="v-email">Email</label>
@@ -93,7 +105,7 @@ onMounted(() => {
         <RouterLink v-if="errorCode === 'ALREADY_VERIFIED'" :to="{ name: 'login', query: { email, redirect } }" class="font-semibold underline">Log in</RouterLink>
       </AuthAlert>
 
-      <button class="btn btn-primary btn-lg w-full" :disabled="busy || code.length !== 6">
+      <button class="btn btn-primary btn-lg w-full" :disabled="busy" :aria-busy="busy">
         {{ busy ? "Checking…" : "Confirm email" }}
       </button>
     </form>

@@ -2,6 +2,8 @@
 // The 6-digit code field used by "Confirm your email" and "Reset password".
 // One input (not six boxes) so pasting, phone autofill ("one-time-code") and
 // screen readers all just work. Emits "complete" once 6 digits are entered.
+// No maxlength on purpose: a pasted "123 456" or "123-456" is 7 characters and the
+// browser would cut it before onInput could strip the separator; onInput keeps 6 digits.
 const props = defineProps({
   modelValue: { type: String, default: "" },
   id: { type: String, default: "code" },
@@ -26,8 +28,7 @@ function onInput(event) {
     inputmode="numeric"
     autocomplete="one-time-code"
     pattern="\d{6}"
-    maxlength="6"
-    placeholder="••••••"
+    placeholder="123456"
     required
     @input="onInput"
   />

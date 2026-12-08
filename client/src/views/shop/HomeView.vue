@@ -226,7 +226,7 @@ onMounted(async () => {
     </section>
 
     <!-- Vendor pitch (only for visitors) -->
-    <section v-if="!auth.isAuthenticated" class="mx-auto mt-20 max-w-6xl px-4 sm:px-6">
+    <section v-if="!auth.isAuthenticated" id="sell" class="mx-auto mt-20 max-w-6xl px-4 sm:px-6">
       <div class="grid overflow-hidden rounded-xl bg-ink text-paper md:grid-cols-2">
         <div class="p-8 sm:p-10">
           <p class="eyebrow text-paper/60">For stall owners</p>

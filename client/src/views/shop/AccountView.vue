@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import { errMsg } from "../../composables/useApi.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { useToast } from "../../composables/useToast.js";
+import PasswordInput from "../../components/auth/PasswordInput.vue";
 
 const auth = useAuthStore();
 const toast = useToast();
@@ -82,11 +83,11 @@ async function signOutEverywhere() {
       <div class="grid gap-4 sm:grid-cols-2">
         <div>
           <label class="label" for="pw-cur">Current password</label>
-          <input id="pw-cur" v-model="pw.current_password" type="password" class="field" autocomplete="current-password" required />
+          <PasswordInput id="pw-cur" v-model="pw.current_password" autocomplete="current-password" required />
         </div>
         <div>
           <label class="label" for="pw-new">New password</label>
-          <input id="pw-new" v-model="pw.new_password" type="password" class="field" minlength="8" maxlength="72" autocomplete="new-password" required />
+          <PasswordInput id="pw-new" v-model="pw.new_password" minlength="8" maxlength="72" autocomplete="new-password" required />
           <p class="hint">At least 8 characters.</p>
         </div>
       </div>

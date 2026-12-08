@@ -62,7 +62,7 @@ const fmtSecs = (s) => (s == null ? "—" : s < 60 ? `${s} s` : `${Math.floor(s 
       Vendors publish meals and manage orders from a simple dashboard. Version 1 is pickup only.
     </p>
 
-    <section class="mt-14">
+    <section id="how-it-works" class="mt-14">
       <h2 class="display text-2xl font-semibold">How it works</h2>
       <ol class="mt-5 divide-y divide-line border-y border-line">
         <li v-for="(w, i) in workflow" :key="i" class="flex gap-5 py-4">
@@ -117,7 +117,7 @@ const fmtSecs = (s) => (s == null ? "—" : s < 60 ? `${s} s` : `${Math.floor(s 
     </section>
 
     <section class="mt-14 grid gap-10 sm:grid-cols-2">
-      <div>
+      <div id="your-data">
         <h2 class="display text-2xl font-semibold">Your data</h2>
         <ul class="mt-4 list-disc space-y-2 pl-5 text-ink-2">
           <li>We ask only for your name, email and password. A phone number is optional.</li>
