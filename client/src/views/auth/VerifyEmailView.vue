@@ -93,7 +93,7 @@ onMounted(() => {
       <AuthAlert v-if="info" tone="success">{{ info }}</AuthAlert>
       <div>
         <label class="label" for="v-email">Email</label>
-        <input id="v-email" v-model="email" type="email" class="field" autocomplete="email" required />
+        <input id="v-email" v-model="email" type="email" class="field" autocomplete="email" inputmode="email" placeholder="e.g. aline.uwase@example.com" required />
       </div>
       <div>
         <label class="label" for="v-code">Code</label>

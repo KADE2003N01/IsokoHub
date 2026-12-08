@@ -158,7 +158,7 @@ function changeEmail() {
         <AuthAlert v-if="info" tone="info">{{ info }}</AuthAlert>
         <div>
           <label class="label" for="f-email">Email</label>
-          <input id="f-email" v-model="email" type="email" class="field" autocomplete="email" inputmode="email" required />
+          <input id="f-email" v-model="email" type="email" class="field" autocomplete="email" inputmode="email" placeholder="e.g. aline.uwase@example.com" required />
         </div>
         <AuthAlert v-if="error">{{ error }}</AuthAlert>
         <button class="btn btn-primary btn-lg w-full" :disabled="busy" :aria-busy="busy">{{ busy ? "Sending…" : "Send code" }}</button>
@@ -197,12 +197,12 @@ function changeEmail() {
       <form class="mt-8 space-y-4" novalidate @submit.prevent="savePassword">
         <div>
           <label class="label" for="n-pw">New password</label>
-          <PasswordInput id="n-pw" v-model="password" :minlength="PASSWORD_MIN" maxlength="72" autocomplete="new-password" required />
+          <PasswordInput id="n-pw" v-model="password" :minlength="PASSWORD_MIN" maxlength="72" autocomplete="new-password" placeholder="Create a new password" required />
           <p class="hint">At least {{ PASSWORD_MIN }} characters.</p>
         </div>
         <div>
           <label class="label" for="n-pw2">Confirm new password</label>
-          <PasswordInput id="n-pw2" v-model="confirm" maxlength="72" autocomplete="new-password" required />
+          <PasswordInput id="n-pw2" v-model="confirm" maxlength="72" autocomplete="new-password" placeholder="Re-enter your password" required />
         </div>
         <AuthAlert v-if="error || passwordProblem">{{ error || passwordProblem }}</AuthAlert>
         <button class="btn btn-primary btn-lg w-full" :disabled="busy" :aria-busy="busy">{{ busy ? "Saving…" : "Save new password" }}</button>

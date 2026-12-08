@@ -90,19 +90,19 @@ async function submit() {
     <form class="space-y-4" novalidate @submit.prevent="submit">
       <div>
         <label class="label" for="r-name">{{ role === "VENDOR" ? "Your name (owner)" : "Full name" }}</label>
-        <input id="r-name" v-model="form.name" class="field" autocomplete="name" required />
+        <input id="r-name" v-model="form.name" class="field" autocomplete="name" placeholder="e.g. Aline Uwase" required />
       </div>
       <div>
         <label class="label" for="r-email">Email</label>
-        <input id="r-email" v-model="form.email" type="email" class="field" autocomplete="email" inputmode="email" required />
+        <input id="r-email" v-model="form.email" type="email" class="field" autocomplete="email" inputmode="email" placeholder="e.g. aline.uwase@example.com" required />
       </div>
       <div>
         <label class="label" for="r-phone">Mobile number <span class="font-normal text-muted">(optional, used for MoMo and if the vendor needs to reach you)</span></label>
-        <input id="r-phone" v-model="form.phone" class="field num" inputmode="tel" placeholder="0788123456" />
+        <input id="r-phone" v-model="form.phone" class="field num" inputmode="tel" autocomplete="tel-national" placeholder="e.g. 0788 123 456" />
       </div>
       <div>
         <label class="label" for="r-pw">Password</label>
-        <PasswordInput id="r-pw" v-model="form.password" :minlength="PASSWORD_MIN" maxlength="72" autocomplete="new-password" required />
+        <PasswordInput id="r-pw" v-model="form.password" :minlength="PASSWORD_MIN" maxlength="72" autocomplete="new-password" placeholder="Create a password" required />
         <p class="hint">At least {{ PASSWORD_MIN }} characters. We'll email you a code to confirm your address.</p>
       </div>
       <p class="rounded-md bg-paper-2 px-3 py-2.5 text-xs leading-relaxed text-ink-2">

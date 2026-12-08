@@ -41,7 +41,9 @@ async function submit() {
   busy.value = true;
   try {
     const { user } = await auth.login({ email: email.value, password: password.value });
-    password.value = ""; // only after success; on failure both fields keep what was typed
+    // Only after success; on any failure both fields keep what was typed.
+    email.value = "";
+    password.value = "";
     router.push(afterLoginPath(user, route.query.redirect));
   } catch (e) {
     const code = errCode(e);
@@ -74,14 +76,14 @@ async function submit() {
       <AuthAlert v-if="notice" tone="info">{{ notice }}</AuthAlert>
       <div>
         <label class="label" for="email">Email</label>
-        <input id="email" v-model="email" type="email" class="field" autocomplete="email" inputmode="email" required />
+        <input id="email" v-model="email" type="email" class="field" autocomplete="email" inputmode="email" placeholder="e.g. aline.uwase@example.com" required />
         <div class="mt-1.5 text-right">
           <RouterLink :to="{ name: 'forgot-password', query: email ? { email: email.trim() } : {} }" class="link text-xs">Forgot password?</RouterLink>
         </div>
       </div>
       <div>
         <label class="label" for="password">Password</label>
-        <PasswordInput id="password" v-model="password" autocomplete="current-password" required />
+        <PasswordInput id="password" v-model="password" autocomplete="current-password" placeholder="Enter your password" required />
       </div>
       <AuthAlert v-if="error">
         {{ error }}
