@@ -2,8 +2,12 @@
 import { ref } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useAuthStore } from "../../stores/auth.js";
-import { errMsg } from "../../composables/useApi.js";
+import { errMsg, errCode } from "../../composables/useApi.js";
 import AuthShell from "./AuthShell.vue";
+import AuthAlert from "../../components/auth/AuthAlert.vue";
+import GoogleButton from "../../components/auth/GoogleButton.vue";
+
+const PASSWORD_MIN = 8; // same rule as the server (server/src/utils/validation.js)
 
 const auth = useAuthStore();
 const router = useRouter();
@@ -12,16 +16,23 @@ const route = useRoute();
 const role = ref(route.query.as === "vendor" ? "VENDOR" : "STUDENT");
 const form = ref({ name: "", email: "", phone: "", password: "" });
 const error = ref("");
+const emailTaken = ref(false);
 const busy = ref(false);
 
 async function submit() {
   error.value = "";
+  emailTaken.value = false;
   busy.value = true;
   try {
-    await auth.register({ ...form.value, phone: form.value.phone || undefined, role: role.value });
-    if (role.value === "VENDOR") router.push("/vendor/setup");
-    else router.push(route.query.redirect || "/");
+    const result = await auth.register({ ...form.value, phone: form.value.phone || undefined, role: role.value });
+    // Vendors continue to shop setup after confirming their email.
+    const redirect = role.value === "VENDOR" ? "/vendor/setup" : route.query.redirect;
+    router.push({
+      name: "verify-email",
+      query: { email: result.email, redirect, sent: result.emailVia ? "1" : "failed" },
+    });
   } catch (e) {
+    emailTaken.value = errCode(e) === "EMAIL_TAKEN";
     error.value = errMsg(e);
   } finally {
     busy.value = false;
@@ -42,7 +53,15 @@ async function submit() {
       <button type="button" class="rounded-md py-2 font-semibold transition" :class="role === 'VENDOR' ? 'bg-ink text-paper' : 'text-ink-2'" @click="role = 'VENDOR'">I run a food stall</button>
     </div>
 
-    <form class="mt-6 space-y-4" @submit.prevent="submit">
+    <div class="mt-6">
+      <GoogleButton
+        :role="role"
+        :redirect="role === 'VENDOR' ? '/vendor/setup' : String(route.query.redirect || '')"
+        :label="role === 'VENDOR' ? 'Sign up with Google' : 'Continue with Google'"
+      />
+    </div>
+
+    <form class="space-y-4" @submit.prevent="submit">
       <div>
         <label class="label" for="r-name">{{ role === "VENDOR" ? "Your name (owner)" : "Full name" }}</label>
         <input id="r-name" v-model="form.name" class="field" autocomplete="name" required />
@@ -57,15 +76,22 @@ async function submit() {
       </div>
       <div>
         <label class="label" for="r-pw">Password</label>
-        <input id="r-pw" v-model="form.password" type="password" minlength="6" class="field" autocomplete="new-password" required />
-        <p class="hint">At least 6 characters.</p>
+        <input id="r-pw" v-model="form.password" type="password" :minlength="PASSWORD_MIN" maxlength="72" class="field" autocomplete="new-password" required />
+        <p class="hint">At least {{ PASSWORD_MIN }} characters. We'll email you a code to confirm your address.</p>
       </div>
       <p class="rounded-md bg-paper-2 px-3 py-2.5 text-xs leading-relaxed text-ink-2">
         We only collect what's needed to process orders. Vendors see your name and number only while an order is in progress, and reviews show your first name and initial.
       </p>
-      <p v-if="error" class="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">{{ error }}</p>
+      <AuthAlert v-if="error">
+        {{ error }}
+        <template v-if="emailTaken">
+          <RouterLink :to="{ name: 'login', query: { ...route.query, email: form.email } }" class="font-semibold underline">Log in</RouterLink>
+          or
+          <RouterLink :to="{ name: 'forgot-password', query: { email: form.email } }" class="font-semibold underline">reset your password</RouterLink>.
+        </template>
+      </AuthAlert>
       <button class="btn btn-primary btn-lg w-full" :disabled="busy">
-        {{ busy ? "Creating account…" : role === "VENDOR" ? "Continue to shop setup" : "Create account" }}
+        {{ busy ? "Creating account…" : "Create account" }}
       </button>
     </form>
     <p class="mt-6 text-sm text-ink-2">Already have an account? <RouterLink :to="{ name: 'login', query: route.query }" class="link">Log in</RouterLink></p>

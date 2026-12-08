@@ -61,7 +61,7 @@ async function load() {
     const { data } = await api.get(`/vendors/${route.params.id}`);
     vendor.value = data.vendor;
     items.value = data.items;
-    document.title = `${data.vendor.shop_name} · CampusBite`;
+    document.title = `${data.vendor.shop_name} · IsokoHub`;
     loadReviews(true);
     await nextTick();
     if (route.hash) document.querySelector(route.hash)?.scrollIntoView({ block: "center" });

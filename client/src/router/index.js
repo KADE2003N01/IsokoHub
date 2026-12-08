@@ -18,6 +18,12 @@ const routes = [
   // ── Auth ──
   { path: "/login", name: "login", component: () => import("../views/auth/LoginView.vue"), meta: { guest: true, layout: "bare" } },
   { path: "/register", name: "register", component: () => import("../views/auth/RegisterView.vue"), meta: { guest: true, layout: "bare" } },
+  { path: "/verify-email", name: "verify-email", component: () => import("../views/auth/VerifyEmailView.vue"), meta: { guest: true, layout: "bare", title: "Confirm your email" } },
+  // Not guest-only: signed-in Google users come here to add a password.
+  { path: "/forgot-password", name: "forgot-password", component: () => import("../views/auth/ForgotPasswordView.vue"), meta: { layout: "bare", title: "Forgot password" } },
+  // Not guest-only: a reset link must work even if someone is signed in on this browser.
+  { path: "/reset-password", name: "reset-password", component: () => import("../views/auth/ResetPasswordView.vue"), meta: { layout: "bare", title: "Reset password" } },
+  { path: "/auth/google", name: "google-callback", component: () => import("../views/auth/GoogleCallbackView.vue"), meta: { layout: "bare", title: "Signing in" } },
 
   // ── Vendor workspace ──
   { path: "/vendor/setup", name: "vendor-setup", component: () => import("../views/vendor/SetupView.vue"), meta: { auth: true, role: "VENDOR", layout: "bare" } },
@@ -84,7 +90,7 @@ router.beforeEach(async (to) => {
 
 router.afterEach((to) => {
   const t = to.meta.title;
-  document.title = t ? `${t} · CampusBite` : "CampusBite · Order ahead";
+  document.title = t ? `${t} · IsokoHub` : "IsokoHub · Order ahead";
 });
 
 export default router;

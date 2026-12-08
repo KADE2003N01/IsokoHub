@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <!-- IsokoHub favicon: heavier strokes and fewer awning scallops than the main icon, for legibility at 16–32px -->
+  <rect width="48" height="48" rx="10" fill="#193B50"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 20l3.5-8h25l3.5 8a5.33 5.33 0 0 1-10.67 0a5.33 5.33 0 0 1-10.66 0a5.33 5.33 0 0 1-10.67 0z"/>
+    <path d="M11.5 26v11h25V26"/>
+    <path d="M20 37v-6h8v6"/>
+  </g>
+</svg>

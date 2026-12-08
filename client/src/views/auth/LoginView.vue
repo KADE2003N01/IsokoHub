@@ -2,33 +2,39 @@
 import { ref } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useAuthStore } from "../../stores/auth.js";
-import { errMsg } from "../../composables/useApi.js";
+import { errMsg, errCode } from "../../composables/useApi.js";
+import { afterLoginPath } from "../../lib/authRedirect.js";
 import AuthShell from "./AuthShell.vue";
+import AuthAlert from "../../components/auth/AuthAlert.vue";
+import GoogleButton from "../../components/auth/GoogleButton.vue";
 
 const auth = useAuthStore();
 const router = useRouter();
 const route = useRoute();
-const email = ref("");
+const email = ref(String(route.query.email || ""));
 const password = ref("");
 const error = ref("");
 const busy = ref(false);
+// Set by other pages, e.g. after a password reset elsewhere or an expired session.
+const notice = ref(route.query.notice === "expired" ? "Your session has expired. Please log in again." : "");
 
 async function submit() {
   error.value = "";
   busy.value = true;
   try {
     const { user } = await auth.login({ email: email.value, password: password.value });
-    const redirect = route.query.redirect;
-    if (user.role === "VENDOR") router.push(redirect?.startsWith("/vendor") ? redirect : "/vendor");
-    else router.push(redirect && !redirect.startsWith("/vendor") ? redirect : "/");
+    router.push(afterLoginPath(user, route.query.redirect));
   } catch (e) {
+    if (errCode(e) === "EMAIL_NOT_VERIFIED") {
+      // The server has just emailed a fresh code.
+      router.push({ name: "verify-email", query: { email: email.value, redirect: route.query.redirect, sent: "1" } });
+      return;
+    }
     error.value = errMsg(e);
   } finally {
     busy.value = false;
   }
 }
-
-
 </script>
 
 <template>
@@ -40,16 +46,24 @@ async function submit() {
     <h1 class="display text-[2.1rem] font-semibold">Welcome back</h1>
     <p class="mt-1 text-sm text-muted">Log in to order, or to run your shop.</p>
 
-    <form class="mt-8 space-y-4" @submit.prevent="submit">
+    <div class="mt-8">
+      <GoogleButton :redirect="String(route.query.redirect || '')" />
+    </div>
+
+    <form class="space-y-4" @submit.prevent="submit">
+      <AuthAlert v-if="notice" tone="info">{{ notice }}</AuthAlert>
       <div>
         <label class="label" for="email">Email</label>
         <input id="email" v-model="email" type="email" class="field" autocomplete="email" required />
       </div>
       <div>
-        <label class="label" for="password">Password</label>
+        <div class="flex items-baseline justify-between">
+          <label class="label" for="password">Password</label>
+          <RouterLink :to="{ name: 'forgot-password', query: email ? { email } : {} }" class="link text-xs">Forgot password?</RouterLink>
+        </div>
         <input id="password" v-model="password" type="password" class="field" autocomplete="current-password" required />
       </div>
-      <p v-if="error" class="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">{{ error }}</p>
+      <AuthAlert v-if="error">{{ error }}</AuthAlert>
       <button class="btn btn-primary btn-lg w-full" :disabled="busy">{{ busy ? "Logging in…" : "Log in" }}</button>
     </form>
 

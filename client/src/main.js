@@ -12,7 +12,9 @@ import "./assets/main.css";
 const app = createApp(App);
 app.use(createPinia());
 
-await useAuthStore().fetchMe();
+const auth = useAuthStore();
+auth.loadProviders(); // not awaited: only decides whether the Google button shows
+await auth.fetchMe();
 
 app.use(router);
 await router.isReady();

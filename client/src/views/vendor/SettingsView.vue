@@ -4,7 +4,7 @@ import { assetUrl } from "../../lib/urls.js";
 import { useShopStore } from "../../stores/shop.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { useToast } from "../../composables/useToast.js";
-import api, { errMsg } from "../../composables/useApi.js";
+import { errMsg } from "../../composables/useApi.js";
 import ShopForm from "../../components/vendor/ShopForm.vue";
 import FoodImage from "../../components/ui/FoodImage.vue";
 
@@ -74,9 +74,9 @@ async function changePassword() {
   if (pw.new_password !== pw.confirm) return toast.error("The new passwords don't match");
   savingPw.value = true;
   try {
-    await api.post("/auth/me/password", { current_password: pw.current_password, new_password: pw.new_password });
+    await auth.changePassword({ current_password: pw.current_password, new_password: pw.new_password });
     Object.assign(pw, { current_password: "", new_password: "", confirm: "" });
-    toast.success("Password changed");
+    toast.success("You stay signed in here; other devices have been signed out.", "Password changed");
   } catch (e) {
     toast.error(errMsg(e));
   } finally {
@@ -145,18 +145,23 @@ async function changePassword() {
 
       <section id="password" class="card p-5 sm:p-6">
         <h2 class="display mb-5 text-xl font-semibold">Change password</h2>
-        <form class="grid gap-4 sm:grid-cols-3" @submit.prevent="changePassword">
+        <p v-if="!auth.user?.has_password" class="text-sm text-ink-2">
+          You sign in with Google.
+          <RouterLink :to="{ name: 'forgot-password', query: { email: auth.user?.email } }" class="link">Set a password</RouterLink>
+          to also sign in with your email.
+        </p>
+        <form v-else class="grid gap-4 sm:grid-cols-3" @submit.prevent="changePassword">
           <div>
             <label class="label" for="pw-cur">Current</label>
             <input id="pw-cur" v-model="pw.current_password" type="password" class="field" required autocomplete="current-password" />
           </div>
           <div>
             <label class="label" for="pw-new">New</label>
-            <input id="pw-new" v-model="pw.new_password" type="password" class="field" required minlength="6" autocomplete="new-password" />
+            <input id="pw-new" v-model="pw.new_password" type="password" class="field" required minlength="8" maxlength="72" autocomplete="new-password" />
           </div>
           <div>
             <label class="label" for="pw-con">Repeat new</label>
-            <input id="pw-con" v-model="pw.confirm" type="password" class="field" required minlength="6" autocomplete="new-password" />
+            <input id="pw-con" v-model="pw.confirm" type="password" class="field" required minlength="8" maxlength="72" autocomplete="new-password" />
           </div>
           <div class="flex justify-end sm:col-span-3">
             <button class="btn btn-outline" :disabled="savingPw">{{ savingPw ? "Updating…" : "Update password" }}</button>

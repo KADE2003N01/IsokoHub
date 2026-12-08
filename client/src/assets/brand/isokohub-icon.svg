@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="IsokoHub">
+  <rect width="48" height="48" rx="11" fill="#193B50"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10 21l3-7h22l3 7a3.5 3.5 0 0 1-7 0a3.5 3.5 0 0 1-7 0a3.5 3.5 0 0 1-7 0a3.5 3.5 0 0 1-7 0z"/>
+    <path d="M12.5 25v11a2 2 0 0 0 2 2h19a2 2 0 0 0 2-2V25"/>
+    <path d="M20.5 38v-6a3.5 3.5 0 0 1 7 0v6"/>
+  </g>
+</svg>

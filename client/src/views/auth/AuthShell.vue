@@ -1,6 +1,11 @@
 <script setup>
 import Logo from "../../components/ui/Logo.vue";
-defineProps({ image: String, quote: String, who: String });
+// The smaller auth pages (verify, forgot, reset) use the default artwork.
+defineProps({
+  image: { type: String, default: "https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=1400&q=72&auto=format&fit=crop" },
+  quote: { type: String, default: "I order the brochettes during my 10 o'clock and they're waiting for me at 11. Game changer during exams." },
+  who: { type: String, default: "Grace I., Computer Engineering, Year 3" },
+});
 </script>
 
 <template>

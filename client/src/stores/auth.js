@@ -1,10 +1,16 @@
+// The single place the frontend talks to /auth. Pages call these actions and only
+// deal with showing results; they never call the auth API directly.
 import { ref, computed } from "vue";
 import { defineStore } from "pinia";
 import api from "../composables/useApi.js";
+import { API_BASE_URL } from "../lib/urls.js";
+
+const TOKEN_KEY = "token";
 
 export const useAuthStore = defineStore("auth", () => {
   const user = ref(null);
-  const token = ref(localStorage.getItem("token"));
+  const token = ref(localStorage.getItem(TOKEN_KEY));
+  const googleEnabled = ref(false);
 
   const isAuthenticated = computed(() => !!token.value && !!user.value);
   const isVendor = computed(() => user.value?.role === "VENDOR");
@@ -14,21 +20,82 @@ export const useAuthStore = defineStore("auth", () => {
   function setSession(data) {
     token.value = data.token;
     user.value = data.user;
-    localStorage.setItem("token", data.token);
+    localStorage.setItem(TOKEN_KEY, data.token);
   }
 
+  /** Clears this browser's session. Other devices stay signed in (see logoutEverywhere). */
+  function logout() {
+    user.value = null;
+    token.value = null;
+    localStorage.removeItem(TOKEN_KEY);
+  }
+
+  // ── Email + password ──
+  /** Creates the account. Resolves with { status: "VERIFICATION_REQUIRED", email, emailVia }. */
   async function register(payload) {
     const { data } = await api.post("/auth/register", payload);
-    setSession(data);
     return data;
   }
 
+  /** Rejects with code EMAIL_NOT_VERIFIED (403) when the email still needs confirming. */
   async function login(payload) {
     const { data } = await api.post("/auth/login", payload);
     setSession(data);
     return data;
   }
 
+  async function verifyEmail(email, code) {
+    const { data } = await api.post("/auth/verify-email", { email, code });
+    setSession(data);
+    return data;
+  }
+
+  async function resendVerification(email) {
+    const { data } = await api.post("/auth/verify-email/resend", { email });
+    return data;
+  }
+
+  async function forgotPassword(email) {
+    const { data } = await api.post("/auth/forgot-password", { email });
+    return data;
+  }
+
+  async function checkResetLink(resetToken) {
+    await api.post("/auth/reset-password/check", { token: resetToken });
+  }
+
+  async function resetPassword(resetToken, password) {
+    const { data } = await api.post("/auth/reset-password", { token: resetToken, password });
+    setSession(data);
+    return data;
+  }
+
+  // ── Google ──
+  async function loadProviders() {
+    try {
+      const { data } = await api.get("/auth/providers");
+      googleEnabled.value = !!data.google;
+    } catch {
+      googleEnabled.value = false;
+    }
+  }
+
+  /** Full-page navigation to the API, which redirects to Google. */
+  function startGoogleSignIn({ role = "STUDENT", redirect = "" } = {}) {
+    const params = new URLSearchParams({ role, redirect });
+    window.location.assign(`${API_BASE_URL}/auth/google?${params}`);
+  }
+
+  /** Called by the /auth/google page with the token from the URL fragment. */
+  async function acceptGoogleToken(newToken) {
+    token.value = newToken;
+    localStorage.setItem(TOKEN_KEY, newToken);
+    await fetchMe();
+    if (!user.value) throw new Error("Google sign-in failed. Please try again.");
+    return user.value;
+  }
+
+  // ── Signed-in account ──
   async function fetchMe() {
     if (!token.value) return;
     try {
@@ -45,11 +112,21 @@ export const useAuthStore = defineStore("auth", () => {
     return data.user;
   }
 
-  function logout() {
-    user.value = null;
-    token.value = null;
-    localStorage.removeItem("token");
+  /** Changing the password signs out other sessions; the server returns a fresh token for this one. */
+  async function changePassword(payload) {
+    const { data } = await api.post("/auth/me/password", payload);
+    setSession(data);
+    return data;
   }
 
-  return { user, token, isAuthenticated, isVendor, isStudent, firstName, register, login, logout, fetchMe, updateMe };
+  async function logoutEverywhere() {
+    await api.post("/auth/logout-all");
+    logout();
+  }
+
+  return {
+    user, token, googleEnabled, isAuthenticated, isVendor, isStudent, firstName,
+    register, login, logout, verifyEmail, resendVerification, forgotPassword, checkResetLink, resetPassword,
+    loadProviders, startGoogleSignIn, acceptGoogleToken, fetchMe, updateMe, changePassword, logoutEverywhere,
+  };
 });

@@ -106,7 +106,7 @@ async function toggleOpen() {
 function logout() {
   auth.logout();
   shop.reset();
-  document.title = "CampusBite";
+  document.title = "IsokoHub";
   router.push("/login");
 }
 </script>
