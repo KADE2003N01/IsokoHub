@@ -410,7 +410,7 @@ async function main() {
     const email = `${name.split(" ")[0].toLowerCase()}@campusbite.test`;
     students.push(
       await prisma.user.create({
-        data: { name, email, password_hash: hash, role: "STUDENT", phone: `07${pick(["8", "9", "2", "3"])}${String(between(0, 9999999)).padStart(7, "0")}` },
+        data: { name, email, password_hash: hash, email_verified_at: new Date(), role: "STUDENT", phone: `07${pick(["8", "9", "2", "3"])}${String(between(0, 9999999)).padStart(7, "0")}` },
       }),
     );
   }
@@ -419,7 +419,7 @@ async function main() {
   const shops = [];
   for (const s of SHOPS) {
     const user = await prisma.user.create({
-      data: { name: s.owner[0], email: s.owner[1], password_hash: hash, role: "VENDOR", phone: s.phone },
+      data: { name: s.owner[0], email: s.owner[1], password_hash: hash, email_verified_at: new Date(), role: "VENDOR", phone: s.phone },
     });
     const vendor = await prisma.vendor.create({
       data: {

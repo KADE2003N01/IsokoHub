@@ -3,7 +3,9 @@ import { AppError } from "../utils/errors.js";
 
 export function errorHandler(err, req, res, next) {
   if (err instanceof AppError) {
-    return res.status(err.statusCode).json({ error: err.message });
+    const body = { error: err.message };
+    if (err.code) body.code = err.code;
+    return res.status(err.statusCode).json(body);
   }
   if (err instanceof multer.MulterError) {
     const msg = err.code === "LIMIT_FILE_SIZE" ? "Images must be under 4 MB" : err.code === "LIMIT_FILE_COUNT" ? "Up to 4 photos per review" : err.message;

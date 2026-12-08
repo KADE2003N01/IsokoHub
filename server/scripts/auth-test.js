@@ -1,0 +1,329 @@
+/**
+ * End-to-end test of authentication and email handling.
+ *
+ *   npm run test:auth
+ *
+ * Starts its own API on a spare port with emails printed to the console (no real
+ * email is sent), reads codes and links from that output, and checks every flow.
+ * It uses only throwaway accounts (authtest+...@example.test) and deletes them at the end.
+ * Existing users are never touched.
+ */
+import "dotenv/config";
+import { spawn } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { PrismaClient } from "@prisma/client";
+
+// Never use real email or Google credentials from .env in tests: emails go to the console.
+for (const key of ["BREVO_API_KEY", "BREVO_SENDER_EMAIL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"]) process.env[key] = "";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const prisma = new PrismaClient();
+const RUN = Date.now().toString(36);
+const testEmail = (name) => `authtest+${RUN}-${name}@example.test`;
+
+let passed = 0;
+let failed = 0;
+function check(condition, label, detail) {
+  if (condition) {
+    passed++;
+    console.log(`  ✓ ${label}`);
+  } else {
+    failed++;
+    console.log(`  ✗ ${label}${detail !== undefined ? `\n      got: ${JSON.stringify(detail).slice(0, 300)}` : ""}`);
+  }
+}
+
+// ── A private API instance whose console output we can read ──────────────
+
+async function startServer(port, extraEnv = {}) {
+  const env = { ...process.env, PORT: String(port), BREVO_API_KEY: "", BREVO_SENDER_EMAIL: "", GOOGLE_CLIENT_ID: "", GOOGLE_CLIENT_SECRET: "", ...extraEnv };
+  const child = spawn(process.execPath, [path.join(here, "../src/index.js")], { env, stdio: ["ignore", "pipe", "pipe"] });
+  const server = { port, output: "", child, base: `http://localhost:${port}/api/v1` };
+  child.stdout.on("data", (d) => (server.output += d));
+  child.stderr.on("data", (d) => (server.output += d));
+  for (let i = 0; i < 100 && !server.output.includes("Server running"); i++) await new Promise((r) => setTimeout(r, 100));
+  if (!server.output.includes("Server running")) throw new Error(`API did not start:\n${server.output}`);
+  return server;
+}
+
+async function call(server, method, route, { body, token, redirect = "follow" } = {}) {
+  const headers = {};
+  if (body) headers["content-type"] = "application/json";
+  if (token) headers.authorization = `Bearer ${token}`;
+  const res = await fetch(server.base + route, { method, headers, body: body && JSON.stringify(body), redirect });
+  const data = await res.json().catch(() => null);
+  return { status: res.status, data, headers: res.headers };
+}
+
+/** Waits for the next printed email to `to` after `fromIndex` and returns its text. */
+async function emailTo(server, to, fromIndex, subjectPart = "") {
+  for (let i = 0; i < 50; i++) {
+    const chunk = server.output.slice(fromIndex);
+    const at = chunk.indexOf(`To: ${to}\nSubject: `);
+    if (at !== -1 && chunk.slice(at).split("\n")[1].includes(subjectPart)) return chunk.slice(at, at + 1500);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return null;
+}
+const codeIn = (email) => /verification code is: (\d{6})/.exec(email || "")?.[1];
+const resetTokenIn = (email) => /reset-password\?token=([\w.%-]+)/.exec(email || "")?.[1];
+
+// ── Tests ─────────────────────────────────────────────────────────────────
+
+async function emailPasswordFlows(api) {
+  console.log("\nRegistration");
+  const email = testEmail("main");
+  let r = await call(api, "POST", "/auth/register", { body: { name: "Test Student", email: "not-an-email", password: "longenough1", role: "STUDENT" } });
+  check(r.status === 400, "rejects an invalid email", r.data);
+  r = await call(api, "POST", "/auth/register", { body: { name: "Test Student", email, password: "short", role: "STUDENT" } });
+  check(r.status === 400 && /8 characters/.test(r.data?.error), "rejects a password under 8 characters", r.data);
+  r = await call(api, "POST", "/auth/register", { body: { name: "Test Student", email, password: "x".repeat(73), role: "STUDENT" } });
+  check(r.status === 400, "rejects a password over 72 bytes", r.data);
+
+  let mark = api.output.length;
+  r = await call(api, "POST", "/auth/register", { body: { name: "Test Student", email, password: "firstPass123", role: "STUDENT" } });
+  check(r.status === 201 && r.data?.status === "VERIFICATION_REQUIRED" && !r.data.token, "creates the account without signing in", r.data);
+  check(r.data?.emailVia === "console", "reports the email as console-only, not as sent", r.data);
+  const firstCode = codeIn(await emailTo(api, email, mark, "verification code"));
+  check(!!firstCode, "verification email contains a 6-digit code");
+
+  const stored = await prisma.user.findUnique({ where: { email } });
+  check(stored?.password_hash?.startsWith("$2") && stored.password_hash !== "firstPass123", "password is stored as a bcrypt hash");
+  const tokenRow = await prisma.authToken.findFirst({ where: { user_id: stored.id } });
+  check(tokenRow && tokenRow.token_hash !== firstCode && tokenRow.token_hash.length === 64, "only an HMAC of the code is stored");
+
+  r = await call(api, "POST", "/auth/register", { body: { name: "Again", email: email.toUpperCase(), password: "firstPass123", role: "STUDENT" } });
+  check(r.status === 409 && r.data?.code === "EMAIL_TAKEN", "duplicate email (any letter case) is refused", r.data);
+
+  console.log("\nSign-in before confirming");
+  mark = api.output.length;
+  r = await call(api, "POST", "/auth/login", { body: { email, password: "firstPass123" } });
+  check(r.status === 403 && r.data?.code === "EMAIL_NOT_VERIFIED" && !r.data.token, "unconfirmed account cannot sign in", r.data);
+  check(!(await emailTo(api, email, mark, "verification code")), "no second code within the 60 s cooldown");
+  r = await call(api, "POST", "/auth/login", { body: { email, password: "wrongPass123" } });
+  const wrongPassword = r.data;
+  r = await call(api, "POST", "/auth/login", { body: { email: testEmail("nobody"), password: "wrongPass123" } });
+  check(r.status === 401 && JSON.stringify(r.data) === JSON.stringify(wrongPassword), "wrong password and unknown email give the identical answer", [wrongPassword, r.data]);
+
+  console.log("\nEmail verification");
+  r = await call(api, "POST", "/auth/verify-email", { body: { email, code: firstCode === "000000" ? "000001" : "000000" } });
+  check(r.status === 400 && r.data?.code === "CODE_INCORRECT" && /4 attempts left/.test(r.data.error), "wrong code is refused and counts down", r.data);
+  r = await call(api, "POST", "/auth/verify-email/resend", { body: { email } });
+  check(r.status === 200 && /If that account/.test(r.data?.message), "resend answers generically", r.data);
+  r = await call(api, "POST", "/auth/verify-email", { body: { email, code: firstCode } });
+  check(r.status === 200 && r.data?.token && r.data.user?.email_verified === true, "correct code confirms the email and signs in", r.data);
+  check(!!(await emailTo(api, email, mark, "Welcome")), "welcome email is sent after confirming");
+  r = await call(api, "POST", "/auth/verify-email", { body: { email, code: firstCode } });
+  check(r.status === 409 && r.data?.code === "ALREADY_VERIFIED", "the same code cannot be used again", r.data);
+
+  console.log("\nSessions and protected routes");
+  r = await call(api, "POST", "/auth/login", { body: { email, password: "firstPass123" } });
+  check(r.status === 200 && r.data?.token && !("password_hash" in r.data.user), "confirmed account signs in; no hash in the response", r.data);
+  const session1 = r.data.token;
+  r = await call(api, "GET", "/auth/me", { token: session1 });
+  check(r.status === 200 && r.data.user.email === email && r.data.user.has_password === true, "/auth/me returns the account", r.data);
+  r = await call(api, "GET", "/auth/me");
+  check(r.status === 401, "/auth/me without a token is refused", r.data);
+  r = await call(api, "GET", "/auth/me", { token: "not.a.jwt" });
+  check(r.status === 401 && /expired/.test(r.data?.error), "a forged token is refused", r.data);
+  r = await call(api, "GET", "/orders", { token: session1 });
+  check(r.status === 200, "a student-only route accepts the session", r.status);
+  r = await call(api, "GET", "/vendor/profile", { token: session1 });
+  check(r.status === 403, "a vendor-only route refuses a student", r.status);
+
+  console.log("\nForgotten password");
+  mark = api.output.length;
+  const unknown = await call(api, "POST", "/auth/forgot-password", { body: { email: testEmail("nobody") } });
+  const known = await call(api, "POST", "/auth/forgot-password", { body: { email } });
+  check(unknown.status === 200 && JSON.stringify(unknown.data) === JSON.stringify(known.data), "same answer for known and unknown emails", [unknown.data, known.data]);
+  const linkToken = decodeURIComponent(resetTokenIn(await emailTo(api, email, mark, "Reset")) || "");
+  check(!!linkToken, "reset email contains a link");
+  check(!(await emailTo(api, testEmail("nobody"), mark)), "no email is sent for an unknown address");
+
+  r = await call(api, "POST", "/auth/reset-password/check", { body: { token: `${linkToken}x` } });
+  check(r.status === 400 && r.data?.code === "RESET_LINK_INVALID", "a tampered link is refused", r.data);
+  r = await call(api, "POST", "/auth/reset-password/check", { body: { token: linkToken } });
+  check(r.status === 200, "the real link is accepted", r.data);
+  r = await call(api, "POST", "/auth/reset-password", { body: { token: linkToken, password: "short" } });
+  check(r.status === 400, "a weak new password is refused", r.data);
+  mark = api.output.length;
+  r = await call(api, "POST", "/auth/reset-password", { body: { token: linkToken, password: "secondPass456" } });
+  check(r.status === 200 && r.data?.token, "password is reset and a new session issued", r.data);
+  const session2 = r.data.token;
+  check(!!(await emailTo(api, email, mark, "password was changed")), "a security notice is emailed");
+  r = await call(api, "GET", "/auth/me", { token: session1 });
+  check(r.status === 401, "sessions from before the reset are signed out", r.status);
+  r = await call(api, "POST", "/auth/reset-password", { body: { token: linkToken, password: "thirdPass789" } });
+  check(r.status === 400 && r.data?.code === "RESET_LINK_INVALID", "the link works only once", r.data);
+  r = await call(api, "POST", "/auth/login", { body: { email, password: "firstPass123" } });
+  check(r.status === 401, "old password no longer works", r.status);
+  r = await call(api, "POST", "/auth/login", { body: { email, password: "secondPass456" } });
+  check(r.status === 200, "new password works", r.status);
+
+  console.log("\nChange password and sign out everywhere");
+  r = await call(api, "POST", "/auth/me/password", { token: session2, body: { current_password: "nope", new_password: "fourthPass000" } });
+  check(r.status === 400 && r.data?.code === "WRONG_PASSWORD", "wrong current password is refused", r.data);
+  r = await call(api, "POST", "/auth/me/password", { token: session2, body: { current_password: "secondPass456", new_password: "fourthPass000" } });
+  check(r.status === 200 && r.data?.token, "password change returns a fresh session", r.data);
+  const session3 = r.data.token;
+  r = await call(api, "GET", "/auth/me", { token: session2 });
+  check(r.status === 401, "the previous session is signed out", r.status);
+  r = await call(api, "POST", "/auth/logout-all", { token: session3 });
+  check(r.status === 200, "sign out everywhere succeeds", r.data);
+  r = await call(api, "GET", "/auth/me", { token: session3 });
+  check(r.status === 401, "after signing out everywhere, the session no longer works", r.status);
+}
+
+async function codeAttemptLimit(api) {
+  console.log("\nCode attempt limit");
+  const email = testEmail("guess");
+  const mark = api.output.length;
+  await call(api, "POST", "/auth/register", { body: { name: "Guesser", email, password: "guessPass123", role: "VENDOR" } });
+  const realCode = codeIn(await emailTo(api, email, mark, "verification code"));
+  const wrong = realCode === "111111" ? "222222" : "111111";
+  let r;
+  for (let i = 0; i < 5; i++) r = await call(api, "POST", "/auth/verify-email", { body: { email, code: wrong } });
+  check(r.status === 400 && r.data?.code === "CODE_EXPIRED", "five wrong guesses cancel the code", r.data);
+  r = await call(api, "POST", "/auth/verify-email", { body: { email, code: realCode } });
+  check(r.status === 400 && r.data?.code === "CODE_EXPIRED", "even the right code fails after that", r.data);
+}
+
+async function googleRoutes(api) {
+  console.log("\nGoogle routes (Google not configured)");
+  let r = await call(api, "GET", "/auth/providers");
+  check(r.status === 200 && r.data?.google === false, "providers reports Google off", r.data);
+  r = await call(api, "GET", "/auth/google", { redirect: "manual" });
+  check(r.status === 302 && /\/auth\/google#error=/.test(r.headers.get("location")), "start route explains it isn't set up", r.headers.get("location"));
+
+  console.log("\nGoogle routes (configured with test values)");
+  const g = await startServer(api.port + 1, {
+    GOOGLE_CLIENT_ID: "test-client.apps.googleusercontent.com",
+    GOOGLE_CLIENT_SECRET: "test-secret",
+    GOOGLE_CALLBACK_URL: "http://localhost:5173/api/v1/auth/google/callback",
+  });
+  try {
+    r = await call(g, "GET", "/auth/providers");
+    check(r.data?.google === true, "providers reports Google on", r.data);
+    r = await call(g, "GET", "/auth/google?role=VENDOR&redirect=//evil.example", { redirect: "manual" });
+    const location = new URL(r.headers.get("location"));
+    const cookie = r.headers.get("set-cookie") || "";
+    check(location.host === "accounts.google.com" && location.searchParams.get("client_id") === "test-client.apps.googleusercontent.com", "redirects to Google with our client id", location.href);
+    check(location.searchParams.get("redirect_uri") === "http://localhost:5173/api/v1/auth/google/callback" && !location.href.includes("test-secret"), "uses the callback URL and never exposes the secret");
+    check(/HttpOnly/i.test(cookie) && /SameSite=Lax/i.test(cookie), "state cookie is HttpOnly and SameSite=Lax", cookie);
+    const saved = JSON.parse(Buffer.from(cookie.split(";")[0].split("=")[1], "base64url").toString());
+    check(saved.role === "VENDOR" && saved.redirect === "", "role kept, off-site redirect dropped", saved);
+
+    r = await call(g, "GET", `/auth/google/callback?code=x&state=forged`, { redirect: "manual" });
+    check(/#error=/.test(r.headers.get("location")) && !/token=/.test(r.headers.get("location")), "callback without the state cookie is refused", r.headers.get("location"));
+    r = await call(g, "GET", `/auth/google/callback?error=access_denied`, { redirect: "manual" });
+    check(/cancelled/.test(decodeURIComponent(r.headers.get("location"))), "pressing Cancel on Google is reported as cancelled");
+  } finally {
+    g.child.kill();
+  }
+}
+
+async function googleAccountRules() {
+  console.log("\nGoogle account matching (service level, fake verified profiles)");
+  const auth = await import("../src/services/authService.js");
+  const id = (n) => `test-google-${RUN}-${n}`;
+
+  const fresh = await auth.signInWithGoogle({ googleId: id(1), email: testEmail("g-new"), emailVerified: true, name: "Google New" }, "VENDOR");
+  check(fresh.isNew && fresh.user.role === "VENDOR" && fresh.user.email_verified && !fresh.user.has_password, "new Google user is created verified, with the chosen role, no password");
+  const again = await auth.signInWithGoogle({ googleId: id(1), email: testEmail("g-new"), emailVerified: true, name: "Google New" }, "STUDENT");
+  check(again.user.id === fresh.user.id && !again.isNew && again.user.role === "VENDOR", "signing in again finds the same account (no duplicate)");
+
+  let refused = null;
+  try {
+    await auth.signInWithGoogle({ googleId: id(2), email: testEmail("g-unverified"), emailVerified: false, name: "X" });
+  } catch (e) {
+    refused = e;
+  }
+  check(refused?.code === "GOOGLE_EMAIL_UNVERIFIED", "a Google account with an unverified email is refused");
+
+  // Someone registered this email with a password but never confirmed it.
+  const squatted = await prisma.user.create({ data: { name: "Squatter", email: testEmail("g-squat"), password_hash: "$2a$12$abcdefghijklmnopqrstuv", role: "STUDENT" } });
+  const linked = await auth.signInWithGoogle({ googleId: id(3), email: squatted.email, emailVerified: true, name: "Real Owner" });
+  const after = await prisma.user.findUnique({ where: { id: squatted.id } });
+  check(linked.user.id === squatted.id && after.password_hash === null && after.token_version === 1 && after.email_verified_at, "linking an UNconfirmed account removes its unproven password");
+
+  const owner = await prisma.user.create({ data: { name: "Owner", email: testEmail("g-owner"), password_hash: "$2a$12$abcdefghijklmnopqrstuv", role: "STUDENT", email_verified_at: new Date() } });
+  await auth.signInWithGoogle({ googleId: id(4), email: owner.email, emailVerified: true, name: "Owner" });
+  const ownerAfter = await prisma.user.findUnique({ where: { id: owner.id } });
+  check(ownerAfter.google_id === id(4) && ownerAfter.password_hash !== null, "linking a confirmed account keeps its password");
+  try {
+    refused = null;
+    await auth.signInWithGoogle({ googleId: id(5), email: owner.email, emailVerified: true, name: "Other" });
+  } catch (e) {
+    refused = e;
+  }
+  check(refused?.code === "GOOGLE_CONFLICT", "a different Google account can't take over a linked email");
+}
+
+async function brevoFailures(port) {
+  console.log("\nBrevo HTTP API failures");
+  const { sendWithBrevo, EmailDeliveryError } = await import("../src/services/email/brevoClient.js");
+  const message = { sender: { name: "IsokoHub", email: "noreply@example.test" }, to: { email: "nobody@example.test" }, subject: "test", html: "<p>t</p>", text: "t" };
+
+  let err = null;
+  try {
+    await sendWithBrevo({ apiKey: "xkeysib-invalid-test-key", ...message });
+  } catch (e) {
+    err = e;
+  }
+  if (/unreachable/.test(err?.message)) {
+    console.log(`  - skipped: real Brevo API check (${err.message})`);
+  } else {
+    check(err instanceof EmailDeliveryError && /HTTP 401/.test(err.message) && !err.message.includes("invalid-test-key"), "real Brevo API rejects a bad key; error names the status, not the key", err?.message);
+  }
+
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw new TypeError("fetch failed");
+  };
+  try {
+    err = null;
+    await sendWithBrevo({ apiKey: "k", ...message });
+  } catch (e) {
+    err = e;
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  check(err instanceof EmailDeliveryError && /unreachable/.test(err.message), "network failure becomes a clear EmailDeliveryError", err?.message);
+
+  // A server whose Brevo key is wrong: sign-up still works and says the email failed.
+  const b = await startServer(port, { BREVO_API_KEY: "xkeysib-invalid-test-key", BREVO_SENDER_EMAIL: "noreply@example.test" });
+  try {
+    const r = await call(b, "POST", "/auth/register", { body: { name: "Brevo Down", email: testEmail("brevo"), password: "brevoPass123", role: "STUDENT" } });
+    check(r.status === 201 && r.data?.emailVia === null, "sign-up succeeds and reports the email as NOT sent", r.data);
+    check(/Email "verify-email" to user #\d+ failed: Brevo (rejected the email \(HTTP 401|unreachable)/.test(b.output) && !b.output.includes("invalid-test-key"), "failure is logged without the API key", b.output.slice(-300));
+  } finally {
+    b.child.kill();
+  }
+}
+
+async function cleanup() {
+  const { count } = await prisma.user.deleteMany({ where: { email: { startsWith: `authtest+${RUN}-` } } });
+  console.log(`\nCleanup: removed ${count} test accounts (and their codes).`);
+}
+
+// ── Run ───────────────────────────────────────────────────────────────────
+const PORT = 3200 + Math.floor(Math.random() * 500);
+console.log(`Auth test run ${RUN}`);
+const api = await startServer(PORT);
+try {
+  await emailPasswordFlows(api);
+  await codeAttemptLimit(api);
+  await googleRoutes(api);
+  await googleAccountRules();
+  await brevoFailures(PORT + 2);
+} catch (err) {
+  failed++;
+  console.error("\nTest run crashed:", err);
+} finally {
+  api.child.kill();
+  await cleanup();
+  await prisma.$disconnect();
+}
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

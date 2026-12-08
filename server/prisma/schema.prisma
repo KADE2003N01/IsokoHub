@@ -14,17 +14,47 @@ enum Role {
 }
 
 model User {
-  id            Int        @id @default(autoincrement())
-  name          String
-  email         String     @unique
-  phone         String?
-  password_hash String
-  role          Role
-  created_at    DateTime   @default(now())
-  vendor        Vendor?
-  orders        Order[]
-  reviews       Review[]
-  favorites     Favorite[]
+  id                Int         @id @default(autoincrement())
+  name              String
+  email             String      @unique
+  phone             String?
+  /// Null for accounts created with Google that never set a password.
+  password_hash     String?
+  role              Role
+  /// Set when the person proves they own the email (code, reset link or Google).
+  email_verified_at DateTime?
+  /// Google account id ("sub"), set when the account is linked to Google.
+  google_id         String?     @unique
+  /// Bumped on password change/reset; session tokens carrying an older value stop working.
+  token_version     Int         @default(0)
+  created_at        DateTime    @default(now())
+  vendor            Vendor?
+  orders            Order[]
+  reviews           Review[]
+  favorites         Favorite[]
+  auth_tokens       AuthToken[]
+}
+
+enum AuthTokenPurpose {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+}
+
+/// One-time secrets sent by email: 6-digit verification codes and password-reset links.
+/// Only a keyed hash is stored, never the code or link itself.
+model AuthToken {
+  id         Int              @id @default(autoincrement())
+  user_id    Int
+  purpose    AuthTokenPurpose
+  token_hash String
+  expires_at DateTime
+  used_at    DateTime?
+  attempts   Int              @default(0)
+  created_at DateTime         @default(now())
+  user       User             @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id, purpose, created_at])
+  @@index([token_hash])
 }
 
 model Vendor {

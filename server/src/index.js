@@ -1,8 +1,9 @@
+// Load and check the environment before any other module (including the Prisma client) runs.
+import { config } from "./config/env.js";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
-import dotenv from "dotenv";
 import authRoutes from "./routes/auth.js";
 import catalogRoutes from "./routes/catalog.js";
 import studentRoutes from "./routes/student.js";
@@ -11,35 +12,23 @@ import { errorHandler } from "./middleware/errorHandler.js";
 import { sanitizeBody } from "./middleware/sanitize.js";
 import { UPLOAD_DIR } from "./middleware/upload.js";
 import { streamRouter } from "./realtime.js";
+import prisma from "./utils/prisma.js";
 
-dotenv.config();
 // Opening hours and pickup slots are local campus time.
 process.env.TZ ||= "Africa/Kigali";
-
-if (!process.env.JWT_SECRET) {
-  console.error("JWT_SECRET is not set. Copy .env.example to .env first.");
-  process.exit(1);
-}
 
 const app = express();
 // Behind a reverse proxy (nginx, Render, etc.) set TRUST_PROXY=1 so req.ip is the real client address.
 if (process.env.TRUST_PROXY) app.set("trust proxy", Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY);
-const port = process.env.PORT || 3001;
+const port = config.port;
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
-app.use(cors({ origin: process.env.CLIENT_URL || "http://localhost:5173", credentials: true }));
+// Only the frontend origin may call the API from a browser. Auth uses a Bearer header, not cookies.
+app.use(cors({ origin: config.clientUrl }));
 app.use(express.json({ limit: "1mb" }));
 app.use(sanitizeBody);
 
 app.use("/uploads", express.static(UPLOAD_DIR, { maxAge: "7d", fallthrough: false }));
-
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 30,
-  message: { error: "Too many attempts, please try again in a few minutes" },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
 
 // Generous: vendor boards and order trackers poll every few seconds.
 const apiLimiter = rateLimit({
@@ -51,9 +40,17 @@ const apiLimiter = rateLimit({
 });
 
 app.get("/api/v1/health", (req, res) => res.json({ status: "ok" }));
+// Confirms the API can reach the database (no connection details are returned).
+app.get("/api/v1/health/db", async (req, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({ status: "ok", database: "connected" });
+  } catch {
+    res.status(503).json({ status: "error", database: "unreachable" });
+  }
+});
 
-app.use("/api/v1/auth/login", authLimiter);
-app.use("/api/v1/auth/register", authLimiter);
+// Auth routes carry their own, stricter rate limits.
 app.use("/api/v1/auth", authRoutes);
 // Long-lived push connection; not rate-limited per request
 app.use("/api/v1", streamRouter);
@@ -67,4 +64,7 @@ app.use(errorHandler);
 
 app.listen(port, () => {
   console.log(`Server running on http://localhost:${port}`);
+  // Modes only, never keys.
+  console.log(`  Email: ${config.brevo.enabled ? "Brevo HTTP API" : "dev console (emails are printed here, not sent)"}`);
+  console.log(`  Google sign-in: ${config.google.enabled ? `on (callback ${config.google.callbackUrl})` : "off (GOOGLE_CLIENT_ID/SECRET not set)"}`);
 });

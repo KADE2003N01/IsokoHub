@@ -1,135 +1,117 @@
+// /api/v1/auth: thin HTTP layer. Business rules live in services/authService.js.
 import { Router } from "express";
-import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
-import prisma from "../utils/prisma.js";
-import { AppError } from "../utils/errors.js";
+import crypto from "node:crypto";
+import rateLimit from "express-rate-limit";
 import { authenticate } from "../middleware/auth.js";
+import { config } from "../config/env.js";
+import { AppError } from "../utils/errors.js";
+import * as auth from "../services/authService.js";
+import { googleAuthUrl, googleProfileFromCode } from "../services/googleOAuth.js";
 
 const router = Router();
 
-const USER_SELECT = { id: true, name: true, email: true, phone: true, role: true, created_at: true };
-
-router.post("/register", async (req, res, next) => {
+/** Wraps a service call: body in, JSON out, errors to the error handler. */
+const handle = (fn, status = 200) => async (req, res, next) => {
   try {
-    const { name, email, password, role, phone } = req.body;
-    const cleanEmail = String(email || "").trim().toLowerCase();
-
-    if (!name || !email || !password || !role) {
-      throw new AppError("All fields are required", 400);
-    }
-
-    if (!["STUDENT", "VENDOR"].includes(role)) {
-      throw new AppError("Role must be STUDENT or VENDOR", 400);
-    }
-
-    if (password.length < 6) {
-      throw new AppError("Password must be at least 6 characters", 400);
-    }
-
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      throw new AppError("Enter a valid email address", 400);
-    }
-
-    const existing = await prisma.user.findUnique({ where: { email: cleanEmail } });
-    if (existing) {
-      throw new AppError("Email already registered", 409);
-    }
-
-    const password_hash = await bcrypt.hash(password, 10);
-
-    const user = await prisma.user.create({
-      data: { name: String(name).slice(0, 80), email: cleanEmail, phone: phone || null, password_hash, role },
-      select: USER_SELECT,
-    });
-
-    const token = jwt.sign(
-      { id: user.id, role: user.role },
-      process.env.JWT_SECRET,
-      { expiresIn: "7d" },
-    );
-
-    res.status(201).json({ user, token });
+    res.status(status).json(await fn(req));
   } catch (err) {
     next(err);
   }
-});
+};
 
-router.post("/login", async (req, res, next) => {
+// ── Rate limits (per IP address) ──────────────────────────────────────────
+const limiter = (max, minutes = 15) =>
+  rateLimit({
+    windowMs: minutes * 60_000,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: "Too many attempts. Please wait a few minutes and try again.", code: "RATE_LIMITED" },
+  });
+const signInLimit = limiter(30); // login, register, Google
+const codeLimit = limiter(30); // guessing 6-digit codes (each code also allows only 5 tries)
+const emailLimit = limiter(10); // anything that sends an email to someone
+
+// ── Email + password ──────────────────────────────────────────────────────
+router.post("/register", signInLimit, handle((req) => auth.register(req.body), 201));
+router.post("/login", signInLimit, handle((req) => auth.login(req.body)));
+
+router.post("/verify-email", codeLimit, handle((req) => auth.verifyEmail(req.body)));
+router.post("/verify-email/resend", emailLimit, handle((req) => auth.resendVerification(req.body)));
+
+router.post("/forgot-password", emailLimit, handle((req) => auth.forgotPassword(req.body)));
+// The reset token goes in the body, not the URL, so it doesn't end up in access logs.
+router.post("/reset-password/check", codeLimit, handle((req) => auth.checkResetLink(req.body)));
+router.post("/reset-password", codeLimit, handle((req) => auth.resetPassword(req.body)));
+
+// ── Signed-in account ─────────────────────────────────────────────────────
+router.get("/me", authenticate, handle((req) => auth.getAccount(req.user.id)));
+router.patch("/me", authenticate, handle((req) => auth.updateAccount(req.user.id, req.body)));
+router.post("/me/password", authenticate, handle((req) => auth.changePassword(req.user.id, req.body)));
+router.post("/logout-all", authenticate, handle((req) => auth.logoutEverywhere(req.user.id)));
+
+// ── Google ────────────────────────────────────────────────────────────────
+// Which sign-in methods the frontend should offer.
+router.get("/providers", (req, res) => res.json({ google: config.google.enabled }));
+
+// A short-lived, httpOnly cookie holds the random `state` (CSRF protection for the
+// OAuth redirect) plus the role and page to return to. It is scoped to these routes.
+const STATE_COOKIE = "isoko_oauth";
+const STATE_COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: config.isProduction,
+  sameSite: "lax", // must survive the top-level redirect back from Google
+  path: "/api/v1/auth/google",
+  maxAge: 10 * 60_000,
+};
+
+/** Only same-site paths like "/orders", never "//evil.com" or "https://...". */
+function safeRedirectPath(value) {
+  const path = String(value || "");
+  return path.startsWith("/") && !path.startsWith("//") && !path.startsWith("/\\") ? path.slice(0, 200) : "";
+}
+
+function readStateCookie(req) {
+  const raw = (req.headers.cookie || "").split(/;\s*/).find((c) => c.startsWith(`${STATE_COOKIE}=`));
   try {
-    const { email, password } = req.body;
-
-    if (!email || !password) {
-      throw new AppError("Email and password are required", 400);
-    }
-
-    const user = await prisma.user.findUnique({ where: { email: String(email).trim().toLowerCase() } });
-    if (!user) {
-      throw new AppError("Invalid email or password", 401);
-    }
-
-    const valid = await bcrypt.compare(password, user.password_hash);
-    if (!valid) {
-      throw new AppError("Invalid email or password", 401);
-    }
-
-    const token = jwt.sign(
-      { id: user.id, role: user.role },
-      process.env.JWT_SECRET,
-      { expiresIn: "7d" },
-    );
-
-    const { password_hash, ...safeUser } = user;
-    res.json({ user: safeUser, token });
-  } catch (err) {
-    next(err);
+    return raw ? JSON.parse(Buffer.from(raw.slice(STATE_COOKIE.length + 1), "base64url").toString()) : null;
+  } catch {
+    return null;
   }
+}
+
+/** Sends the browser back to the frontend; the session token rides in the #fragment, which is never sent to any server. */
+function backToApp(res, params) {
+  res.clearCookie(STATE_COOKIE, { ...STATE_COOKIE_OPTIONS, maxAge: undefined });
+  res.redirect(`${config.clientUrl}/auth/google#${new URLSearchParams(params)}`);
+}
+
+router.get("/google", signInLimit, (req, res) => {
+  if (!config.google.enabled) return backToApp(res, { error: "Google sign-in isn't set up on this server." });
+  const state = crypto.randomBytes(24).toString("base64url");
+  const value = { state, role: req.query.role === "VENDOR" ? "VENDOR" : "STUDENT", redirect: safeRedirectPath(req.query.redirect) };
+  res.cookie(STATE_COOKIE, Buffer.from(JSON.stringify(value)).toString("base64url"), STATE_COOKIE_OPTIONS);
+  res.redirect(googleAuthUrl(state));
 });
 
-router.get("/me", authenticate, async (req, res, next) => {
+router.get("/google/callback", signInLimit, async (req, res) => {
+  const saved = readStateCookie(req);
   try {
-    const user = await prisma.user.findUnique({
-      where: { id: req.user.id },
-      select: USER_SELECT,
-    });
-
-    if (!user) {
-      throw new AppError("User not found", 404);
+    if (req.query.error) {
+      // "access_denied" means the person pressed Cancel on Google's screen.
+      throw new AppError(req.query.error === "access_denied" ? "Google sign-in was cancelled." : "Google sign-in failed. Please try again.", 400);
     }
-
-    res.json({ user });
-  } catch (err) {
-    next(err);
-  }
-});
-
-router.patch("/me", authenticate, async (req, res, next) => {
-  try {
-    const { name, phone } = req.body;
-    if (!name || !String(name).trim()) throw new AppError("Name is required", 400);
-    if (phone && !/^07\d{8}$/.test(String(phone).replace(/\s/g, ""))) throw new AppError("Phone should look like 0788123456", 400);
-    const user = await prisma.user.update({
-      where: { id: req.user.id },
-      data: { name: String(name).trim().slice(0, 80), phone: phone ? String(phone).replace(/\s/g, "") : null },
-      select: USER_SELECT,
-    });
-    res.json({ user });
-  } catch (err) {
-    next(err);
-  }
-});
-
-router.post("/me/password", authenticate, async (req, res, next) => {
-  try {
-    const { current_password, new_password } = req.body;
-    if (!new_password || new_password.length < 6) throw new AppError("New password must be at least 6 characters", 400);
-    const user = await prisma.user.findUnique({ where: { id: req.user.id } });
-    if (!user || !(await bcrypt.compare(current_password || "", user.password_hash))) {
-      throw new AppError("Current password is incorrect", 400);
+    const expected = saved?.state || "";
+    const received = String(req.query.state || "");
+    if (!expected || expected.length !== received.length || !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(received))) {
+      throw new AppError("Your Google sign-in took too long or was started elsewhere. Please try again.", 400);
     }
-    await prisma.user.update({ where: { id: user.id }, data: { password_hash: await bcrypt.hash(new_password, 10) } });
-    res.json({ message: "Password updated" });
+    const profile = await googleProfileFromCode(String(req.query.code || ""));
+    const result = await auth.signInWithGoogle(profile, saved.role);
+    backToApp(res, { token: result.token, redirect: saved.redirect || "", new: result.isNew ? "1" : "" });
   } catch (err) {
-    next(err);
+    if (!(err instanceof AppError)) console.error(err);
+    backToApp(res, { error: err instanceof AppError ? err.message : "Google sign-in failed. Please try again." });
   }
 });
 

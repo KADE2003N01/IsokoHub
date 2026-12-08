@@ -1,0 +1,38 @@
+// Session tokens are signed JWTs sent by the browser in the Authorization header
+// (not cookies, so CSRF does not apply). Each token carries the user's
+// token_version; bumping that number in the database signs out every older token.
+import jwt from "jsonwebtoken";
+import { config } from "../config/env.js";
+
+export function createSessionToken(user) {
+  return jwt.sign(
+    { id: user.id, role: user.role, tv: user.token_version },
+    config.jwt.secret,
+    { expiresIn: config.jwt.expiresIn },
+  );
+}
+
+/** Returns the token payload, or null when the token is missing, expired or tampered with. */
+export function readSessionToken(token) {
+  if (!token) return null;
+  try {
+    return jwt.verify(token, config.jwt.secret);
+  } catch {
+    return null;
+  }
+}
+
+/** The public view of a user: never includes the password hash or Google id. */
+export function publicUser(user) {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    phone: user.phone,
+    role: user.role,
+    created_at: user.created_at,
+    email_verified: Boolean(user.email_verified_at),
+    has_password: Boolean(user.password_hash),
+    google_linked: Boolean(user.google_id),
+  };
+}

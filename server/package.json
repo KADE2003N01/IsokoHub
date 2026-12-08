@@ -4,13 +4,22 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --watch src/index.js",
+    "dev": "node --watch --watch-path=src src/index.js",
     "start": "node src/index.js",
-    "db:push": "npx prisma db push",
+    "postinstall": "prisma generate",
+    "db": "node scripts/db-help.js",
+    "db:check": "node scripts/db-check.js",
+    "db:status": "prisma migrate status",
+    "db:deploy": "prisma migrate deploy",
+    "db:new": "prisma migrate dev --create-only",
+    "db:baseline": "prisma migrate resolve --applied 0_init",
+    "db:generate": "prisma generate",
+    "db:studio": "prisma studio",
+    "db:backup": "node scripts/db-backup.js",
     "db:seed": "node prisma/seed.js",
     "db:seed:nearby": "node prisma/seed-ur-cst-nearby.js",
-    "db:studio": "npx prisma studio",
-    "test:smoke": "node scripts/smoke-test.js"
+    "test:smoke": "node scripts/smoke-test.js",
+    "test:auth": "node scripts/auth-test.js"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
@@ -21,9 +30,7 @@
     "express-rate-limit": "^8.7.5",
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
-    "multer": "^2.5.0"
-  },
-  "devDependencies": {
+    "multer": "^2.5.0",
     "prisma": "^6.19.3"
   }
 }
