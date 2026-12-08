@@ -9,6 +9,7 @@ import { useCooldown } from "../../composables/useCooldown.js";
 import { afterLoginPath } from "../../lib/authRedirect.js";
 import AuthShell from "./AuthShell.vue";
 import AuthAlert from "../../components/auth/AuthAlert.vue";
+import CodeInput from "../../components/auth/CodeInput.vue";
 
 const auth = useAuthStore();
 const router = useRouter();
@@ -61,9 +62,8 @@ async function resend() {
   }
 }
 
-function onCodeInput(event) {
-  code.value = event.target.value.replace(/\D/g, "").slice(0, 6);
-  if (code.value.length === 6 && email.value && !busy.value) submit();
+function onCodeComplete() {
+  if (email.value && !busy.value) submit();
 }
 
 // Opened from the email link: the code is already filled in.
@@ -85,18 +85,7 @@ onMounted(() => {
       </div>
       <div>
         <label class="label" for="v-code">Code</label>
-        <input
-          id="v-code"
-          :value="code"
-          class="field num text-center text-2xl tracking-[0.5em]"
-          inputmode="numeric"
-          autocomplete="one-time-code"
-          pattern="\d{6}"
-          maxlength="6"
-          placeholder="••••••"
-          required
-          @input="onCodeInput"
-        />
+        <CodeInput id="v-code" v-model="code" :disabled="busy" @complete="onCodeComplete" />
       </div>
 
       <AuthAlert v-if="error">

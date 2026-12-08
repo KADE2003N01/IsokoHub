@@ -21,8 +21,8 @@ const routes = [
   { path: "/verify-email", name: "verify-email", component: () => import("../views/auth/VerifyEmailView.vue"), meta: { guest: true, layout: "bare", title: "Confirm your email" } },
   // Not guest-only: signed-in Google users come here to add a password.
   { path: "/forgot-password", name: "forgot-password", component: () => import("../views/auth/ForgotPasswordView.vue"), meta: { layout: "bare", title: "Forgot password" } },
-  // Not guest-only: a reset link must work even if someone is signed in on this browser.
-  { path: "/reset-password", name: "reset-password", component: () => import("../views/auth/ResetPasswordView.vue"), meta: { layout: "bare", title: "Reset password" } },
+  // Password reset now uses a 6-digit code; old reset-link emails land on the new page.
+  { path: "/reset-password", redirect: { name: "forgot-password", query: { expired: "1" } } },
   { path: "/auth/google", name: "google-callback", component: () => import("../views/auth/GoogleCallbackView.vue"), meta: { layout: "bare", title: "Signing in" } },
 
   // ── Vendor workspace ──

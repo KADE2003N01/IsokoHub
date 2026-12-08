@@ -58,6 +58,8 @@
 
 @layer base {
   html {
+    /* Keep #anchor jumps and keyboard focus clear of the sticky top navbar (h-16). */
+    scroll-padding-top: 5rem;
     background: var(--color-paper);
     color: var(--color-ink);
     -webkit-font-smoothing: antialiased;

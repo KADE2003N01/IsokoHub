@@ -33,9 +33,17 @@ const cart = useCartStore();
 const route = useRoute();
 const router = useRouter();
 const menuOpen = ref(false);
+const accountMenu = ref(null); // the <details> account dropdown
 const q = ref(route.query.q || "");
 
-watch(() => route.fullPath, () => (menuOpen.value = false));
+// The header stays on screen (sticky), so close its menus after every navigation.
+watch(
+  () => route.fullPath,
+  () => {
+    menuOpen.value = false;
+    if (accountMenu.value) accountMenu.value.open = false;
+  },
+);
 watch(() => route.query.q, (v) => (q.value = v || ""));
 
 function search() {
@@ -100,7 +108,7 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
           </button>
 
           <div v-if="auth.isAuthenticated" class="relative ml-1 hidden sm:block">
-            <details class="group">
+            <details ref="accountMenu" class="group">
               <summary class="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-full bg-forest text-xs font-semibold text-white">
                 {{ auth.firstName.slice(0, 1) }}
               </summary>
@@ -127,7 +135,8 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
         </div>
       </div>
 
-      <div v-if="menuOpen" class="border-t border-line bg-paper px-4 pb-4 pt-3 sm:hidden">
+      <!-- Scrolls on its own so every item is reachable on short screens; the header itself doesn't scroll. -->
+      <div v-if="menuOpen" class="max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-t border-line bg-paper px-4 pb-4 pt-3 sm:hidden">
         <form class="mb-3" @submit.prevent="search"><input v-model="q" class="field" placeholder="Search dishes" /></form>
         <nav class="flex flex-col text-[0.95rem]">
           <RouterLink v-for="l in links" :key="l.to" :to="l.to" class="py-2.5 font-medium">{{ l.label }}</RouterLink>
@@ -175,7 +184,6 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
           </ul>
         </div>
       </div>
-      <div class="border-t border-line py-4 text-center text-xs text-muted">CampusBite · Academic prototype by Group 5, UR-CST · Food photos from <a href="https://unsplash.com" target="_blank" rel="noopener noreferrer" class="underline underline-offset-2">Unsplash</a> · Payments simulated</div>
     </footer>
 
     <CartDrawer />

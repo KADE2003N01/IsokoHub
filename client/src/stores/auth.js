@@ -55,17 +55,22 @@ export const useAuthStore = defineStore("auth", () => {
     return data;
   }
 
+  // Forgotten password: email a code -> verify it -> set the new password.
+  /** Also used for "Resend code". The answer is the same whether or not the email has an account. */
   async function forgotPassword(email) {
     const { data } = await api.post("/auth/forgot-password", { email });
     return data;
   }
 
-  async function checkResetLink(resetToken) {
-    await api.post("/auth/reset-password/check", { token: resetToken });
+  /** Resolves with { resetToken, expiresInMinutes }: permission to set a new password once. */
+  async function verifyResetCode(email, code) {
+    const { data } = await api.post("/auth/reset-password/verify", { email, code });
+    return data;
   }
 
+  /** Sets the new password and signs in (all other sessions are signed out). */
   async function resetPassword(resetToken, password) {
-    const { data } = await api.post("/auth/reset-password", { token: resetToken, password });
+    const { data } = await api.post("/auth/reset-password", { resetToken, password });
     setSession(data);
     return data;
   }
@@ -126,7 +131,7 @@ export const useAuthStore = defineStore("auth", () => {
 
   return {
     user, token, googleEnabled, isAuthenticated, isVendor, isStudent, firstName,
-    register, login, logout, verifyEmail, resendVerification, forgotPassword, checkResetLink, resetPassword,
+    register, login, logout, verifyEmail, resendVerification, forgotPassword, verifyResetCode, resetPassword,
     loadProviders, startGoogleSignIn, acceptGoogleToken, fetchMe, updateMe, changePassword, logoutEverywhere,
   };
 });
