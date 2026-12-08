@@ -12,7 +12,15 @@ const BCRYPT_ROUNDS = 12;
 // Compared against when the email is unknown, so "no such user" takes as long as "wrong password".
 const DUMMY_HASH = bcrypt.hashSync("timing-equaliser", BCRYPT_ROUNDS);
 
-const INVALID_LOGIN = () => new AppError("Invalid email or password", 401, "INVALID_CREDENTIALS");
+// Sign-in tells "no account" apart from "wrong password" (a usability choice). The
+// trade-off, that someone can test whether an email is registered, is limited by the
+// per-IP and per-email rate limits in routes/auth.js and documented in docs/AUTHENTICATION.md.
+const NO_ACCOUNT = () =>
+  new AppError("We couldn't find an account with that email. Check it, or create an account.", 401, "ACCOUNT_NOT_FOUND");
+const WRONG_PASSWORD = () => new AppError("Incorrect password. Try again or reset it.", 401, "INVALID_PASSWORD");
+const GOOGLE_ONLY = () =>
+  new AppError("This account signs in with Google. Use \"Continue with Google\", or reset your password to add one.", 401, "GOOGLE_ACCOUNT");
+const EMAIL_TAKEN = () => new AppError("An account with this email already exists. Please sign in instead.", 409, "EMAIL_TAKEN");
 const NOT_VERIFIED = () => new AppError("Please confirm your email first. We've sent you a code.", 403, "EMAIL_NOT_VERIFIED");
 
 function session(user) {
@@ -37,12 +45,15 @@ export async function register(input) {
   };
   const password = checkNewPassword(input.password);
 
-  if (await prisma.user.findUnique({ where: { email: data.email }, select: { id: true } })) {
-    throw new AppError("An account with this email already exists.", 409, "EMAIL_TAKEN");
-  }
+  // Quick check for a friendly message...
+  if (await prisma.user.findUnique({ where: { email: data.email }, select: { id: true } })) throw EMAIL_TAKEN();
 
-  const user = await prisma.user.create({
-    data: { ...data, password_hash: await bcrypt.hash(password, BCRYPT_ROUNDS) },
+  // ...and the database's unique index on email as the real guarantee: if two sign-ups
+  // for the same email race past the check above, the second insert fails with P2002.
+  const password_hash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+  const user = await prisma.user.create({ data: { ...data, password_hash } }).catch((err) => {
+    if (err?.code === "P2002") throw EMAIL_TAKEN();
+    throw err;
   });
 
   // The account exists even if the email fails; the person can ask for a new code.
@@ -53,10 +64,14 @@ export async function register(input) {
 export async function login(input) {
   const emailAddress = cleanEmail(input.email);
   const password = typeof input.password === "string" ? input.password : "";
+  if (!password) throw new AppError("Enter your password", 400, "PASSWORD_REQUIRED");
   const user = await prisma.user.findUnique({ where: { email: emailAddress } });
 
+  // Always run one bcrypt comparison so every answer takes about the same time.
   const passwordOk = await bcrypt.compare(password, user?.password_hash || DUMMY_HASH);
-  if (!user || !user.password_hash || !passwordOk) throw INVALID_LOGIN();
+  if (!user) throw NO_ACCOUNT();
+  if (!user.password_hash) throw GOOGLE_ONLY();
+  if (!passwordOk) throw WRONG_PASSWORD();
 
   if (!user.email_verified_at) {
     // The password was right, so it's safe to say why and send a fresh code.

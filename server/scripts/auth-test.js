@@ -105,9 +105,7 @@ async function emailPasswordFlows(api) {
   check(r.status === 403 && r.data?.code === "EMAIL_NOT_VERIFIED" && !r.data.token, "unconfirmed account cannot sign in", r.data);
   check(!(await emailTo(api, email, mark, "verification code")), "no second code within the 60 s cooldown");
   r = await call(api, "POST", "/auth/login", { body: { email, password: "wrongPass123" } });
-  const wrongPassword = r.data;
-  r = await call(api, "POST", "/auth/login", { body: { email: testEmail("nobody"), password: "wrongPass123" } });
-  check(r.status === 401 && JSON.stringify(r.data) === JSON.stringify(wrongPassword), "wrong password and unknown email give the identical answer", [wrongPassword, r.data]);
+  check(r.status === 401 && r.data?.code === "INVALID_PASSWORD" && !r.data.token, "wrong password is refused before the unconfirmed check", r.data);
 
   console.log("\nEmail verification");
   r = await call(api, "POST", "/auth/verify-email", { body: { email, code: firstCode === "000000" ? "000001" : "000000" } });
@@ -352,6 +350,66 @@ async function brevoFailures(port) {
   }
 }
 
+async function signInRules(port) {
+  // Its own API instance, so these requests have their own per-IP rate-limit budget.
+  const srv = await startServer(port);
+  try {
+    console.log("\nSign-up validation and duplicates");
+    const normal = testEmail("norm");
+    let r = await call(srv, "POST", "/auth/register", { body: { name: "Norm", email: `  ${normal.toUpperCase()}  `, password: "normPass123", role: "STUDENT" } });
+    check(r.status === 201 && r.data?.email === normal, "email is trimmed and lower-cased before saving", r.data);
+    const saved = await prisma.user.findMany({ where: { email: { equals: normal, mode: "insensitive" } }, select: { email: true } });
+    check(saved.length === 1 && saved[0].email === normal, "the database holds the normalised email once", saved);
+
+    r = await call(srv, "POST", "/auth/register", { body: { name: "No Email", email: "  ", password: "normPass123", role: "STUDENT" } });
+    check(r.status === 400 && r.data?.code === "EMAIL_REQUIRED" && r.data.error === "Email is required", "missing email: clear message", r.data);
+    r = await call(srv, "POST", "/auth/register", { body: { name: "No Password", email: testEmail("nopw"), role: "STUDENT" } });
+    check(r.status === 400 && r.data?.code === "PASSWORD_REQUIRED" && r.data.error === "Password is required", "missing password: clear message", r.data);
+
+    const racer = testEmail("race");
+    const answers = await Promise.all(
+      [1, 2, 3, 4, 5].map((n) => call(srv, "POST", "/auth/register", { body: { name: `Racer ${n}`, email: n % 2 ? racer : racer.toUpperCase(), password: "racePass123", role: "STUDENT" } })),
+    );
+    const statuses = answers.map((x) => x.status).sort();
+    check(statuses.filter((x) => x === 201).length === 1 && statuses.filter((x) => x === 409).length === 4, "5 simultaneous sign-ups: exactly one succeeds, four get 409", statuses);
+    check(answers.every((x) => x.status === 201 || (x.data?.code === "EMAIL_TAKEN" && /Please sign in instead/.test(x.data.error))), "every refusal says the account exists (never a server error)", answers.map((x) => x.data));
+    check((await prisma.user.count({ where: { email: racer } })) === 1, "only one account row exists for the raced email");
+
+    console.log("\nSign-in messages");
+    await prisma.user.update({ where: { email: normal }, data: { email_verified_at: new Date() } });
+    r = await call(srv, "POST", "/auth/login", { body: { email: testEmail("nobody-here"), password: "whatever123" } });
+    check(r.status === 401 && r.data?.code === "ACCOUNT_NOT_FOUND" && /create an account/i.test(r.data.error), "unknown email: 'no account, create one'", r.data);
+    const unknownMsg = r.data?.error;
+    r = await call(srv, "POST", "/auth/login", { body: { email: normal, password: "wrongPass999" } });
+    check(r.status === 401 && r.data?.code === "INVALID_PASSWORD" && r.data.error !== unknownMsg, "wrong password: its own message", r.data);
+    r = await call(srv, "POST", "/auth/login", { body: { email: normal, password: "" } });
+    check(r.status === 400 && r.data?.code === "PASSWORD_REQUIRED", "empty password: 'Enter your password'", r.data);
+    r = await call(srv, "POST", "/auth/login", { body: { email: "", password: "x" } });
+    check(r.status === 400 && r.data?.code === "EMAIL_REQUIRED", "empty email: 'Email is required'", r.data);
+    r = await call(srv, "POST", "/auth/login", { body: { email: ` ${normal.toUpperCase()} `, password: "normPass123" } });
+    check(r.status === 200 && r.data?.token, "sign-in works with any letter case and spaces", r.data);
+
+    const googleOnly = testEmail("gonly");
+    await prisma.user.create({ data: { name: "G Only", email: googleOnly, role: "STUDENT", google_id: `test-${RUN}`, email_verified_at: new Date() } });
+    r = await call(srv, "POST", "/auth/login", { body: { email: googleOnly, password: "anything123" } });
+    check(r.status === 401 && r.data?.code === "GOOGLE_ACCOUNT", "Google-only account is told to use Google", r.data);
+
+    console.log("\nFailed sign-in limit per email");
+    const target = testEmail("lock");
+    await call(srv, "POST", "/auth/register", { body: { name: "Lock", email: target, password: "lockPass123", role: "STUDENT" } });
+    await prisma.user.update({ where: { email: target }, data: { email_verified_at: new Date() } });
+    const fails = [];
+    for (let i = 0; i < 10; i++) fails.push((await call(srv, "POST", "/auth/login", { body: { email: i % 2 ? target.toUpperCase() : target, password: `bad-${i}-pass` } })).status);
+    check(fails.every((x) => x === 401), "10 wrong passwords are answered normally", fails);
+    r = await call(srv, "POST", "/auth/login", { body: { email: target, password: "lockPass123" } });
+    check(r.status === 429 && r.data?.code === "TOO_MANY_FAILED_LOGINS" && !r.data.token, "11th try is blocked, even with the right password", r.data);
+    r = await call(srv, "POST", "/auth/login", { body: { email: normal, password: "normPass123" } });
+    check(r.status === 200, "other accounts are not affected", r.data);
+  } finally {
+    srv.child.kill();
+  }
+}
+
 async function cleanup() {
   const { count } = await prisma.user.deleteMany({ where: { email: { startsWith: `authtest+${RUN}-` } } });
   console.log(`\nCleanup: removed ${count} test accounts (and their codes).`);
@@ -367,6 +425,7 @@ try {
   await googleRoutes(api);
   await googleAccountRules();
   await brevoFailures(PORT + 2);
+  await signInRules(PORT + 4);
 } catch (err) {
   failed++;
   console.error("\nTest run crashed:", err);

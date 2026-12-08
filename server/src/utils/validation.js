@@ -9,10 +9,20 @@ const PASSWORD_MAX_BYTES = 72;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ROLES = ["STUDENT", "VENDOR"];
 
+/**
+ * The ONE email normalisation used everywhere (sign-up, sign-in, Google, reset):
+ * trim spaces and lower-case. Stored emails are always in this form, so the unique
+ * index on User.email also blocks "Ana@x.com" vs "ana@x.com" duplicates.
+ */
+export function normaliseEmail(value) {
+  return String(value ?? "").trim().toLowerCase();
+}
+
 export function cleanEmail(value) {
-  const email = String(value ?? "").trim().toLowerCase();
+  const email = normaliseEmail(value);
+  if (!email) throw new AppError("Email is required", 400, "EMAIL_REQUIRED");
   if (!EMAIL_PATTERN.test(email) || email.length > 254) {
-    throw new AppError("Enter a valid email address", 400);
+    throw new AppError("Enter a valid email address, like name@example.com", 400, "EMAIL_INVALID");
   }
   return email;
 }
@@ -39,6 +49,7 @@ export function cleanRole(value) {
 /** Checks a NEW password. Existing passwords are only ever compared, never re-validated. */
 export function checkNewPassword(value) {
   const password = typeof value === "string" ? value : "";
+  if (!password) throw new AppError("Password is required", 400, "PASSWORD_REQUIRED");
   if (password.length < PASSWORD_MIN) {
     throw new AppError(`Password must be at least ${PASSWORD_MIN} characters`, 400);
   }

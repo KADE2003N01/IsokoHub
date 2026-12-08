@@ -5,6 +5,7 @@ import rateLimit from "express-rate-limit";
 import { authenticate } from "../middleware/auth.js";
 import { config } from "../config/env.js";
 import { AppError } from "../utils/errors.js";
+import { normaliseEmail } from "../utils/validation.js";
 import * as auth from "../services/authService.js";
 import { googleAuthUrl, googleProfileFromCode } from "../services/googleOAuth.js";
 
@@ -32,9 +33,26 @@ const signInLimit = limiter(30); // login, register, Google
 const codeLimit = limiter(30); // guessing 6-digit codes (each code also allows only 5 tries)
 const emailLimit = limiter(10); // anything that sends an email to someone
 
+// Per-ACCOUNT limit on failed sign-ins, on top of the per-IP one. Sign-in says whether
+// an email has an account, so this also slows anyone testing many emails or guessing
+// one account's password from many addresses. Successful sign-ins are not counted.
+const failedLoginPerEmail = rateLimit({
+  windowMs: 15 * 60_000,
+  max: 10,
+  skipSuccessfulRequests: true,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => !normaliseEmail(req.body?.email),
+  keyGenerator: (req) => `login:${normaliseEmail(req.body?.email)}`,
+  message: {
+    error: "Too many failed sign-in attempts for this email. Wait 15 minutes or reset your password.",
+    code: "TOO_MANY_FAILED_LOGINS",
+  },
+});
+
 // ── Email + password ──────────────────────────────────────────────────────
 router.post("/register", signInLimit, handle((req) => auth.register(req.body), 201));
-router.post("/login", signInLimit, handle((req) => auth.login(req.body)));
+router.post("/login", signInLimit, failedLoginPerEmail, handle((req) => auth.login(req.body)));
 
 router.post("/verify-email", codeLimit, handle((req) => auth.verifyEmail(req.body)));
 router.post("/verify-email/resend", emailLimit, handle((req) => auth.resendVerification(req.body)));
