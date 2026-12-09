@@ -247,7 +247,7 @@ export async function signInWithGoogle(profile, roleForNewAccount) {
     data: {
       name: cleanName(profile.name),
       email: profile.email,
-      role: roleForNewAccount === "VENDOR" ? "VENDOR" : "STUDENT",
+      role: roleForNewAccount === "VENDOR" ? "VENDOR" : "CUSTOMER",
       google_id: profile.googleId,
       email_verified_at: new Date(),
       password_hash: null,

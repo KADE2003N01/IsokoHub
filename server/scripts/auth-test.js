@@ -77,15 +77,15 @@ const ageCodes = (email, extra = {}) =>
 async function emailPasswordFlows(api) {
   console.log("\nRegistration");
   const email = testEmail("main");
-  let r = await call(api, "POST", "/auth/register", { body: { name: "Test Student", email: "not-an-email", password: "longenough1", role: "STUDENT" } });
+  let r = await call(api, "POST", "/auth/register", { body: { name: "Test Customer", email: "not-an-email", password: "longenough1", role: "CUSTOMER" } });
   check(r.status === 400, "rejects an invalid email", r.data);
-  r = await call(api, "POST", "/auth/register", { body: { name: "Test Student", email, password: "short", role: "STUDENT" } });
+  r = await call(api, "POST", "/auth/register", { body: { name: "Test Customer", email, password: "short", role: "CUSTOMER" } });
   check(r.status === 400 && /8 characters/.test(r.data?.error), "rejects a password under 8 characters", r.data);
-  r = await call(api, "POST", "/auth/register", { body: { name: "Test Student", email, password: "x".repeat(73), role: "STUDENT" } });
+  r = await call(api, "POST", "/auth/register", { body: { name: "Test Customer", email, password: "x".repeat(73), role: "CUSTOMER" } });
   check(r.status === 400, "rejects a password over 72 bytes", r.data);
 
   let mark = api.output.length;
-  r = await call(api, "POST", "/auth/register", { body: { name: "Test Student", email, password: "firstPass123", role: "STUDENT" } });
+  r = await call(api, "POST", "/auth/register", { body: { name: "Test Customer", email, password: "firstPass123", role: "CUSTOMER" } });
   check(r.status === 201 && r.data?.status === "VERIFICATION_REQUIRED" && !r.data.token, "creates the account without signing in", r.data);
   check(r.data?.emailVia === "console", "reports the email as console-only, not as sent", r.data);
   const firstCode = codeIn(await emailTo(api, email, mark, "verification code"));
@@ -96,7 +96,7 @@ async function emailPasswordFlows(api) {
   const tokenRow = await prisma.authToken.findFirst({ where: { user_id: stored.id } });
   check(tokenRow && tokenRow.token_hash !== firstCode && tokenRow.token_hash.length === 64, "only an HMAC of the code is stored");
 
-  r = await call(api, "POST", "/auth/register", { body: { name: "Again", email: email.toUpperCase(), password: "firstPass123", role: "STUDENT" } });
+  r = await call(api, "POST", "/auth/register", { body: { name: "Again", email: email.toUpperCase(), password: "firstPass123", role: "CUSTOMER" } });
   check(r.status === 409 && r.data?.code === "EMAIL_TAKEN", "duplicate email (any letter case) is refused", r.data);
 
   console.log("\nSign-in before confirming");
@@ -129,9 +129,9 @@ async function emailPasswordFlows(api) {
   r = await call(api, "GET", "/auth/me", { token: "not.a.jwt" });
   check(r.status === 401 && /expired/.test(r.data?.error), "a forged token is refused", r.data);
   r = await call(api, "GET", "/orders", { token: session1 });
-  check(r.status === 200, "a student-only route accepts the session", r.status);
+  check(r.status === 200, "a customer-only route accepts the session", r.status);
   r = await call(api, "GET", "/vendor/profile", { token: session1 });
-  check(r.status === 403, "a vendor-only route refuses a student", r.status);
+  check(r.status === 403, "a vendor-only route refuses a customer", r.status);
 
   console.log("\nForgotten password (6-digit code)");
   mark = api.output.length;
@@ -278,7 +278,7 @@ async function googleAccountRules() {
 
   const fresh = await auth.signInWithGoogle({ googleId: id(1), email: testEmail("g-new"), emailVerified: true, name: "Google New" }, "VENDOR");
   check(fresh.isNew && fresh.user.role === "VENDOR" && fresh.user.email_verified && !fresh.user.has_password, "new Google user is created verified, with the chosen role, no password");
-  const again = await auth.signInWithGoogle({ googleId: id(1), email: testEmail("g-new"), emailVerified: true, name: "Google New" }, "STUDENT");
+  const again = await auth.signInWithGoogle({ googleId: id(1), email: testEmail("g-new"), emailVerified: true, name: "Google New" }, "CUSTOMER");
   check(again.user.id === fresh.user.id && !again.isNew && again.user.role === "VENDOR", "signing in again finds the same account (no duplicate)");
 
   let refused = null;
@@ -290,12 +290,12 @@ async function googleAccountRules() {
   check(refused?.code === "GOOGLE_EMAIL_UNVERIFIED", "a Google account with an unverified email is refused");
 
   // Someone registered this email with a password but never confirmed it.
-  const squatted = await prisma.user.create({ data: { name: "Squatter", email: testEmail("g-squat"), password_hash: "$2a$12$abcdefghijklmnopqrstuv", role: "STUDENT" } });
+  const squatted = await prisma.user.create({ data: { name: "Squatter", email: testEmail("g-squat"), password_hash: "$2a$12$abcdefghijklmnopqrstuv", role: "CUSTOMER" } });
   const linked = await auth.signInWithGoogle({ googleId: id(3), email: squatted.email, emailVerified: true, name: "Real Owner" });
   const after = await prisma.user.findUnique({ where: { id: squatted.id } });
   check(linked.user.id === squatted.id && after.password_hash === null && after.token_version === 1 && after.email_verified_at, "linking an UNconfirmed account removes its unproven password");
 
-  const owner = await prisma.user.create({ data: { name: "Owner", email: testEmail("g-owner"), password_hash: "$2a$12$abcdefghijklmnopqrstuv", role: "STUDENT", email_verified_at: new Date() } });
+  const owner = await prisma.user.create({ data: { name: "Owner", email: testEmail("g-owner"), password_hash: "$2a$12$abcdefghijklmnopqrstuv", role: "CUSTOMER", email_verified_at: new Date() } });
   await auth.signInWithGoogle({ googleId: id(4), email: owner.email, emailVerified: true, name: "Owner" });
   const ownerAfter = await prisma.user.findUnique({ where: { id: owner.id } });
   check(ownerAfter.google_id === id(4) && ownerAfter.password_hash !== null, "linking a confirmed account keeps its password");
@@ -342,7 +342,7 @@ async function brevoFailures(port) {
   // A server whose Brevo key is wrong: sign-up still works and says the email failed.
   const b = await startServer(port, { BREVO_API_KEY: "xkeysib-invalid-test-key", BREVO_SENDER_EMAIL: "noreply@example.test" });
   try {
-    const r = await call(b, "POST", "/auth/register", { body: { name: "Brevo Down", email: testEmail("brevo"), password: "brevoPass123", role: "STUDENT" } });
+    const r = await call(b, "POST", "/auth/register", { body: { name: "Brevo Down", email: testEmail("brevo"), password: "brevoPass123", role: "CUSTOMER" } });
     check(r.status === 201 && r.data?.emailVia === null, "sign-up succeeds and reports the email as NOT sent", r.data);
     check(/Email "verify-email" to user #\d+ failed: Brevo (rejected the email \(HTTP 401|unreachable)/.test(b.output) && !b.output.includes("invalid-test-key"), "failure is logged without the API key", b.output.slice(-300));
   } finally {
@@ -356,19 +356,19 @@ async function signInRules(port) {
   try {
     console.log("\nSign-up validation and duplicates");
     const normal = testEmail("norm");
-    let r = await call(srv, "POST", "/auth/register", { body: { name: "Norm", email: `  ${normal.toUpperCase()}  `, password: "normPass123", role: "STUDENT" } });
+    let r = await call(srv, "POST", "/auth/register", { body: { name: "Norm", email: `  ${normal.toUpperCase()}  `, password: "normPass123", role: "CUSTOMER" } });
     check(r.status === 201 && r.data?.email === normal, "email is trimmed and lower-cased before saving", r.data);
     const saved = await prisma.user.findMany({ where: { email: { equals: normal, mode: "insensitive" } }, select: { email: true } });
     check(saved.length === 1 && saved[0].email === normal, "the database holds the normalised email once", saved);
 
-    r = await call(srv, "POST", "/auth/register", { body: { name: "No Email", email: "  ", password: "normPass123", role: "STUDENT" } });
+    r = await call(srv, "POST", "/auth/register", { body: { name: "No Email", email: "  ", password: "normPass123", role: "CUSTOMER" } });
     check(r.status === 400 && r.data?.code === "EMAIL_REQUIRED" && r.data.error === "Email is required", "missing email: clear message", r.data);
-    r = await call(srv, "POST", "/auth/register", { body: { name: "No Password", email: testEmail("nopw"), role: "STUDENT" } });
+    r = await call(srv, "POST", "/auth/register", { body: { name: "No Password", email: testEmail("nopw"), role: "CUSTOMER" } });
     check(r.status === 400 && r.data?.code === "PASSWORD_REQUIRED" && r.data.error === "Password is required", "missing password: clear message", r.data);
 
     const racer = testEmail("race");
     const answers = await Promise.all(
-      [1, 2, 3, 4, 5].map((n) => call(srv, "POST", "/auth/register", { body: { name: `Racer ${n}`, email: n % 2 ? racer : racer.toUpperCase(), password: "racePass123", role: "STUDENT" } })),
+      [1, 2, 3, 4, 5].map((n) => call(srv, "POST", "/auth/register", { body: { name: `Racer ${n}`, email: n % 2 ? racer : racer.toUpperCase(), password: "racePass123", role: "CUSTOMER" } })),
     );
     const statuses = answers.map((x) => x.status).sort();
     check(statuses.filter((x) => x === 201).length === 1 && statuses.filter((x) => x === 409).length === 4, "5 simultaneous sign-ups: exactly one succeeds, four get 409", statuses);
@@ -390,13 +390,13 @@ async function signInRules(port) {
     check(r.status === 200 && r.data?.token, "sign-in works with any letter case and spaces", r.data);
 
     const googleOnly = testEmail("gonly");
-    await prisma.user.create({ data: { name: "G Only", email: googleOnly, role: "STUDENT", google_id: `test-${RUN}`, email_verified_at: new Date() } });
+    await prisma.user.create({ data: { name: "G Only", email: googleOnly, role: "CUSTOMER", google_id: `test-${RUN}`, email_verified_at: new Date() } });
     r = await call(srv, "POST", "/auth/login", { body: { email: googleOnly, password: "anything123" } });
     check(r.status === 401 && r.data?.code === "GOOGLE_ACCOUNT", "Google-only account is told to use Google", r.data);
 
     console.log("\nFailed sign-in limit per email");
     const target = testEmail("lock");
-    await call(srv, "POST", "/auth/register", { body: { name: "Lock", email: target, password: "lockPass123", role: "STUDENT" } });
+    await call(srv, "POST", "/auth/register", { body: { name: "Lock", email: target, password: "lockPass123", role: "CUSTOMER" } });
     await prisma.user.update({ where: { email: target }, data: { email_verified_at: new Date() } });
     const fails = [];
     for (let i = 0; i < 10; i++) fails.push((await call(srv, "POST", "/auth/login", { body: { email: i % 2 ? target.toUpperCase() : target, password: `bad-${i}-pass` } })).status);

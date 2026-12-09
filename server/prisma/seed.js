@@ -76,7 +76,7 @@ const SHOPS = [
       ["Rice & Beans", "Steamed rice, slow-cooked red beans, a spoon of kachumbari.", 1200, "Plates", "friedRice"],
       ["Beef Brochettes (2)", "Charcoal-grilled beef skewers with chips and salad.", 2500, "Grill", "skewers"],
       ["Goat Brochettes (2)", "Marinated goat on the grill, served with grilled plantain.", 2800, "Grill", "steakFries"],
-      ["Chips Mayai", "Fries folded into a two-egg omelette. A campus institution.", 1800, "Plates", null],
+      ["Chips Mayai", "Fries folded into a two-egg omelette. A local favourite.", 1800, "Plates", null],
       ["Matoke in Peanut Sauce", "Steamed green bananas in a rich groundnut sauce.", 1600, "Plates", "curry"],
       ["Pilau", "Spiced rice with beef, cumin and cardamom.", 1800, "Plates", "pilau"],
       ["Chapati", "Soft layered flatbread, made fresh every morning.", 300, "Sides", null],
@@ -88,7 +88,7 @@ const SHOPS = [
     owner: ["Jean Habimana", "jean@campusbite.test"],
     shop_name: "Quick Bites",
     cuisine: "Snacks",
-    description: "Toasties, samosas and cold drinks out of a window by the main gate. Built for the ten minutes between lectures.",
+    description: "Toasties, samosas and cold drinks out of a window by the main gate. Built for customers in a hurry.",
     location: "Main Gate kiosk",
     phone: "0788654321",
     opens_at: "07:00", closes_at: "21:00", prep_minutes: 10,
@@ -111,7 +111,7 @@ const SHOPS = [
     shop_name: "Fresh Juice Corner",
     cuisine: "Juices & Breakfast",
     description: "Juice pressed to order, smoothies, and a proper breakfast menu until 11. Fruit comes in from Kimironko market every morning.",
-    location: "Student Centre, ground floor",
+    location: "Main Street Plaza, ground floor",
     phone: "0788111222",
     opens_at: "06:30", closes_at: "18:00", prep_minutes: 10,
     cover: "fruitSpread", quality: 4.7, traffic: 1.1, slots: BREAKFAST, is_open: true,
@@ -130,10 +130,10 @@ const SHOPS = [
   },
   {
     owner: ["Patrick Nshimiyimana", "patrick@campusbite.test"],
-    shop_name: "Campus Grill House",
+    shop_name: "City Grill House",
     cuisine: "Grill",
-    description: "Charcoal grill behind Lecture Hall B. Chicken, tilapia and goat, all with chips and a fresh salad. Worth the queue.",
-    location: "Behind Lecture Hall B",
+    description: "Charcoal grill on the corner of the market street. Chicken, tilapia and goat, all with chips and a fresh salad. Worth the queue.",
+    location: "Market street corner",
     phone: "0788333444",
     opens_at: "11:00", closes_at: "21:30", prep_minutes: 25,
     cover: "steakFries", quality: 4.4, traffic: 1.2, slots: LUNCH, is_open: true,
@@ -274,7 +274,7 @@ const SHOPS = [
   },
 ];
 
-const STUDENT_NAMES = [
+const CUSTOMER_NAMES = [
   "Eric Niyonzima", "Grace Ishimwe", "David Mugisha", "Clarisse Umutoni", "Kevin Ndayisaba", "Alice Mukamana",
   "Samuel Bizimana", "Josiane Uwase", "Yves Habimana", "Ange Iradukunda", "Bosco Nkurunziza", "Divine Uwineza",
   "Fabrice Mutabazi", "Gloria Akaliza", "Herve Manzi", "Ines Keza", "Jules Ntwari", "Kelia Mutesi",
@@ -287,8 +287,8 @@ const STUDENT_NAMES = [
 const REVIEW_TEXT = {
   5: [
     "The {item} was spot on, and it was ready the minute I walked up. This is how pre-ordering should work.",
-    "Best {item} on campus, I'm not even debating it.",
-    "Ordered between two lectures, picked up in under a minute. {item} still hot.",
+    "Best {item} in town, I'm not even debating it.",
+    "Ordered on my lunch break, picked up in under a minute. {item} still hot.",
     "Generous portion. The {item} alone could feed two first-years.",
     "Consistently good. I've had the {item} maybe ten times now and it's never been off.",
     "Friendly staff, remembered my name. The {item} was excellent.",
@@ -369,7 +369,7 @@ const REPLIES = {
 };
 
 const CANCEL_VENDOR = ["Ran out of ingredients for this dish", "Kitchen closing early today", "Item sold out, sorry!"];
-const CANCEL_STUDENT = ["Changed my plans", "Ordered by mistake", "Class ran late"];
+const CANCEL_CUSTOMER = ["Changed my plans", "Ordered by mistake", "Running late"];
 const NOTES = ["Extra pili-pili please", "No onions", "Less salt", "I'll be 5 minutes late", "Extra sauce", "Please pack separately", null, null, null, null, null, null];
 
 function ratingAround(q) {
@@ -396,7 +396,7 @@ function code() {
 }
 
 async function main() {
-  console.log("Seeding CampusBite…");
+  console.log("Seeding IsokoHub…");
 
   await prisma.$executeRawUnsafe(
     'TRUNCATE "ReviewPhoto", "Review", "Favorite", "OrderItem", "Order", "Promo", "MenuItem", "Vendor", "User" RESTART IDENTITY CASCADE',
@@ -404,13 +404,13 @@ async function main() {
 
   const hash = await bcrypt.hash("password123", 10);
 
-  // Students
-  const students = [];
-  for (const name of STUDENT_NAMES) {
+  // Customers
+  const customers = [];
+  for (const name of CUSTOMER_NAMES) {
     const email = `${name.split(" ")[0].toLowerCase()}@campusbite.test`;
-    students.push(
+    customers.push(
       await prisma.user.create({
-        data: { name, email, password_hash: hash, email_verified_at: new Date(), role: "STUDENT", phone: `07${pick(["8", "9", "2", "3"])}${String(between(0, 9999999)).padStart(7, "0")}` },
+        data: { name, email, password_hash: hash, email_verified_at: new Date(), role: "CUSTOMER", phone: `07${pick(["8", "9", "2", "3"])}${String(between(0, 9999999)).padStart(7, "0")}` },
       }),
     );
   }
@@ -487,7 +487,7 @@ async function main() {
   const promoUses = new Map();
   const now = new Date();
 
-  function buildOrder(shop, student, created, pickup, status, opts = {}) {
+  function buildOrder(shop, customer, created, pickup, status, opts = {}) {
     const available = shop.items.filter((i) => i.is_available);
     const lineCount = chance(0.55) ? 1 : chance(0.7) ? 2 : 3;
     const chosen = sample(available, lineCount);
@@ -520,7 +520,7 @@ async function main() {
 
     orderRows.push({
       code: c,
-      student_id: student.id,
+      customer_id: customer.id,
       vendor_id: shop.vendor.id,
       status,
       pickup_time: pickup,
@@ -530,10 +530,10 @@ async function main() {
       promo_code,
       payment_method: method,
       payment_status,
-      payment_phone: method === "CASH" ? null : student.phone,
+      payment_phone: method === "CASH" ? null : customer.phone,
       note: pick(NOTES),
-      cancel_reason: status === "CANCELLED" ? (vendorCancel ? pick(CANCEL_VENDOR) : pick(CANCEL_STUDENT)) : null,
-      cancelled_by: status === "CANCELLED" ? (vendorCancel ? "VENDOR" : "STUDENT") : null,
+      cancel_reason: status === "CANCELLED" ? (vendorCancel ? pick(CANCEL_VENDOR) : pick(CANCEL_CUSTOMER)) : null,
+      cancelled_by: status === "CANCELLED" ? (vendorCancel ? "VENDOR" : "CUSTOMER") : null,
       accepted_at: accepted,
       ready_at: ready,
       completed_at: status === "COMPLETED" ? new Date(Math.max(ready.getTime(), pickup.getTime()) + between(0, 6) * 60000) : null,
@@ -545,12 +545,12 @@ async function main() {
       ...opts,
     });
     itemRowsByCode.set(c, lines);
-    meta.set(c, { shop, student, status });
+    meta.set(c, { shop, customer, status });
     return c;
   }
 
-  // Each student has 2–4 regular haunts
-  const haunts = new Map(students.map((st) => [st.id, sample(shops, between(2, 4))]));
+  // Each customer has 2–4 regular haunts
+  const haunts = new Map(customers.map((st) => [st.id, sample(shops, between(2, 4))]));
 
   for (let day = 29; day >= 1; day--) {
     const date = at(day, 12, 0);
@@ -559,23 +559,23 @@ async function main() {
       if (!shop.is_open && day < 4) continue; // Kigali Bowl closed for the last few days
       const n = Math.round((weekend ? 2 : 5) * shop.traffic + rand() * 3);
       for (let k = 0; k < n; k++) {
-        const regulars = students.filter((st) => haunts.get(st.id).includes(shop));
-        const student = regulars.length && chance(0.75) ? pick(regulars) : pick(students);
+        const regulars = customers.filter((st) => haunts.get(st.id).includes(shop));
+        const customer = regulars.length && chance(0.75) ? pick(regulars) : pick(customers);
         const hour = pick(shop.slots);
         const pickup = at(day, hour, pick([0, 10, 15, 20, 30, 40, 45, 50]));
         const created = new Date(pickup.getTime() - between(shop.prep_minutes + 2, 90) * 60000);
-        buildOrder(shop, student, created, pickup, chance(0.08) ? "CANCELLED" : "COMPLETED");
+        buildOrder(shop, customer, created, pickup, chance(0.08) ? "CANCELLED" : "COMPLETED");
       }
     }
   }
 
   // Today: some finished earlier, plus a live queue for every open shop
-  const eric = students[0];
+  const eric = customers[0];
   for (const shop of shops.filter((s) => s.is_open)) {
     const doneToday = between(2, 6);
     for (let k = 0; k < doneToday; k++) {
       const pickup = new Date(now.getTime() - between(30, 300) * 60000);
-      buildOrder(shop, pick(students), new Date(pickup.getTime() - between(20, 60) * 60000), pickup, chance(0.1) ? "CANCELLED" : "COMPLETED");
+      buildOrder(shop, pick(customers), new Date(pickup.getTime() - between(20, 60) * 60000), pickup, chance(0.1) ? "CANCELLED" : "COMPLETED");
     }
     const live = shop === shops[0]
       ? ["SUBMITTED", "SUBMITTED", "SUBMITTED", "ACCEPTED", "ACCEPTED", "PREPARING", "PREPARING", "READY", "READY"]
@@ -584,11 +584,11 @@ async function main() {
       const pickup = new Date(now.getTime() + between(-5, 55) * 60000);
       pickup.setSeconds(0, 0);
       const created = new Date(now.getTime() - between(2, 25) * 60000);
-      buildOrder(shop, pick(students.slice(1)), created, pickup, st);
+      buildOrder(shop, pick(customers.slice(1)), created, pickup, st);
     }
   }
 
-  // Eric (demo student): an active order + a recent completed one waiting for a review
+  // Eric (demo customer): an active order + a recent completed one waiting for a review
   const ericActive = buildOrder(shops[4], eric, new Date(now.getTime() - 6 * 60000), new Date(now.getTime() + 18 * 60000), "PREPARING");
   const ericUnreviewed = buildOrder(shops[0], eric, at(1, 12, 5), at(1, 12, 30), "COMPLETED");
 
@@ -634,7 +634,7 @@ async function main() {
 
     reviewRows.push({
       order_id: idByCode.get(row.code),
-      user_id: row.student_id,
+      user_id: row.customer_id,
       vendor_id: row.vendor_id,
       rating,
       comment: text,
@@ -664,11 +664,11 @@ async function main() {
 
   // Favourites
   const favRows = [];
-  for (const st of students) for (const shop of haunts.get(st.id).slice(0, 2)) favRows.push({ user_id: st.id, vendor_id: shop.vendor.id });
+  for (const st of customers) for (const shop of haunts.get(st.id).slice(0, 2)) favRows.push({ user_id: st.id, vendor_id: shop.vendor.id });
   await prisma.favorite.createMany({ data: favRows, skipDuplicates: true });
 
   const counts = {
-    students: students.length,
+    customers: customers.length,
     vendors: shops.length,
     menu_items: shops.reduce((s, x) => s + x.items.length, 0),
     orders: orderRows.length,

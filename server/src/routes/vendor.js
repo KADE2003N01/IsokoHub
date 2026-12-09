@@ -197,7 +197,7 @@ const TRANSITIONS = {
 };
 
 const VENDOR_ORDER_INCLUDE = {
-  student: { select: { name: true, phone: true } },
+  customer: { select: { name: true, phone: true } },
   items: { include: { menu_item: { select: { name: true, image_url: true } } } },
   review: { select: { rating: true } },
 };
@@ -205,7 +205,7 @@ const VENDOR_ORDER_INCLUDE = {
 // Privacy (brief §2.5.2): vendors only need a customer's number while an order is in progress.
 function redactFinished(o) {
   if (!["COMPLETED", "CANCELLED"].includes(o.status)) return o;
-  return { ...o, payment_phone: null, student: o.student ? { ...o.student, phone: null } : o.student };
+  return { ...o, payment_phone: null, customer: o.customer ? { ...o.customer, phone: null } : o.customer };
 }
 
 router.get("/orders", async (req, res, next) => {
@@ -217,7 +217,7 @@ router.get("/orders", async (req, res, next) => {
     }
     if (req.query.q) {
       const q = String(req.query.q).trim();
-      where.OR = [{ code: { contains: q, mode: "insensitive" } }, { student: { name: { contains: q, mode: "insensitive" } } }];
+      where.OR = [{ code: { contains: q, mode: "insensitive" } }, { customer: { name: { contains: q, mode: "insensitive" } } }];
     }
     if (req.query.days) where.created_at = { gte: new Date(Date.now() - parseInt(req.query.days) * 864e5) };
     const take = Math.min(parseInt(req.query.take) || 200, 500);
@@ -260,14 +260,14 @@ router.patch("/orders/:id/status", async (req, res, next) => {
       if (order.payment_status === "PAID") data.payment_status = "REFUNDED";
     }
 
-    // Conditional write: fails if the student cancelled/paid (or another tab moved it) since we read it
+    // Conditional write: fails if the customer cancelled/paid (or another tab moved it) since we read it
     const changed = await prisma.order.updateMany({
       where: { id: order.id, vendor_id: vendor.id, status: order.status, payment_status: order.payment_status },
       data,
     });
     if (changed.count !== 1) throw new AppError("This order just changed. The board has been refreshed.", 409);
     const updated = await prisma.order.findUnique({ where: { id: order.id }, include: VENDOR_ORDER_INCLUDE });
-    notify([order.student_id, req.user.id], "order.updated", orderEvent(updated));
+    notify([order.customer_id, req.user.id], "order.updated", orderEvent(updated));
     res.json(redactFinished(updated));
   } catch (err) {
     next(err);
@@ -305,7 +305,7 @@ router.get("/stats", async (req, res, next) => {
       prisma.order.findMany({
         where: { vendor_id: vendor.id, created_at: { gte: since } },
         select: {
-          status: true, total_amount: true, created_at: true, accepted_at: true, ready_at: true, student_id: true, pickup_time: true,
+          status: true, total_amount: true, created_at: true, accepted_at: true, ready_at: true, customer_id: true, pickup_time: true,
           items: { select: { quantity: true, subtotal: true, menu_item: { select: { id: true, name: true, image_url: true } } } },
         },
       }),
@@ -359,7 +359,7 @@ router.get("/stats", async (req, res, next) => {
     for (const o of valid) hours[new Date(o.pickup_time).getHours()] += 1;
 
     const custCounts = new Map();
-    for (const o of valid) custCounts.set(o.student_id, (custCounts.get(o.student_id) || 0) + 1);
+    for (const o of valid) custCounts.set(o.customer_id, (custCounts.get(o.customer_id) || 0) + 1);
     const repeat = [...custCounts.values()].filter((n) => n > 1).length;
 
     res.json({

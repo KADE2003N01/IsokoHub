@@ -9,7 +9,7 @@ datasource db {
 }
 
 enum Role {
-  STUDENT
+  CUSTOMER
   VENDOR
 }
 
@@ -124,8 +124,8 @@ enum PaymentStatus {
 model Order {
   id             Int           @id @default(autoincrement())
   code           String        @unique
-  student_id     Int
-  student        User          @relation(fields: [student_id], references: [id])
+  customer_id     Int
+  customer        User          @relation(fields: [customer_id], references: [id])
   vendor_id      Int
   vendor         Vendor        @relation(fields: [vendor_id], references: [id])
   status         OrderStatus   @default(SUBMITTED)
@@ -151,7 +151,7 @@ model Order {
   review         Review?
 
   @@index([vendor_id, status])
-  @@index([student_id])
+  @@index([customer_id])
 }
 
 model OrderItem {

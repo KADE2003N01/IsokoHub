@@ -120,7 +120,7 @@ export function passwordResetTemplate({ name, code, minutes }) {
 
 export function welcomeTemplate({ name, role, appUrl }) {
   const vendor = role === "VENDOR";
-  const next = vendor ? "Set up your shop and add your menu so students can start ordering." : "Browse campus shops, order ahead and pick up without the queue.";
+  const next = vendor ? "Set up your shop and add your items so customers can start ordering." : "Browse local shops, order ahead and pick up without the queue.";
   const url = vendor ? `${appUrl}/vendor/setup` : appUrl;
   return {
     subject: `Welcome to ${BRAND}`,

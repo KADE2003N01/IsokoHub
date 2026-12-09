@@ -9,7 +9,7 @@ import { authenticate } from "./middleware/auth.js";
 // oldest tab, an address over its share replaces that address's oldest connection, and when the
 // whole server is full new connections are refused (browsers fall back to periodic refresh).
 const MAX_PER_USER = 5;
-const MAX_PER_IP = 200; // generous: many students share one campus Wi-Fi address
+const MAX_PER_IP = 200; // generous: many customers can share one public Wi-Fi address
 const MAX_TOTAL = 10000; // well below typical file-descriptor limits
 const MAX_LIFETIME_MS = 60 * 60 * 1000; // recycle hourly; the browser reconnects by itself
 

@@ -25,7 +25,7 @@ const VENDOR_PUBLIC = {
 };
 
 async function favoriteIds(req) {
-  if (req.user?.role !== "STUDENT") return new Set();
+  if (req.user?.role !== "CUSTOMER") return new Set();
   const favs = await prisma.favorite.findMany({ where: { user_id: req.user.id }, select: { vendor_id: true } });
   return new Set(favs.map((f) => f.vendor_id));
 }

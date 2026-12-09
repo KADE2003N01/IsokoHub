@@ -9,7 +9,7 @@ import { upload, fileUrl } from "../middleware/upload.js";
 import { uniqueOrderCode, toInt, hhmm, evaluatePromo, recomputeRating, slotLoad } from "../utils/helpers.js";
 
 const router = Router();
-router.use(authenticate, requireRole("STUDENT"));
+router.use(authenticate, requireRole("CUSTOMER"));
 
 const PHONE_RE = /^07[2389]\d{7}$/;
 const ACTIVE = ["SUBMITTED", "ACCEPTED", "PREPARING", "READY"];
@@ -26,7 +26,7 @@ async function vendorOwner(vendorId) {
 
 async function ownOrder(req) {
   const order = await prisma.order.findUnique({ where: { id: toInt(req.params.id) } });
-  if (!order || order.student_id !== req.user.id) throw new AppError("Order not found", 404);
+  if (!order || order.customer_id !== req.user.id) throw new AppError("Order not found", 404);
   return order;
 }
 
@@ -97,7 +97,7 @@ router.post("/orders", async (req, res, next) => {
     const promo = promo_code ? await evaluatePromo(vendor.id, promo_code, subtotal) : null;
     const discount = promo?.discount || 0;
 
-    // Serializable so two students can't both take the last place in a slot.
+    // Serializable so two customers can't both take the last place in a slot.
     const order = await prisma.$transaction(async (tx) => {
       if ((await slotLoad(vendor.id, pickup, tx)) >= vendor.slot_capacity) {
         throw new AppError("That pickup time just filled up. Please pick another slot.", 409);
@@ -117,7 +117,7 @@ router.post("/orders", async (req, res, next) => {
       return tx.order.create({
         data: {
           code: await uniqueOrderCode(tx),
-          student_id: req.user.id,
+          customer_id: req.user.id,
           vendor_id: vendor.id,
           pickup_time: pickup,
           subtotal,
@@ -144,7 +144,7 @@ router.post("/orders", async (req, res, next) => {
 
 router.get("/orders", async (req, res, next) => {
   try {
-    const where = { student_id: req.user.id };
+    const where = { customer_id: req.user.id };
     if (req.query.scope === "active") where.status = { in: ACTIVE };
     if (req.query.scope === "past") where.status = { in: ["COMPLETED", "CANCELLED"] };
     const orders = await prisma.order.findMany({ where, orderBy: { created_at: "desc" }, include: ORDER_INCLUDE });
@@ -157,7 +157,7 @@ router.get("/orders", async (req, res, next) => {
 router.get("/orders/:id", async (req, res, next) => {
   try {
     const order = await prisma.order.findUnique({ where: { id: toInt(req.params.id) }, include: ORDER_INCLUDE });
-    if (!order || order.student_id !== req.user.id) throw new AppError("Order not found", 404);
+    if (!order || order.customer_id !== req.user.id) throw new AppError("Order not found", 404);
     res.json(order);
   } catch (err) {
     next(err);
@@ -206,10 +206,10 @@ router.post("/orders/:id/cancel", async (req, res, next) => {
     const updated = await prisma.$transaction(async (tx) => {
       // Only succeeds if nobody (vendor accept, a payment, a second click) changed the order meanwhile
       const changed = await tx.order.updateMany({
-        where: { id: order.id, student_id: req.user.id, status: "SUBMITTED", payment_status: order.payment_status },
+        where: { id: order.id, customer_id: req.user.id, status: "SUBMITTED", payment_status: order.payment_status },
         data: {
           status: "CANCELLED",
-          cancelled_by: "STUDENT",
+          cancelled_by: "CUSTOMER",
           cancel_reason: req.body?.reason ? String(req.body.reason).slice(0, 200) : "Cancelled by customer",
           payment_status: order.payment_status === "PAID" ? "REFUNDED" : order.payment_status,
         },

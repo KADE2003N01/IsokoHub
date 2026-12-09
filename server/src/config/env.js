@@ -30,6 +30,14 @@ function durationMinutes(name, fallback) {
   return value;
 }
 
+/** A TCP port: a whole number 1–65535. Anything else is refused, so the API never lands on a random port. */
+function portNumber(name, fallback) {
+  const raw = optional(name, fallback);
+  const value = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (!(value >= 1 && value <= 65535)) problems.push(`${name} must be a whole number from 1 to 65535 (got "${raw}")`);
+  return value;
+}
+
 // CLIENT_URL may list several frontend addresses separated by commas, e.g.
 // "https://isokohub.onrender.com,http://localhost:5173". All of them may call the API (CORS);
 // the FIRST one is used to build links in emails and the page Google returns to.
@@ -41,7 +49,7 @@ const clientUrl = clientUrls[0];
 
 export const config = {
   isProduction,
-  port: Number(optional("PORT", "3001")),
+  port: portNumber("PORT", "3001"),
   clientUrl,
   clientUrls,
   databaseUrl: required("DATABASE_URL"),

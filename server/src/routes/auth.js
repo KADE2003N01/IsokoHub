@@ -108,7 +108,7 @@ function backToApp(res, params) {
 router.get("/google", signInLimit, (req, res) => {
   if (!config.google.enabled) return backToApp(res, { error: "Google sign-in isn't set up on this server." });
   const state = crypto.randomBytes(24).toString("base64url");
-  const value = { state, role: req.query.role === "VENDOR" ? "VENDOR" : "STUDENT", redirect: safeRedirectPath(req.query.redirect) };
+  const value = { state, role: req.query.role === "VENDOR" ? "VENDOR" : "CUSTOMER", redirect: safeRedirectPath(req.query.redirect) };
   res.cookie(STATE_COOKIE, Buffer.from(JSON.stringify(value)).toString("base64url"), STATE_COOKIE_OPTIONS);
   res.redirect(googleAuthUrl(state));
 });

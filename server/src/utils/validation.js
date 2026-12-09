@@ -7,7 +7,7 @@ export const PASSWORD_MIN = 8;
 // two different long passwords can never match the same hash.
 const PASSWORD_MAX_BYTES = 72;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const ROLES = ["STUDENT", "VENDOR"];
+const ROLES = ["CUSTOMER", "VENDOR"];
 
 /**
  * The ONE email normalisation used everywhere (sign-up, sign-in, Google, reset):
@@ -42,7 +42,7 @@ export function cleanPhone(value) {
 }
 
 export function cleanRole(value) {
-  if (!ROLES.includes(value)) throw new AppError("Role must be STUDENT or VENDOR", 400);
+  if (!ROLES.includes(value)) throw new AppError("Role must be CUSTOMER or VENDOR", 400);
   return value;
 }
 
