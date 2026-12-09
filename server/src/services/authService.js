@@ -22,6 +22,13 @@ const GOOGLE_ONLY = () =>
   new AppError("This account signs in with Google. Use \"Continue with Google\", or reset your password to add one.", 401, "GOOGLE_ACCOUNT");
 const EMAIL_TAKEN = () => new AppError("An account with this email already exists. Please sign in instead.", 409, "EMAIL_TAKEN");
 const NOT_VERIFIED = () => new AppError("Please confirm your email first. We've sent you a code.", 403, "EMAIL_NOT_VERIFIED");
+const SUSPENDED = () => new AppError("This account has been suspended. Contact IsokoHub support.", 403, "ACCOUNT_SUSPENDED");
+// Platform (Admin Portal) accounts sign in only at /admin/login, with two-factor.
+const PLATFORM_ROLES = ["PLATFORM_OWNER", "PLATFORM_ADMIN"];
+const isPlatform = (user) => PLATFORM_ROLES.includes(user?.role);
+const PLATFORM_ACCOUNT = () =>
+  new AppError("This account uses the IsokoHub Admin Portal. Sign in at /admin/login.", 403, "PLATFORM_ACCOUNT");
+const GOOGLE_REFUSED = () => new AppError("This account can't sign in with Google here.", 403, "GOOGLE_NOT_ALLOWED");
 
 function session(user) {
   return { user: publicUser(user), token: createSessionToken(user) };
@@ -72,6 +79,9 @@ export async function login(input) {
   if (!user) throw NO_ACCOUNT();
   if (!user.password_hash) throw GOOGLE_ONLY();
   if (!passwordOk) throw WRONG_PASSWORD();
+  // Only after the password is proven, so these don't reveal anything to a guesser.
+  if (isPlatform(user)) throw PLATFORM_ACCOUNT();
+  if (user.suspended_at) throw SUSPENDED();
 
   if (!user.email_verified_at) {
     // The password was right, so it's safe to say why and send a fresh code.
@@ -106,6 +116,8 @@ export async function verifyEmail(input) {
   if (!result.ok) throw new AppError("This code has expired or was used too many times. Request a new one.", 400, "CODE_EXPIRED");
 
   const verified = await prisma.user.update({ where: { id: user.id }, data: { email_verified_at: new Date() } });
+  if (isPlatform(verified)) throw PLATFORM_ACCOUNT();
+  if (verified.suspended_at) throw SUSPENDED();
   await email.sendWelcome(verified);
   return session(verified);
 }
@@ -181,6 +193,12 @@ export async function resetPassword(input) {
   });
 
   await email.sendPasswordChanged(user);
+  // A reset changes only the password. It never touches two-factor or recovery codes, and
+  // it never signs a platform account in: they continue at /admin/login with their 2FA code.
+  if (isPlatform(user)) {
+    return { status: "PASSWORD_CHANGED", signIn: "/admin/login", message: "Password changed. Sign in at the Admin Portal with your new password and your two-factor code." };
+  }
+  if (user.suspended_at) throw SUSPENDED();
   return session(user);
 }
 
@@ -237,11 +255,20 @@ export async function signInWithGoogle(profile, roleForNewAccount) {
     throw new AppError("Your Google account's email isn't verified, so it can't be used here.", 400, "GOOGLE_EMAIL_UNVERIFIED");
   }
 
+  // Platform accounts never sign in or get linked through Google; suspended accounts are refused.
   const byGoogleId = await prisma.user.findUnique({ where: { google_id: profile.googleId } });
-  if (byGoogleId) return session(byGoogleId);
+  if (byGoogleId) {
+    if (isPlatform(byGoogleId)) throw GOOGLE_REFUSED();
+    if (byGoogleId.suspended_at) throw SUSPENDED();
+    return session(byGoogleId);
+  }
 
   const byEmail = await prisma.user.findUnique({ where: { email: profile.email } });
-  if (byEmail) return session(await linkGoogle(byEmail, profile));
+  if (byEmail) {
+    if (isPlatform(byEmail)) throw GOOGLE_REFUSED(); // checked BEFORE linking
+    if (byEmail.suspended_at) throw SUSPENDED();
+    return session(await linkGoogle(byEmail, profile));
+  }
 
   const user = await prisma.user.create({
     data: {

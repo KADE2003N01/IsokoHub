@@ -73,6 +73,13 @@ export const config = {
     senderName: optional("BREVO_SENDER_NAME", "IsokoHub"),
   },
 
+  // Admin Portal: encrypts two-factor secrets and keys the recovery-code hashes.
+  // Without it the portal refuses sign-in (503); the rest of the app is unaffected.
+  platform: {
+    secretKey: optional("PLATFORM_SECRET_KEY"),
+    sessionHours: 8,
+  },
+
   google: {
     clientId: optional("GOOGLE_CLIENT_ID"),
     clientSecret: optional("GOOGLE_CLIENT_SECRET"),
@@ -102,6 +109,18 @@ if (Boolean(google.clientId) !== Boolean(google.clientSecret)) {
 const CALLBACK_PATH = "/api/v1/auth/google/callback";
 if (config.google.enabled && !config.google.callbackUrl.endsWith(CALLBACK_PATH)) {
   console.warn(`Warning: GOOGLE_CALLBACK_URL should end with ${CALLBACK_PATH} (local: http://localhost:3001${CALLBACK_PATH}). Google sign-in will fail until it does.`);
+}
+
+// The key is never printed. 32+ characters (e.g. 32 random bytes as base64url = 43 characters).
+config.platform.enabled = Boolean(config.platform.secretKey);
+if (config.platform.secretKey && config.platform.secretKey.length < 32) {
+  problems.push("PLATFORM_SECRET_KEY must be at least 32 characters (generate 32 random bytes)");
+}
+if (config.platform.secretKey && config.platform.secretKey === config.jwt.secret) {
+  problems.push("PLATFORM_SECRET_KEY must be different from JWT_SECRET");
+}
+if (isProduction && !config.platform.enabled) {
+  problems.push("PLATFORM_SECRET_KEY is required in production (Admin Portal two-factor)");
 }
 
 if (isProduction && config.jwt.secret.length < 32) {

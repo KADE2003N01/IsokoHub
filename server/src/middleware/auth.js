@@ -8,19 +8,27 @@ function bearerToken(req) {
   return header.slice(7);
 }
 
+// Platform (Admin Portal) accounts never use ordinary sessions: they sign in only through
+// /api/v1/platform with two-factor. Any ordinary token they still hold stops working here.
+const PLATFORM_ROLES = ["PLATFORM_OWNER", "PLATFORM_ADMIN"];
+const SUSPENDED = () => new AppError("This account has been suspended. Contact IsokoHub support.", 403, "ACCOUNT_SUSPENDED");
+
 /**
  * Turns the request's token into { id, role }, or null.
- * Besides the signature and expiry, it checks the user still exists and that the
- * token was issued after the last password change (token_version).
+ * Besides the signature and expiry, it checks the user still exists, that the token was
+ * issued after the last password change (token_version), and that it isn't a platform
+ * account. A suspended account is refused with ACCOUNT_SUSPENDED.
  */
 async function sessionUser(req) {
   const payload = readSessionToken(bearerToken(req));
   if (!payload) return null;
   const user = await prisma.user.findUnique({
     where: { id: payload.id },
-    select: { id: true, role: true, token_version: true },
+    select: { id: true, role: true, token_version: true, suspended_at: true },
   });
   if (!user || user.token_version !== (payload.tv ?? 0)) return null;
+  if (PLATFORM_ROLES.includes(user.role)) return null;
+  if (user.suspended_at) throw SUSPENDED();
   return { id: user.id, role: user.role };
 }
 
@@ -40,7 +48,7 @@ export async function authenticate(req, res, next) {
 /** Attaches req.user when a valid token is present, but never rejects. */
 export async function optionalAuth(req, res, next) {
   try {
-    req.user = (await sessionUser(req)) || undefined;
+    req.user = (await sessionUser(req).catch(() => null)) || undefined; // suspended = browse as a visitor
     next();
   } catch (err) {
     next(err);

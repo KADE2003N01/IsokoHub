@@ -11,6 +11,13 @@ datasource db {
 enum Role {
   CUSTOMER
   VENDOR
+  /// The one owner of the IsokoHub platform. Never assigned by registration or any API:
+  /// only by `npm run owner:bootstrap`. The database allows at most one (partial unique
+  /// index "User_one_platform_owner", created in migration 4_platform_portal; Prisma
+  /// can't describe partial indexes, so it lives only in that migration).
+  PLATFORM_OWNER
+  /// A platform administrator appointed by the owner; permissions in PlatformAdmin.
+  PLATFORM_ADMIN
 }
 
 model User {
@@ -28,11 +35,23 @@ model User {
   /// Bumped on password change/reset; session tokens carrying an older value stop working.
   token_version     Int         @default(0)
   created_at        DateTime    @default(now())
+  /// Set when the platform suspends the account (with a reason). Null = not suspended.
+  suspended_at      DateTime?
+  suspended_reason  String?
+  /// Two-factor (TOTP) secret, encrypted with PLATFORM_SECRET_KEY; never stored in plain text.
+  totp_secret_enc   String?
+  /// Set once the person has confirmed their authenticator app.
+  totp_enabled_at   DateTime?
   vendor            Vendor?
   orders            Order[]
   reviews           Review[]
   favorites         Favorite[]
   auth_tokens       AuthToken[]
+  platform_admin    PlatformAdmin?       @relation("PlatformAdminUser")
+  appointed_admins  PlatformAdmin[]      @relation("PlatformAdminAppointedBy")
+  sent_invitations  PlatformInvitation[]
+  recovery_codes    RecoveryCode[]
+  audit_entries     AuditLog[]
 }
 
 enum AuthTokenPurpose {
@@ -214,4 +233,74 @@ model Favorite {
   created_at DateTime @default(now())
 
   @@id([user_id, vendor_id])
+}
+
+// ── Admin Portal (platform owner and administrators) ─────────────────────────
+
+enum PlatformAdminStatus {
+  ACTIVE
+  SUSPENDED
+  REVOKED
+}
+
+/// Extra data for a PLATFORM_ADMIN account: what they may do and who appointed them.
+/// The owner has every permission implicitly and has no row here.
+model PlatformAdmin {
+  user_id         Int                 @id
+  user            User                @relation("PlatformAdminUser", fields: [user_id], references: [id], onDelete: Cascade)
+  /// Fixed permission strings from src/platform/permissions.js.
+  permissions     String[]            @default([])
+  status          PlatformAdminStatus @default(ACTIVE)
+  appointed_by_id Int?
+  appointed_by    User?               @relation("PlatformAdminAppointedBy", fields: [appointed_by_id], references: [id], onDelete: SetNull)
+  created_at      DateTime            @default(now())
+  updated_at      DateTime            @updatedAt
+}
+
+/// Single-use, expiring admin invitation sent by the owner. Only a hash of the link token is stored.
+model PlatformInvitation {
+  id            Int       @id @default(autoincrement())
+  email         String
+  permissions   String[]  @default([])
+  token_hash    String    @unique
+  invited_by_id Int
+  invited_by    User      @relation(fields: [invited_by_id], references: [id], onDelete: Cascade)
+  expires_at    DateTime
+  accepted_at   DateTime?
+  revoked_at    DateTime?
+  created_at    DateTime  @default(now())
+
+  @@index([email])
+}
+
+/// One-time two-factor recovery codes (hashed).
+model RecoveryCode {
+  id         Int       @id @default(autoincrement())
+  user_id    Int
+  user       User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  code_hash  String
+  used_at    DateTime?
+  created_at DateTime  @default(now())
+
+  @@index([user_id])
+}
+
+/// Record of sensitive owner/admin actions. Rows are only ever added, never edited.
+model AuditLog {
+  id          Int      @id @default(autoincrement())
+  /// Null for actions by the system itself (e.g. a terminal command).
+  actor_id    Int?
+  actor       User?    @relation(fields: [actor_id], references: [id], onDelete: SetNull)
+  /// "SYSTEM", "PLATFORM_OWNER" or "PLATFORM_ADMIN", stored as text at the time of the action.
+  actor_role  String
+  action      String
+  target_type String?
+  target_id   String?
+  reason      String?
+  details     Json?
+  ip          String?
+  created_at  DateTime @default(now())
+
+  @@index([created_at])
+  @@index([actor_id])
 }

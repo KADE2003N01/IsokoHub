@@ -8,6 +8,7 @@ import authRoutes from "./routes/auth.js";
 import catalogRoutes from "./routes/catalog.js";
 import customerRoutes from "./routes/customer.js";
 import vendorRoutes from "./routes/vendor.js";
+import platformRoutes from "./routes/platform.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { sanitizeBody } from "./middleware/sanitize.js";
 import { UPLOAD_DIR } from "./middleware/upload.js";
@@ -54,6 +55,8 @@ app.get("/api/v1/health/db", async (req, res) => {
 app.use("/api/v1/auth", authRoutes);
 // Long-lived push connection; not rate-limited per request
 app.use("/api/v1", streamRouter);
+// Admin Portal: its own sign-in, sessions and stricter limits (see routes/platform.js).
+app.use("/api/v1/platform", apiLimiter, platformRoutes);
 app.use("/api/v1/vendor", apiLimiter, vendorRoutes);
 app.use("/api/v1", apiLimiter, catalogRoutes);
 // Customer routes only see their own prefixes, so unknown paths 404 instead of 403.
