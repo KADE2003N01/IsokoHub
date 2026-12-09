@@ -1,7 +1,10 @@
 <script setup>
 // Admin Portal sign-in. Steps:
 //   password -> (first time) setup: scan QR, enter code -> codes: save recovery codes -> portal
-//   password -> verify: authenticator code (or a recovery code) -> portal
+//   password -> pin (after a two-factor reset: one-time enrolment PIN) -> setup -> codes -> portal
+//   password -> verify: authenticator code, a recovery code or a security key -> portal
+//   Appointed administrators (onboarding): ... -> codes -> acknowledge -> awaiting (the owner
+//   activates the account; no session exists before that).
 // The password-step "ticket", the setup key/QR code and the recovery codes are kept in memory
 // only, never stored or logged, and dropped as soon as they're no longer needed.
 // Two-factor is switched on by the server only after it verifies a code: scanning does nothing.
@@ -19,11 +22,16 @@ const platform = usePlatformStore();
 const route = useRoute();
 const router = useRouter();
 
-const step = ref("password"); // password | setup | verify | recovery | codes
+const step = ref("password"); // password | pin | setup | verify | recovery | codes | acknowledge | awaiting
+const onboarding = ref(false); // appointed admin, not yet activated
+const ackTicket = ref("");
+const ackSaved = ref(false);
+const keyAvailable = ref(false);
 const email = ref("");
 const password = ref("");
 const code = ref("");
 const recovery = ref("");
+const pin = ref(""); // one-time enrolment PIN, kept in memory until setup is confirmed
 const errors = ref({});
 const error = ref("");
 const busy = ref(false);
@@ -54,8 +62,13 @@ function focus(id) {
 /** A ticket problem sends the person back to the password step. */
 function handleStepError(e) {
   const c = codeOf(e);
+  if (c === "PLATFORM_AWAITING_ACTIVATION") {
+    ticket.value = "";
+    step.value = "awaiting";
+    return;
+  }
   const wasSetup = step.value === "setup";
-  if (c === "PLATFORM_TICKET_EXPIRED" || c === "PLATFORM_2FA_ALREADY_SET" || c === "PLATFORM_ACCESS_DISABLED") {
+  if (c === "PLATFORM_TICKET_EXPIRED" || c === "PLATFORM_2FA_ALREADY_SET" || c === "PLATFORM_ACCESS_DISABLED" || c === "PLATFORM_PIN_EXPIRED") {
     restart();
   }
   error.value = message(e);
@@ -71,6 +84,7 @@ function restart() {
   keyCopied.value = false;
   code.value = "";
   recovery.value = "";
+  pin.value = "";
   password.value = "";
   focus("admin-password");
 }
@@ -90,7 +104,11 @@ async function submitPassword() {
     const res = await platform.login(email.value.trim(), password.value);
     password.value = ""; // not needed any more
     ticket.value = res.ticket;
-    if (res.step === "setup") {
+    keyAvailable.value = !!res.securityKeyAvailable;
+    if (res.step === "setup" && res.pinRequired) {
+      step.value = "pin";
+      focus("enrol-pin");
+    } else if (res.step === "setup") {
       setup.value = await platform.startSetup(res.ticket);
       step.value = "setup";
       focus("setup-code");
@@ -107,17 +125,38 @@ async function submitPassword() {
   }
 }
 
+async function submitPin() {
+  error.value = "";
+  if (pin.value.replace(/[^a-z0-9]/gi, "").length !== 12) return (error.value = "Enter the 12-character enrolment PIN you were given.");
+  busy.value = true;
+  try {
+    setup.value = await platform.startSetup(ticket.value, pin.value);
+    step.value = "setup";
+    focus("setup-code");
+  } catch (err) {
+    handleStepError(err);
+    if (step.value === "pin") focus("enrol-pin");
+  } finally {
+    busy.value = false;
+  }
+}
+
 async function submitSetup() {
   error.value = "";
   if (code.value.length !== 6) return (error.value = "Enter the 6-digit code from your authenticator app.");
   busy.value = true;
   try {
-    const res = await platform.confirmSetup(ticket.value, code.value);
+    const res = await platform.confirmSetup(ticket.value, code.value, pin.value);
     ticket.value = "";
+    pin.value = ""; // used up
     setup.value = null; // the QR code and key leave the page
     keyCopied.value = false;
     recoveryCodes.value = res.recoveryCodes;
     destination.value = res.destination;
+    if (res.step === "acknowledge") {
+      onboarding.value = true;
+      ackTicket.value = res.ticket;
+    }
     step.value = "codes";
   } catch (err) {
     code.value = "";
@@ -135,7 +174,7 @@ async function submitVerify() {
   try {
     const res = await platform.verify(ticket.value, code.value);
     ticket.value = "";
-    router.replace(res.destination);
+    afterSecondFactor(res);
   } catch (err) {
     code.value = "";
     handleStepError(err);
@@ -153,10 +192,54 @@ async function submitRecovery() {
     const res = await platform.useRecoveryCode(ticket.value, recovery.value);
     ticket.value = "";
     recovery.value = "";
+    if (res.step === "acknowledge") return afterSecondFactor(res);
     router.replace({ path: res.destination, query: { recovery: String(res.recoveryCodesLeft) } });
   } catch (err) {
     handleStepError(err);
     if (step.value === "recovery") focus("recovery-code");
+  } finally {
+    busy.value = false;
+  }
+}
+
+/** After a correct second factor: into the portal, or (onboarding) confirm the codes. */
+function afterSecondFactor(res) {
+  if (res.step === "acknowledge") {
+    onboarding.value = true;
+    ackTicket.value = res.ticket;
+    ackSaved.value = false;
+    step.value = "acknowledge";
+    return;
+  }
+  router.replace(res.destination);
+}
+
+async function useSecurityKey() {
+  error.value = "";
+  busy.value = true;
+  try {
+    const res = await platform.verifyWithSecurityKey(ticket.value);
+    ticket.value = "";
+    afterSecondFactor(res);
+  } catch (err) {
+    if (err?.name === "NotAllowedError" || err?.name === "AbortError") error.value = "The security key prompt was cancelled or timed out. Try again, or use your authenticator code.";
+    else handleStepError(err);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function acknowledge() {
+  error.value = "";
+  busy.value = true;
+  try {
+    await platform.acknowledgeRecoveryCodes(ackTicket.value);
+    ackTicket.value = "";
+    recoveryCodes.value = [];
+    window.removeEventListener("beforeunload", warnBeforeLeaving);
+    step.value = "awaiting";
+  } catch (err) {
+    handleStepError(err);
   } finally {
     busy.value = false;
   }
@@ -177,6 +260,7 @@ watch(step, (now) => {
 });
 
 function finish() {
+  if (onboarding.value) return acknowledge();
   window.removeEventListener("beforeunload", warnBeforeLeaving);
   recoveryCodes.value = []; // shown once: gone from the page now
   router.replace(destination.value);
@@ -207,6 +291,7 @@ onBeforeUnmount(() => {
   recoveryCodes.value = [];
   setup.value = null;
   ticket.value = "";
+  pin.value = "";
 });
 </script>
 
@@ -298,6 +383,36 @@ onBeforeUnmount(() => {
                 {{ busy ? "Checking…" : "Continue" }}
               </button>
             </form>
+          </template>
+
+          <!-- Step: one-time enrolment PIN (after a two-factor reset) -->
+          <template v-else-if="step === 'pin'">
+            <p class="eyebrow">Two-factor reset</p>
+            <h2 class="display mt-1 text-2xl font-semibold">Enter your enrolment PIN</h2>
+            <p class="mt-2 text-sm leading-relaxed text-ink-2">
+              Your two-factor authentication was reset. To set it up again, enter the one-time PIN you were given personally. It is valid for 30 minutes and works once.
+            </p>
+            <form class="mt-5" novalidate @submit.prevent="submitPin">
+              <label class="label" for="enrol-pin">Enrolment PIN</label>
+              <input
+                id="enrol-pin"
+                v-model="pin"
+                data-sensitive
+                class="field num uppercase tracking-wider"
+                autocomplete="off"
+                autocapitalize="characters"
+                spellcheck="false"
+                placeholder="XXXX-XXXX-XXXX"
+                maxlength="20"
+                :disabled="busy"
+              />
+              <AuthAlert v-if="error" class="mt-3">{{ error }}</AuthAlert>
+              <button type="submit" class="btn btn-lg mt-3 w-full bg-[#159B83] font-semibold text-white hover:bg-[#12866f]" :disabled="busy" :aria-busy="busy">
+                {{ busy ? "Checking…" : "Continue to setup" }}
+              </button>
+            </form>
+            <p class="mt-4 text-xs leading-relaxed text-muted">No PIN, or it expired? Contact the Platform Owner (administrators) or follow the owner recovery procedure.</p>
+            <button type="button" class="link mt-3 text-sm" @click="restart">Start again</button>
           </template>
 
           <!-- Step: first-time two-factor setup -->
@@ -429,8 +544,9 @@ onBeforeUnmount(() => {
             <p class="mt-2 text-sm leading-relaxed text-ink-2">If you lose your phone or can't open your app, a recovery code lets you sign in instead.</p>
             <RecoveryCodesList v-model:saved="savedCodes" :codes="recoveryCodes" :account="email.trim()" />
             <button type="button" class="btn btn-lg mt-4 w-full bg-[#159B83] font-semibold text-white hover:bg-[#12866f] disabled:opacity-50" :disabled="!savedCodes" @click="finish">
-              Continue to the portal
+              {{ onboarding ? (busy ? "Saving…" : "I saved my codes, finish onboarding") : "Continue to the portal" }}
             </button>
+            <AuthAlert v-if="error && onboarding" class="mt-3">{{ error }}</AuthAlert>
             <p v-if="!savedCodes" class="mt-2 text-center text-xs text-muted">Tick the box above once your codes are saved.</p>
           </template>
 
@@ -447,6 +563,7 @@ onBeforeUnmount(() => {
                 {{ busy ? "Checking…" : "Sign in" }}
               </button>
             </form>
+            <button v-if="keyAvailable" type="button" class="btn btn-lg btn-outline mt-3 w-full" :disabled="busy" @click="useSecurityKey">Use a security key or passkey instead</button>
             <div class="mt-5 flex flex-wrap justify-between gap-3 text-sm">
               <button type="button" class="link" @click="step = 'recovery'; error = ''; focus('recovery-code')">Use a recovery code</button>
               <button type="button" class="link" @click="restart">Start again</button>
@@ -467,6 +584,32 @@ onBeforeUnmount(() => {
               </button>
             </form>
             <button type="button" class="link mt-5 text-sm" @click="step = 'verify'; error = ''; focus('verify-code')">Use the authenticator app instead</button>
+          </template>
+
+          <!-- Onboarding: confirm the recovery codes (shown during setup) are saved -->
+          <template v-else-if="step === 'acknowledge'">
+            <p class="eyebrow">Onboarding · last step</p>
+            <h2 class="display mt-1 text-2xl font-semibold">Confirm your recovery codes</h2>
+            <p class="mt-2 text-sm leading-relaxed text-ink-2">
+              Your recovery codes were shown once when you set up two-factor. Confirm they're stored somewhere safe (offline, not in this browser).
+              If you didn't save them, ask the platform owner to reset your two-factor before activation.
+            </p>
+            <label class="mt-4 flex items-start gap-2 text-sm"><input v-model="ackSaved" type="checkbox" class="mt-1" /> I saved my recovery codes somewhere safe.</label>
+            <AuthAlert v-if="error" class="mt-3">{{ error }}</AuthAlert>
+            <button type="button" class="btn btn-lg mt-4 w-full bg-[#159B83] font-semibold text-white hover:bg-[#12866f] disabled:opacity-50" :disabled="!ackSaved || busy" @click="acknowledge">
+              {{ busy ? "Saving…" : "Finish onboarding" }}
+            </button>
+          </template>
+
+          <!-- Onboarding complete: the owner activates the account -->
+          <template v-else-if="step === 'awaiting'">
+            <p class="eyebrow">Onboarding complete</p>
+            <h2 class="display mt-1 text-2xl font-semibold">Waiting for activation</h2>
+            <p class="mt-2 text-sm leading-relaxed text-ink-2" role="status">
+              Your password, two-factor sign-in and recovery codes are set up. The platform owner still has to activate your access.
+              You'll get an email when that's done; then sign in here with your password and authenticator code.
+            </p>
+            <button type="button" class="link mt-5 text-sm" @click="restart(); onboarding = false">Back to sign-in</button>
           </template>
 
           <RouterLink v-if="step === 'password'" to="/" class="link mt-8 inline-flex items-center gap-1.5 text-sm">

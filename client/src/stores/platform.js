@@ -3,6 +3,7 @@
 // What the portal shows is decided by `me` from the server; the server enforces every rule.
 import { ref, computed } from "vue";
 import { defineStore } from "pinia";
+import { startAuthentication } from "@simplewebauthn/browser";
 import platformApi, { readPlatformToken, writePlatformToken } from "../lib/platformApi.js";
 
 export const usePlatformStore = defineStore("platform", () => {
@@ -30,26 +31,50 @@ export const usePlatformStore = defineStore("platform", () => {
     return (await platformApi.post("/auth/login", { email, password })).data;
   }
   /** -> { qrDataUrl, otpauthUrl, manualKey } */
-  async function startSetup(ticket) {
-    return (await platformApi.post("/auth/2fa/setup", { ticket })).data;
+  /** `pin`: the one-time enrolment PIN, only when login answered pinRequired (after a 2FA reset). */
+  async function startSetup(ticket, pin) {
+    return (await platformApi.post("/auth/2fa/setup", { ticket, ...(pin && { pin }) })).data;
   }
   /** -> { destination, recoveryCodes } (signed in) */
-  async function confirmSetup(ticket, code) {
-    const data = (await platformApi.post("/auth/2fa/confirm", { ticket, code })).data;
-    setToken(data.token);
-    await loadMe();
+  // During onboarding (appointed, not yet activated) these answer { step: "acknowledge", ticket }
+  // instead of a session: no token is issued until the owner activates the account.
+  async function signedIn(data) {
+    if (data.token) {
+      setToken(data.token);
+      await loadMe();
+    }
     return data;
+  }
+  async function confirmSetup(ticket, code, pin) {
+    return signedIn((await platformApi.post("/auth/2fa/confirm", { ticket, code, ...(pin && { pin }) })).data);
   }
   async function verify(ticket, code) {
-    const data = (await platformApi.post("/auth/2fa/verify", { ticket, code })).data;
-    setToken(data.token);
-    await loadMe();
-    return data;
+    return signedIn((await platformApi.post("/auth/2fa/verify", { ticket, code })).data);
   }
   async function useRecoveryCode(ticket, code) {
-    const data = (await platformApi.post("/auth/recovery", { ticket, code })).data;
-    setToken(data.token);
-    await loadMe();
+    return signedIn((await platformApi.post("/auth/recovery", { ticket, code })).data);
+  }
+  /** Sign-in second factor with a security key / passkey (the browser asks for the key). */
+  async function verifyWithSecurityKey(ticket) {
+    const { options } = (await platformApi.post("/auth/security-key/options", { ticket })).data;
+    const response = await startAuthentication({ optionsJSON: options });
+    return signedIn((await platformApi.post("/auth/security-key/verify", { ticket, response })).data);
+  }
+  /** Onboarding: the new administrator confirms the recovery codes are saved. */
+  async function acknowledgeRecoveryCodes(ticket) {
+    return (await platformApi.post("/auth/onboarding/acknowledge", { ticket, confirmed: true })).data;
+  }
+  /** Fresh two-factor for sensitive actions: an authenticator code, or a security key. */
+  async function stepUp(code) {
+    const data = (await platformApi.post("/auth/step-up", { code })).data;
+    if (data.token) setToken(data.token);
+    return data;
+  }
+  async function stepUpWithSecurityKey() {
+    const { options } = (await platformApi.post("/auth/step-up/security-key/options")).data;
+    const response = await startAuthentication({ optionsJSON: options });
+    const data = (await platformApi.post("/auth/step-up/security-key", { response })).data;
+    if (data.token) setToken(data.token);
     return data;
   }
 
@@ -80,5 +105,5 @@ export const usePlatformStore = defineStore("platform", () => {
     }
   }
 
-  return { token, me, isSignedIn, isOwner, permissions, can, clear, login, startSetup, confirmSetup, verify, useRecoveryCode, regenerateRecoveryCodes, loadMe, logout };
+  return { token, me, isSignedIn, isOwner, permissions, can, clear, login, startSetup, confirmSetup, verify, useRecoveryCode, verifyWithSecurityKey, acknowledgeRecoveryCodes, stepUp, stepUpWithSecurityKey, regenerateRecoveryCodes, loadMe, logout };
 });

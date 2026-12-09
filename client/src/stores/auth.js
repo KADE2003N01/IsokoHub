@@ -28,6 +28,7 @@ export const useAuthStore = defineStore("auth", () => {
     user.value = null;
     token.value = null;
     localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem("isoko-business");
   }
 
   // ── Email + password ──

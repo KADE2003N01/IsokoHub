@@ -1,0 +1,127 @@
+<script setup>
+// Renders the action dialog (reason + extra fields) and the step-up dialog for the whole
+// Admin Portal. See lib/platformActions.js.
+import { ref, watch, computed } from "vue";
+import Modal from "../ui/Modal.vue";
+import CodeInput from "../auth/CodeInput.vue";
+import { actionState, stepUpState, withStepUp, platformError } from "../../lib/platformActions.js";
+import { usePlatformStore } from "../../stores/platform.js";
+
+const platform = usePlatformStore();
+const values = ref({});
+const error = ref("");
+const busy = ref(false);
+
+watch(actionState, (a) => {
+  error.value = "";
+  busy.value = false;
+  values.value = Object.fromEntries((a?.fields || []).map((f) => [f.key, f.value ?? (f.type === "checkbox" ? false : f.type === "multi" ? [] : "")]));
+  if (a?.reason) values.value.reason = "";
+});
+
+function cancel() {
+  const a = actionState.value;
+  actionState.value = null;
+  a?.resolve(null);
+}
+
+async function confirm() {
+  const a = actionState.value;
+  error.value = "";
+  if (a.reason && String(values.value.reason || "").trim().length < 5) return (error.value = "Give a reason of at least 5 characters. It's recorded in the audit log.");
+  for (const f of a.fields) {
+    const v = values.value[f.key];
+    if (f.required && (v === "" || v == null || (Array.isArray(v) && !v.length))) return (error.value = `${f.label} is required.`);
+  }
+  busy.value = true;
+  try {
+    const out = { ...values.value };
+    if (!a.reason) delete out.reason;
+    const res = await withStepUp(() => a.request(out));
+    actionState.value = null;
+    a.resolve(res?.data ?? res ?? {});
+  } catch (e) {
+    if (!e?.cancelled) error.value = platformError(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
+// ── Step-up ──
+const code = ref("");
+const stepError = ref("");
+const stepBusy = ref(false);
+const hasKey = computed(() => (platform.me?.securityKeys || 0) > 0);
+watch(stepUpState, () => {
+  code.value = "";
+  stepError.value = "";
+});
+function stepCancel() {
+  const s = stepUpState.value;
+  stepUpState.value = null;
+  s?.resolve(false);
+}
+async function stepConfirm(useKey = false) {
+  stepError.value = "";
+  if (!useKey && code.value.length !== 6) return (stepError.value = "Enter the 6-digit code from your authenticator app.");
+  stepBusy.value = true;
+  try {
+    if (useKey) await platform.stepUpWithSecurityKey();
+    else await platform.stepUp(code.value);
+    const s = stepUpState.value;
+    stepUpState.value = null;
+    s?.resolve(true);
+  } catch (e) {
+    code.value = "";
+    stepError.value = e?.name === "NotAllowedError" ? "The security key prompt was cancelled." : platformError(e);
+  } finally {
+    stepBusy.value = false;
+  }
+}
+</script>
+
+<template>
+  <Modal :open="!!actionState" :title="actionState?.title" @close="cancel">
+    <template v-if="actionState">
+      <p v-if="actionState.body" class="whitespace-pre-line text-sm text-ink-2">{{ actionState.body }}</p>
+      <div v-for="f in actionState.fields" :key="f.key" class="mt-4">
+        <label v-if="f.type === 'checkbox'" class="flex items-start gap-2 text-sm"><input v-model="values[f.key]" type="checkbox" class="mt-1" /> {{ f.label }}</label>
+        <template v-else>
+          <label class="label" :for="`af-${f.key}`">{{ f.label }}</label>
+          <textarea v-if="f.type === 'textarea'" :id="`af-${f.key}`" v-model="values[f.key]" class="field min-h-24" :placeholder="f.placeholder" />
+          <select v-else-if="f.type === 'select'" :id="`af-${f.key}`" v-model="values[f.key]" class="field">
+            <option value="" disabled>Choose…</option>
+            <option v-for="o in f.options" :key="o.value" :value="o.value">{{ o.label }}</option>
+          </select>
+          <div v-else-if="f.type === 'multi'" :id="`af-${f.key}`" class="grid gap-1.5 sm:grid-cols-2">
+            <label v-for="o in f.options" :key="o.value" class="flex items-start gap-2 text-sm"><input v-model="values[f.key]" type="checkbox" :value="o.value" class="mt-1" /> {{ o.label }}</label>
+          </div>
+          <input v-else :id="`af-${f.key}`" v-model="values[f.key]" :type="f.type || 'text'" class="field" :placeholder="f.placeholder" />
+          <p v-if="f.hint" class="hint">{{ f.hint }}</p>
+        </template>
+      </div>
+      <div v-if="actionState.reason" class="mt-4">
+        <label class="label" for="af-reason">Reason (recorded in the audit log)</label>
+        <textarea id="af-reason" v-model="values.reason" class="field min-h-20" placeholder="Why are you doing this?" />
+      </div>
+      <p v-if="error" class="mt-3 rounded-md bg-danger-soft px-3 py-2 text-sm text-danger" role="alert">{{ error }}</p>
+    </template>
+    <template #footer>
+      <button class="btn btn-ghost" :disabled="busy" @click="cancel">Cancel</button>
+      <button class="btn" :class="actionState?.danger ? 'btn-danger' : 'bg-[#159B83] text-white hover:bg-[#12866f]'" :disabled="busy" @click="confirm">
+        {{ busy ? "Working…" : actionState?.confirmLabel }}
+      </button>
+    </template>
+  </Modal>
+
+  <Modal :open="!!stepUpState" title="Confirm it's you" width="max-w-sm" @close="stepCancel">
+    <p class="text-sm text-ink-2">This action needs two-factor from the last 10 minutes. Enter the current code from your authenticator app.</p>
+    <form class="mt-4" @submit.prevent="stepConfirm(false)">
+      <label class="sr-only" for="stepup-code">6-digit code</label>
+      <CodeInput id="stepup-code" v-model="code" :disabled="stepBusy" @complete="stepConfirm(false)" />
+      <p v-if="stepError" class="mt-3 rounded-md bg-danger-soft px-3 py-2 text-sm text-danger" role="alert">{{ stepError }}</p>
+      <button type="submit" class="btn mt-3 w-full bg-[#159B83] text-white hover:bg-[#12866f]" :disabled="stepBusy">{{ stepBusy ? "Checking…" : "Confirm" }}</button>
+      <button v-if="hasKey" type="button" class="btn btn-outline mt-2 w-full" :disabled="stepBusy" @click="stepConfirm(true)">Use a security key instead</button>
+    </form>
+  </Modal>
+</template>

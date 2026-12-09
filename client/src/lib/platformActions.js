@@ -1,0 +1,45 @@
+// One way to perform an Admin Portal change from any page:
+//
+//   const data = await runAction({
+//     title: "Suspend customer", body: "…", danger: true,
+//     reason: true,                       // ask for a reason (recorded in the audit log)
+//     fields: [{ key: "resolution", label: "Resolution", type: "textarea", required: true }],
+//     request: (values) => platformApi.post(`/customers/${id}/suspend`, values),
+//   });                                   // -> response data, or null if cancelled
+//
+// The dialog stays open on errors and shows the server's message. When the server answers
+// STEP_UP_REQUIRED (two-factor older than 10 minutes) it asks for a fresh code (or a security
+// key) and retries once. Nothing here decides who may do what: the server checks every request.
+import { ref } from "vue";
+
+export const actionState = ref(null);
+export const stepUpState = ref(null);
+
+export function runAction(options) {
+  actionState.value?.resolve(null);
+  return new Promise((resolve) => {
+    actionState.value = { confirmLabel: "Confirm", reason: true, danger: false, fields: [], ...options, resolve };
+  });
+}
+
+/** Asks for fresh two-factor. Resolves true when the session was refreshed. */
+export function requestStepUp() {
+  stepUpState.value?.resolve(false);
+  return new Promise((resolve) => {
+    stepUpState.value = { resolve };
+  });
+}
+
+/** Runs `fn`; on STEP_UP_REQUIRED asks for fresh two-factor and runs it once more. */
+export async function withStepUp(fn) {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e?.response?.data?.code !== "STEP_UP_REQUIRED") throw e;
+    if (!(await requestStepUp())) throw Object.assign(new Error("cancelled"), { cancelled: true });
+    return fn();
+  }
+}
+
+export const platformError = (e, fallback = "Something went wrong. Please try again.") =>
+  !e?.response ? "Can't reach the server. Check your connection and try again." : e.response.status >= 500 ? fallback : e.response.data?.error || fallback;

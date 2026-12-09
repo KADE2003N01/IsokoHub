@@ -53,14 +53,48 @@ function chime() {
 
 watch(() => route.fullPath, () => (drawer.value = false));
 
-const nav = computed(() => [
-  { to: "/vendor", label: "Overview", exact: true },
-  { to: "/vendor/orders", label: "Orders", badge: shop.newOrders, hot: true },
-  { to: "/vendor/menu", label: "Items" },
-  { to: "/vendor/reviews", label: "Reviews", badge: unreplied.value },
-  { to: "/vendor/promotions", label: "Promotions" },
-  { to: "/vendor/settings", label: "Shop settings" },
-]);
+// Staff see only the pages their business permissions open; the owner sees everything.
+const nav = computed(() =>
+  [
+    { to: "/vendor", label: "Overview", exact: true, perm: ["stats.view"] },
+    { to: "/vendor/orders", label: "Orders", badge: shop.newOrders, hot: true, perm: ["orders.view", "orders.manage"] },
+    { to: "/vendor/menu", label: "Items", perm: ["menu.manage"] },
+    { to: "/vendor/reviews", label: "Reviews", badge: unreplied.value, perm: ["reviews.reply"] },
+    { to: "/vendor/promotions", label: "Promotions", perm: ["promos.manage"] },
+    { to: "/vendor/settings", label: "Shop settings", perm: ["profile.manage"] },
+    { to: "/vendor/team", label: "Team", owner: true },
+    { to: "/vendor/support", label: "Support", perm: [] },
+  ].filter((i) => (i.owner ? !shop.isStaff : !i.perm.length || shop.can(...i.perm))),
+);
+
+// The marketplace application (owner only): pending, rejected or suspended businesses are hidden.
+const application = ref(null);
+async function loadApplication() {
+  if (shop.isStaff) return;
+  try {
+    application.value = (await api.get("/vendor/application")).data.application;
+  } catch {
+    /* banner is optional */
+  }
+}
+loadApplication();
+const resubmitting = ref(false);
+async function resubmit() {
+  resubmitting.value = true;
+  try {
+    toast.success((await api.post("/vendor/application/resubmit")).data.message);
+    await loadApplication();
+  } catch (e) {
+    toast.error(errMsg(e));
+  } finally {
+    resubmitting.value = false;
+  }
+}
+function leaveBusiness() {
+  shop.actAs("");
+  router.push({ name: "my-businesses" });
+}
+
 
 function isActive(item) {
   return item.exact ? route.path === item.to : route.path.startsWith(item.to);
@@ -72,6 +106,7 @@ function setTitle(n) {
 }
 
 async function pollOrders() {
+  if (!shop.can("orders.view", "orders.manage")) return;
   try {
     // one cheap request for both sidebar badges
     const { data } = await api.get("/vendor/badges");
@@ -106,6 +141,7 @@ async function toggleOpen() {
 }
 
 function logout() {
+  shop.actAs("");
   auth.logout();
   shop.reset();
   document.title = "IsokoHub";
@@ -150,7 +186,7 @@ function logout() {
         <button
           class="mt-3 flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm font-semibold transition"
           :class="shop.profile?.is_open ? 'bg-forest-2 text-white hover:bg-forest' : 'bg-side-line text-side-ink hover:bg-white/10'"
-          :disabled="toggling"
+          :disabled="toggling || !shop.can('profile.manage')"
           @click="toggleOpen"
         >
           <span class="flex items-center gap-2">
@@ -164,7 +200,7 @@ function logout() {
       </div>
 
       <nav class="mt-5 flex-1 space-y-0.5 overflow-y-auto px-3">
-        <p class="px-3 pb-1.5 text-[0.68rem] font-semibold uppercase tracking-[0.08em] text-side-ink/70">Workspace</p>
+        <p class="px-3 pb-1.5 text-[0.68rem] font-semibold uppercase tracking-[0.08em] text-side-ink/70">{{ shop.isStaff ? "Team workspace" : "Workspace" }}</p>
         <RouterLink
           v-for="item in nav"
           :key="item.to"
@@ -188,7 +224,7 @@ function logout() {
         </label>
         <ThemeToggle label class="rounded-md text-side-ink/85 hover:bg-white/5" />
         <a
-          v-if="shop.profile"
+          v-if="shop.profile && !shop.isStaff"
           :href="`/shops/${shop.profile.id}?preview=1`"
           target="_blank"
           rel="noopener"
@@ -211,6 +247,23 @@ function logout() {
     <!-- Content -->
     <div class="lg:pl-64">
       <div class="mx-auto max-w-6xl px-4 pb-16 pt-6 sm:px-6 lg:px-8 lg:pt-8">
+        <div v-if="shop.isStaff" class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-card px-4 py-3 text-sm">
+          <span>You're working in <strong>{{ shop.profile?.shop_name }}</strong> as a team member.</span>
+          <button class="btn btn-ghost btn-sm" @click="leaveBusiness">Leave workspace</button>
+        </div>
+        <div v-else-if="application && !application.visible" class="mb-4 rounded-lg border px-4 py-3 text-sm" :class="application.status === 'REJECTED' || application.business_suspended ? 'border-danger/40 bg-danger-soft' : 'border-line bg-paper-2'">
+          <template v-if="application.business_suspended">
+            <strong>Your business is suspended.</strong> Customers can't see your shop. <span v-if="application.suspended_reason">Reason: {{ application.suspended_reason }}</span> Contact <RouterLink to="/vendor/support" class="underline">support</RouterLink>.
+          </template>
+          <template v-else-if="application.status === 'PENDING'">
+            <strong>Your business is waiting for IsokoHub's approval.</strong> You can set up your shop now; customers will see it once it's approved.
+          </template>
+          <template v-else-if="application.status === 'REJECTED'">
+            <strong>Your application wasn't approved.</strong> <span v-if="application.rejection_reason">Reason: {{ application.rejection_reason }}</span>
+            Fix the details in Shop settings, then
+            <button class="btn btn-primary btn-sm ml-1" :disabled="resubmitting" @click="resubmit">ask for a new review</button>
+          </template>
+        </div>
         <div class="mb-6 flex flex-wrap items-end justify-between gap-3">
           <div>
             <p class="eyebrow">{{ shop.profile?.shop_name }}</p>

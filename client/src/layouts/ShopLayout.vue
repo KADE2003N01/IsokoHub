@@ -10,9 +10,19 @@ import ThemeToggle from "../components/ui/ThemeToggle.vue";
 import { onMounted, onBeforeUnmount } from "vue";
 import { on } from "../composables/useRealtime.js";
 import { useToast } from "../composables/useToast.js";
+import api from "../composables/useApi.js";
 
 const toast = useToast();
 let offLive = null;
+// An IsokoHub-wide notice the platform owner set in Settings (e.g. planned maintenance).
+const notice = ref(null);
+onMounted(async () => {
+  try {
+    notice.value = (await api.get("/platform-notice")).data.notice || null;
+  } catch {
+    /* optional */
+  }
+});
 onMounted(() => {
   offLive = on("order.updated", (o) => {
     if (!auth.isCustomer) return;
@@ -62,6 +72,7 @@ const links = [
   { to: "/", label: "Shops", exact: true },
   { to: "/search", label: "Search" },
   { to: "/about", label: "How it works" },
+  { to: "/careers", label: "Careers" },
 ];
 const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l.to));
 </script>
@@ -120,7 +131,10 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
                   <RouterLink to="/orders" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">My orders</RouterLink>
                   <RouterLink to="/saved" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">Saved shops</RouterLink>
                   <RouterLink to="/account" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">Account</RouterLink>
+                  <RouterLink to="/support" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">Help &amp; support</RouterLink>
                 </template>
+                <RouterLink to="/business" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">My businesses (staff)</RouterLink>
+                <RouterLink to="/careers/portal" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">My job applications</RouterLink>
                 <button class="block w-full rounded-md px-3 py-2 text-left text-sm text-danger hover:bg-danger-soft" @click="logout">Log out</button>
               </div>
             </details>
@@ -145,6 +159,11 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
             <RouterLink to="/orders" class="py-2.5 font-medium">My orders</RouterLink>
             <RouterLink to="/saved" class="py-2.5 font-medium">Saved shops</RouterLink>
             <RouterLink to="/account" class="py-2.5 font-medium">Account</RouterLink>
+            <RouterLink to="/support" class="py-2.5 font-medium">Help &amp; support</RouterLink>
+          </template>
+          <template v-if="auth.isAuthenticated">
+            <RouterLink to="/business" class="py-2.5 font-medium">My businesses (staff)</RouterLink>
+            <RouterLink to="/careers/portal" class="py-2.5 font-medium">My job applications</RouterLink>
           </template>
           <button v-if="auth.isAuthenticated" class="py-2.5 text-left font-medium text-danger" @click="logout">Log out</button>
           <div v-else class="mt-2 grid grid-cols-2 gap-2">
@@ -158,6 +177,7 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
       </div>
     </header>
 
+    <div v-if="notice" role="status" class="border-b border-line bg-[#F4A340]/15 px-4 py-2 text-center text-sm text-ink">{{ notice }}</div>
     <main class="flex-1">
       <slot />
     </main>

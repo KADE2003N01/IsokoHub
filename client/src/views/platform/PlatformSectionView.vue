@@ -1,11 +1,24 @@
 <script setup>
-// A portal section whose backend isn't built yet, or one this account may not use.
-// Shows an honest state: no invented data, no buttons the server can't enforce.
-import { computed } from "vue";
+// Shows the page of the current Admin Portal section, or an honest "no access" page when the
+// account's permissions don't include it (the server would refuse the data anyway).
+import { computed, defineAsyncComponent } from "vue";
 import { useRoute } from "vue-router";
-import { Lock, Clock } from "lucide-vue-next";
+import { Lock } from "lucide-vue-next";
 import { usePlatformStore } from "../../stores/platform.js";
 import { sectionByKey, visibleSections } from "../../lib/platformNav.js";
+
+const PAGES = {
+  customers: defineAsyncComponent(() => import("./sections/CustomersView.vue")),
+  businesses: defineAsyncComponent(() => import("./sections/BusinessesView.vue")),
+  administrators: defineAsyncComponent(() => import("./sections/AdministratorsView.vue")),
+  recruitment: defineAsyncComponent(() => import("./sections/RecruitmentView.vue")),
+  marketplace: defineAsyncComponent(() => import("./sections/MarketplaceView.vue")),
+  orders: defineAsyncComponent(() => import("./sections/OrdersView.vue")),
+  support: defineAsyncComponent(() => import("./sections/SupportView.vue")),
+  analytics: defineAsyncComponent(() => import("./sections/AnalyticsView.vue")),
+  settings: defineAsyncComponent(() => import("./sections/SettingsView.vue")),
+  security: defineAsyncComponent(() => import("./sections/SecurityView.vue")),
+};
 
 const route = useRoute();
 const platform = usePlatformStore();
@@ -15,22 +28,11 @@ const base = computed(() => (platform.isOwner ? "/owner" : "/admin"));
 </script>
 
 <template>
-  <div v-if="section" class="mx-auto max-w-xl py-10 text-center">
-    <template v-if="!allowed">
-      <span class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-danger-soft text-danger"><Lock class="h-6 w-6" aria-hidden="true" /></span>
-      <h1 class="display mt-4 text-2xl font-semibold">You don't have access to {{ section.label.toLowerCase() }}</h1>
-      <p class="mt-2 text-ink-2">
-        {{ section.ownerOnly ? "This section belongs to the platform owner only." : "Your permissions don't include this section. The platform owner can change that." }}
-      </p>
-    </template>
-    <template v-else>
-      <span class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#159B83]/10 text-[#159B83]"><Clock class="h-6 w-6" aria-hidden="true" /></span>
-      <h1 class="display mt-4 text-2xl font-semibold">{{ section.label }}</h1>
-      <p class="mt-2 text-ink-2">
-        {{ section.note || "This section isn't available yet. It will show real platform data once its backend is built and approved." }}
-      </p>
-      <p class="mt-1 text-sm text-muted">Planned for stage {{ section.stage }}.</p>
-    </template>
+  <component :is="PAGES[section.key]" v-if="section && allowed && PAGES[section.key]" :key="section.key" />
+  <div v-else-if="section" class="mx-auto max-w-xl py-10 text-center">
+    <span class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-danger-soft text-danger"><Lock class="h-6 w-6" aria-hidden="true" /></span>
+    <h1 class="display mt-4 text-2xl font-semibold">You don't have access to {{ section.label.toLowerCase() }}</h1>
+    <p class="mt-2 text-ink-2">{{ section.ownerOnly ? "This section belongs to the platform owner only." : "Your responsibilities don't include this section. The platform owner can change that." }}</p>
     <RouterLink :to="base" class="link mt-6 inline-block text-sm">Back to the overview</RouterLink>
   </div>
 </template>

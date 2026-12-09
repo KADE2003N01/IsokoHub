@@ -26,6 +26,15 @@ const routes = [
   { path: "/about", name: "about", component: () => import("../views/shop/AboutView.vue"), meta: { customer: true, title: "About" } },
   { path: "/saved", name: "saved", component: () => import("../views/shop/SavedView.vue"), meta: { auth: true, role: "CUSTOMER" } },
   { path: "/account", name: "account", component: () => import("../views/shop/AccountView.vue"), meta: { auth: true, role: "CUSTOMER" } },
+  { path: "/support", name: "support", component: () => import("../views/support/SupportCasesView.vue"), meta: { auth: true, role: "CUSTOMER", title: "Support" } },
+  // Businesses I work for (staff) and accepting a staff invitation.
+  { path: "/business", name: "my-businesses", component: () => import("../views/business/MyBusinessesView.vue"), meta: { auth: true, title: "My businesses" } },
+  { path: "/business/invitation", name: "business-invitation", component: () => import("../views/business/MyBusinessesView.vue"), meta: { title: "Team invitation" } },
+
+  // ── Careers (public) and the Candidate Portal (signed-in applicants) ──
+  { path: "/careers", name: "careers", component: () => import("../views/careers/CareersView.vue"), meta: { title: "Careers" } },
+  { path: "/careers/portal", name: "candidate-portal", component: () => import("../views/careers/CandidatePortalView.vue"), meta: { auth: true, title: "My applications" } },
+  { path: "/careers/:id", name: "vacancy", component: () => import("../views/careers/VacancyView.vue"), meta: { title: "Careers" } },
 
   // ── Auth ──
   { path: "/login", name: "login", component: () => import("../views/auth/LoginView.vue"), meta: { footer: true, guest: true, layout: "bare" } },
@@ -39,6 +48,8 @@ const routes = [
 
   // ── Admin Portal (Stage 1: sign-in page only, no authentication yet) ──
   { path: "/admin/login", name: "admin-login", component: () => import("../views/platform/AdminLoginView.vue"), meta: { footer: true, layout: "bare", title: "Admin Portal" } },
+  // A new administrator sets their password from the onboarding email (token in the link).
+  { path: "/admin/onboarding", name: "admin-onboarding", component: () => import("../views/platform/AdminOnboardingView.vue"), meta: { footer: true, layout: "bare", title: "Admin Portal onboarding" } },
 
   // Owner Control Room and admin workspace: only with a platform session (two-factor done).
   { path: "/owner", component: () => import("../layouts/PlatformLayout.vue"), meta: { platform: "owner", layout: "platform" }, children: platformChildren("owner") },
@@ -46,17 +57,22 @@ const routes = [
 
   // ── Vendor workspace ──
   { path: "/vendor/setup", name: "vendor-setup", component: () => import("../views/vendor/SetupView.vue"), meta: { auth: true, role: "VENDOR", layout: "bare" } },
+  // The business owner (VENDOR) or business staff (any account with a chosen business).
+  // perm: the business permissions that open the page; owner: owner-only page.
   {
     path: "/vendor",
     component: () => import("../layouts/VendorLayout.vue"),
-    meta: { auth: true, role: "VENDOR", layout: "vendor", needsShop: true },
+    meta: { auth: true, workspace: true, layout: "vendor", needsShop: true },
     children: [
-      { path: "", name: "vendor-home", component: () => import("../views/vendor/OverviewView.vue"), meta: { title: "Overview" } },
-      { path: "orders", name: "vendor-orders", component: () => import("../views/vendor/OrdersView.vue"), meta: { title: "Orders" } },
-      { path: "menu", name: "vendor-menu", component: () => import("../views/vendor/MenuView.vue"), meta: { title: "Items" } },
-      { path: "reviews", name: "vendor-reviews", component: () => import("../views/vendor/ReviewsView.vue"), meta: { title: "Reviews" } },
-      { path: "promotions", name: "vendor-promos", component: () => import("../views/vendor/PromosView.vue"), meta: { title: "Promotions" } },
-      { path: "settings", name: "vendor-settings", component: () => import("../views/vendor/SettingsView.vue"), meta: { title: "Shop settings" } },
+      { path: "", name: "vendor-home", component: () => import("../views/vendor/OverviewView.vue"), meta: { title: "Overview", perm: ["stats.view"] } },
+      { path: "orders", name: "vendor-orders", component: () => import("../views/vendor/OrdersView.vue"), meta: { title: "Orders", perm: ["orders.view", "orders.manage"] } },
+      { path: "menu", name: "vendor-menu", component: () => import("../views/vendor/MenuView.vue"), meta: { title: "Items", perm: ["menu.manage"] } },
+      { path: "reviews", name: "vendor-reviews", component: () => import("../views/vendor/ReviewsView.vue"), meta: { title: "Reviews", perm: ["reviews.reply"] } },
+      { path: "promotions", name: "vendor-promos", component: () => import("../views/vendor/PromosView.vue"), meta: { title: "Promotions", perm: ["promos.manage"] } },
+      { path: "settings", name: "vendor-settings", component: () => import("../views/vendor/SettingsView.vue"), meta: { title: "Shop settings", perm: ["profile.manage"] } },
+      { path: "team", name: "vendor-team", component: () => import("../views/vendor/TeamView.vue"), meta: { title: "Team", owner: true } },
+      { path: "support", name: "vendor-support", component: () => import("../views/support/SupportCasesView.vue"), props: { vendor: true }, meta: { title: "Support" } },
+      { path: "welcome", name: "vendor-staff-home", component: () => import("../views/vendor/StaffHomeView.vue"), meta: { title: "Workspace" } },
     ],
   },
 
@@ -96,6 +112,9 @@ router.beforeEach(async (to) => {
 
   const auth = useAuthStore();
 
+  const shop = useShopStore();
+  const staffMode = auth.isAuthenticated && !!shop.businessId;
+
   if (to.meta.guest && auth.isAuthenticated) {
     return auth.isVendor ? { name: "vendor-home" } : { name: "home" };
   }
@@ -109,18 +128,28 @@ router.beforeEach(async (to) => {
   if (to.meta.role && auth.user?.role !== to.meta.role) {
     return auth.isVendor ? { name: "vendor-home" } : { name: "home" };
   }
+  // The business workspace: its owner, or staff who picked a business on /business.
+  if (to.matched.some((r) => r.meta.workspace) && !auth.isVendor && !staffMode) {
+    return { name: "my-businesses" };
+  }
 
-  if (auth.isVendor && to.matched.some((r) => r.meta.needsShop)) {
-    const shop = useShopStore();
+  if ((auth.isVendor || staffMode) && to.matched.some((r) => r.meta.needsShop)) {
     try {
       const profile = await shop.load();
-      if (!profile) return { name: "vendor-setup" };
+      if (!profile) return staffMode ? { name: "my-businesses" } : { name: "vendor-setup" };
     } catch {
+      // No longer on that team (removed or suspended): back to the list of businesses.
+      if (staffMode) {
+        shop.actAs("");
+        return { name: "my-businesses", query: { notice: "left" } };
+      }
       /* let the page show its own error */
     }
+    // Pages the staff member's permissions don't open.
+    if (to.meta.owner && !shop.can()) return { name: "vendor-staff-home" };
+    if (to.meta.perm && !shop.can(...to.meta.perm)) return to.name === "vendor-staff-home" ? true : { name: "vendor-staff-home" };
   }
   if (to.name === "vendor-setup") {
-    const shop = useShopStore();
     const profile = await shop.load().catch(() => null);
     if (profile) return { name: "vendor-home" };
   }

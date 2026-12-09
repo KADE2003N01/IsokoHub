@@ -83,8 +83,9 @@ const sections = computed(() => {
             { label: "My orders & tracking", to: { name: "orders" } },
             { label: "Saved shops", to: { name: "saved" } },
           ]),
+      { label: "Help & support", to: auth.isVendor ? { name: "vendor-support" } : { name: "support" } },
       soon("Help & FAQs"),
-      soon("Contact us"),
+      { label: "Careers at IsokoHub", to: { name: "careers" } },
       soon("Returns & refunds"),
       // Entry point only: the page itself grants nothing.
       { label: "Admin Portal", to: { name: "admin-login" } },

@@ -6,10 +6,11 @@
 import { ref, computed, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
-  LayoutDashboard, Users, Store, ShieldCheck, ShoppingBag, ReceiptText, LifeBuoy, BarChart3, Settings, ScrollText,
+  LayoutDashboard, Users, Store, ShieldCheck, ShoppingBag, ReceiptText, LifeBuoy, BarChart3, Settings, ScrollText, BriefcaseBusiness,
   Bell, LogOut, Menu as MenuIcon, X,
 } from "lucide-vue-next";
 import Logo from "../components/ui/Logo.vue";
+import PlatformActionHost from "../components/platform/PlatformActionHost.vue";
 import { usePlatformStore } from "../stores/platform.js";
 import { visibleSections } from "../lib/platformNav.js";
 
@@ -17,7 +18,7 @@ const platform = usePlatformStore();
 const route = useRoute();
 const router = useRouter();
 
-const ICONS = { overview: LayoutDashboard, customers: Users, businesses: Store, admins: ShieldCheck, marketplace: ShoppingBag, orders: ReceiptText, support: LifeBuoy, analytics: BarChart3, settings: Settings, security: ScrollText };
+const ICONS = { overview: LayoutDashboard, customers: Users, businesses: Store, admins: ShieldCheck, marketplace: ShoppingBag, orders: ReceiptText, support: LifeBuoy, analytics: BarChart3, settings: Settings, security: ScrollText, recruitment: BriefcaseBusiness };
 
 const base = computed(() => (platform.isOwner ? "/owner" : "/admin"));
 const sections = computed(() => visibleSections(platform.me));
@@ -73,7 +74,6 @@ async function signOut() {
         >
           <component :is="ICONS[s.icon]" class="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
           <span class="flex-1">{{ s.label }}</span>
-          <span v-if="!s.available" class="rounded-sm border border-white/15 px-1 text-[10px] uppercase leading-4 tracking-wide text-white/45">Soon</span>
         </RouterLink>
       </nav>
       <div class="border-t border-white/10 px-5 py-4 text-xs text-white/50">Signed in with two-factor · session ends after 8 hours or when this tab closes</div>
@@ -121,6 +121,7 @@ async function signOut() {
       <main class="mx-auto max-w-6xl px-4 py-8 sm:px-6">
         <RouterView />
       </main>
+      <PlatformActionHost />
     </div>
   </div>
 </template>
