@@ -52,16 +52,16 @@ const failedLoginPerEmail = rateLimit({
 
 // ── Email + password ──────────────────────────────────────────────────────
 router.post("/register", signInLimit, handle((req) => auth.register(req.body), 201));
-router.post("/login", signInLimit, failedLoginPerEmail, handle((req) => auth.login(req.body)));
+router.post("/login", signInLimit, failedLoginPerEmail, handle((req) => auth.login(req.body, req)));
 
 router.post("/verify-email", codeLimit, handle((req) => auth.verifyEmail(req.body)));
 router.post("/verify-email/resend", emailLimit, handle((req) => auth.resendVerification(req.body)));
 
 // Forgotten password, three steps: email a code -> verify it -> set the new password.
 // Calling /forgot-password again is how "Resend code" works (60 s cooldown, 5 per hour).
-router.post("/forgot-password", emailLimit, handle((req) => auth.forgotPassword(req.body)));
+router.post("/forgot-password", emailLimit, handle((req) => auth.forgotPassword(req.body, req)));
 router.post("/reset-password/verify", codeLimit, handle((req) => auth.verifyResetCode(req.body)));
-router.post("/reset-password", codeLimit, handle((req) => auth.resetPassword(req.body)));
+router.post("/reset-password", codeLimit, handle((req) => auth.resetPassword(req.body, req)));
 
 // ── Signed-in account ─────────────────────────────────────────────────────
 router.get("/me", authenticate, handle((req) => auth.getAccount(req.user.id)));

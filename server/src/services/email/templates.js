@@ -182,3 +182,19 @@ export function googleLinkedTemplate({ name, appUrl }) {
     ].join("\n"),
   };
 }
+
+/**
+ * Generic notice (admin onboarding invitations, staff invitations, recruitment updates).
+ * `lines` are plain text (escaped here). `link` + `linkLabel` add a button.
+ */
+export function noticeTemplate({ name, subject, heading, lines = [], link = null, linkLabel = "Open", footnote = null }) {
+  const body = [
+    `<h1 style="margin:0 0 16px;font:700 20px/1.3 'Segoe UI',Helvetica,Arial,sans-serif;color:${NAVY};">${escapeHtml(heading || subject)}</h1>`,
+    p(`Hi ${escapeHtml(firstName(name))},`),
+    ...lines.map((l) => p(escapeHtml(l))),
+    link ? button(link, linkLabel) : "",
+    footnote ? muted(escapeHtml(footnote)) : "",
+  ].join("\n");
+  const text = [`Hi ${firstName(name)},`, "", ...lines, ...(link ? ["", `${linkLabel}: ${link}`] : []), ...(footnote ? ["", footnote] : [])].join("\n");
+  return { subject, html: layout({ preview: lines[0] || subject, body }), text };
+}

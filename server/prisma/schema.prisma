@@ -3,8 +3,8 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
   directUrl = env("DIRECT_URL")
 }
 
@@ -21,37 +21,54 @@ enum Role {
 }
 
 model User {
-  id                Int         @id @default(autoincrement())
-  name              String
-  email             String      @unique
-  phone             String?
+  id                        Int                   @id @default(autoincrement())
+  name                      String
+  email                     String                @unique
+  phone                     String?
   /// Null for accounts created with Google that never set a password.
-  password_hash     String?
-  role              Role
+  password_hash             String?
+  role                      Role
   /// Set when the person proves they own the email (code, reset link or Google).
-  email_verified_at DateTime?
+  email_verified_at         DateTime?
   /// Google account id ("sub"), set when the account is linked to Google.
-  google_id         String?     @unique
+  google_id                 String?               @unique
   /// Bumped on password change/reset; session tokens carrying an older value stop working.
-  token_version     Int         @default(0)
-  created_at        DateTime    @default(now())
+  token_version             Int                   @default(0)
+  created_at                DateTime              @default(now())
   /// Set when the platform suspends the account (with a reason). Null = not suspended.
-  suspended_at      DateTime?
-  suspended_reason  String?
+  suspended_at              DateTime?
+  suspended_reason          String?
   /// Two-factor (TOTP) secret, encrypted with PLATFORM_SECRET_KEY; never stored in plain text.
-  totp_secret_enc   String?
+  totp_secret_enc           String?
   /// Set once the person has confirmed their authenticator app.
-  totp_enabled_at   DateTime?
-  vendor            Vendor?
-  orders            Order[]
-  reviews           Review[]
-  favorites         Favorite[]
-  auth_tokens       AuthToken[]
-  platform_admin    PlatformAdmin?       @relation("PlatformAdminUser")
-  appointed_admins  PlatformAdmin[]      @relation("PlatformAdminAppointedBy")
-  sent_invitations  PlatformInvitation[]
-  recovery_codes    RecoveryCode[]
-  audit_entries     AuditLog[]
+  totp_enabled_at           DateTime?
+  vendor                    Vendor?
+  orders                    Order[]
+  reviews                   Review[]
+  favorites                 Favorite[]
+  auth_tokens               AuthToken[]
+  platform_admin            PlatformAdmin?        @relation("PlatformAdminUser")
+  appointed_admins          PlatformAdmin[]       @relation("PlatformAdminAppointedBy")
+  sent_invitations          PlatformInvitation[]
+  recovery_codes            RecoveryCode[]
+  audit_entries             AuditLog[]
+  platform_auth             PlatformAuthState?
+  // Stage B–E relations
+  reviewed_vendors          Vendor[]              @relation("VendorReviewedBy")
+  linked_platform_admins    PlatformAdmin[]       @relation("PlatformAdminLinkedUser")
+  activated_admins          PlatformAdmin[]       @relation("PlatformAdminActivatedBy")
+  assigned_responsibilities AdminResponsibility[] @relation("ResponsibilityAssignedBy")
+  staff_records             StaffRecord[]         @relation("StaffRecordUser")
+  candidate_profile         CandidateProfile?
+  vacancies_created         Vacancy[]
+  recruitment_notes         ApplicationNote[]
+  support_cases             SupportCase[]         @relation("CaseOpenedBy")
+  assigned_cases            SupportCase[]         @relation("CaseAssignedTo")
+  case_messages             CaseMessage[]
+  case_notes                CaseNote[]
+  hidden_reviews            Review[]              @relation("ReviewHiddenBy")
+  business_memberships      BusinessMember[]      @relation("BusinessMemberUser")
+  webauthn_credentials      WebAuthnCredential[]
 }
 
 enum AuthTokenPurpose {
@@ -77,29 +94,58 @@ model AuthToken {
 }
 
 model Vendor {
-  id           Int        @id @default(autoincrement())
-  user_id      Int        @unique
-  user         User       @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  shop_name    String
-  description  String?
-  cuisine      String?
-  location     String
-  phone        String
-  is_open      Boolean    @default(false)
-  image_url    String?
-  cover_url    String?
-  opens_at     String     @default("07:00")
-  closes_at    String     @default("20:00")
-  prep_minutes Int        @default(15)
-  slot_capacity Int       @default(8)
-  rating_avg   Float      @default(0)
-  rating_count Int        @default(0)
-  created_at   DateTime   @default(now())
-  menu_items   MenuItem[]
-  orders       Order[]
-  reviews      Review[]
-  promos       Promo[]
-  favorites    Favorite[]
+  id                    Int                  @id @default(autoincrement())
+  user_id               Int                  @unique
+  user                  User                 @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  shop_name             String
+  description           String?
+  cuisine               String?
+  location              String
+  phone                 String
+  is_open               Boolean              @default(false)
+  image_url             String?
+  cover_url             String?
+  opens_at              String               @default("07:00")
+  closes_at             String               @default("20:00")
+  prep_minutes          Int                  @default(15)
+  slot_capacity         Int                  @default(8)
+  rating_avg            Float                @default(0)
+  rating_count          Int                  @default(0)
+  created_at            DateTime             @default(now())
+  /// Marketplace approval (migration 6). Shops that existed before it are APPROVED with basis
+  /// LEGACY: kept running, but nobody checked their identity or ownership (both dates stay null).
+  approval_status       VendorApprovalStatus @default(PENDING)
+  approval_basis        VendorApprovalBasis?
+  submitted_at          DateTime?
+  reviewed_at           DateTime?
+  reviewed_by_id        Int?
+  reviewed_by           User?                @relation("VendorReviewedBy", fields: [reviewed_by_id], references: [id], onDelete: SetNull)
+  rejection_reason      String?
+  identity_verified_at  DateTime?
+  ownership_verified_at DateTime?
+  /// Business suspension: hides the shop and stops new orders. Not the owner's login (User.suspended_at).
+  suspended_at          DateTime?
+  suspended_reason      String?
+  menu_items            MenuItem[]
+  orders                Order[]
+  reviews               Review[]
+  promos                Promo[]
+  favorites             Favorite[]
+  members               BusinessMember[]
+  support_cases         SupportCase[]
+}
+
+enum VendorApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum VendorApprovalBasis {
+  /// Existed before the approval system: operating, not verified.
+  LEGACY
+  /// Approved after review on the Admin Portal or terminal.
+  REVIEWED
 }
 
 model MenuItem {
@@ -141,33 +187,34 @@ enum PaymentStatus {
 }
 
 model Order {
-  id             Int           @id @default(autoincrement())
-  code           String        @unique
-  customer_id     Int
-  customer        User          @relation(fields: [customer_id], references: [id])
-  vendor_id      Int
-  vendor         Vendor        @relation(fields: [vendor_id], references: [id])
-  status         OrderStatus   @default(SUBMITTED)
-  pickup_time    DateTime
-  subtotal       Int
-  discount       Int           @default(0)
-  total_amount   Int
-  promo_code     String?
-  payment_method PaymentMethod @default(CASH)
-  payment_status PaymentStatus @default(PENDING)
-  payment_phone  String?
-  note           String?
-  cancel_reason  String?
-  cancelled_by   Role?
+  id               Int           @id @default(autoincrement())
+  code             String        @unique
+  customer_id      Int
+  customer         User          @relation(fields: [customer_id], references: [id])
+  vendor_id        Int
+  vendor           Vendor        @relation(fields: [vendor_id], references: [id])
+  status           OrderStatus   @default(SUBMITTED)
+  pickup_time      DateTime
+  subtotal         Int
+  discount         Int           @default(0)
+  total_amount     Int
+  promo_code       String?
+  payment_method   PaymentMethod @default(CASH)
+  payment_status   PaymentStatus @default(PENDING)
+  payment_phone    String?
+  note             String?
+  cancel_reason    String?
+  cancelled_by     Role?
   checkout_seconds Int?
-  ease_rating    Int?
-  accepted_at    DateTime?
-  ready_at       DateTime?
-  completed_at   DateTime?
-  created_at     DateTime      @default(now())
-  updated_at     DateTime      @updatedAt
-  items          OrderItem[]
-  review         Review?
+  ease_rating      Int?
+  accepted_at      DateTime?
+  ready_at         DateTime?
+  completed_at     DateTime?
+  created_at       DateTime      @default(now())
+  updated_at       DateTime      @updatedAt
+  items            OrderItem[]
+  review           Review?
+  support_cases    SupportCase[]
 
   @@index([vendor_id, status])
   @@index([customer_id])
@@ -185,19 +232,24 @@ model OrderItem {
 }
 
 model Review {
-  id           Int           @id @default(autoincrement())
-  order_id     Int           @unique
-  order        Order         @relation(fields: [order_id], references: [id], onDelete: Cascade)
-  user_id      Int
-  user         User          @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  vendor_id    Int
-  vendor       Vendor        @relation(fields: [vendor_id], references: [id], onDelete: Cascade)
-  rating       Int
-  comment      String?
-  vendor_reply String?
-  replied_at   DateTime?
-  created_at   DateTime      @default(now())
-  photos       ReviewPhoto[]
+  id            Int           @id @default(autoincrement())
+  order_id      Int           @unique
+  order         Order         @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  user_id       Int
+  user          User          @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  vendor_id     Int
+  vendor        Vendor        @relation(fields: [vendor_id], references: [id], onDelete: Cascade)
+  rating        Int
+  comment       String?
+  vendor_reply  String?
+  replied_at    DateTime?
+  created_at    DateTime      @default(now())
+  /// Moderation (migration 9): a hidden review is kept, just not shown publicly.
+  hidden_at     DateTime?
+  hidden_reason String?
+  hidden_by_id  Int?
+  hidden_by     User?         @relation("ReviewHiddenBy", fields: [hidden_by_id], references: [id], onDelete: SetNull)
+  photos        ReviewPhoto[]
 
   @@index([vendor_id])
 }
@@ -238,6 +290,9 @@ model Favorite {
 // ── Admin Portal (platform owner and administrators) ─────────────────────────
 
 enum PlatformAdminStatus {
+  /// Appointed, still onboarding (invitation, password, 2FA, recovery codes) or waiting
+  /// for the owner's activation. No platform session is issued in this state.
+  PENDING_ONBOARDING
   ACTIVE
   SUSPENDED
   REVOKED
@@ -246,15 +301,89 @@ enum PlatformAdminStatus {
 /// Extra data for a PLATFORM_ADMIN account: what they may do and who appointed them.
 /// The owner has every permission implicitly and has no row here.
 model PlatformAdmin {
-  user_id         Int                 @id
-  user            User                @relation("PlatformAdminUser", fields: [user_id], references: [id], onDelete: Cascade)
+  user_id                        Int                   @id
+  user                           User                  @relation("PlatformAdminUser", fields: [user_id], references: [id], onDelete: Cascade)
   /// Fixed permission strings from src/platform/permissions.js.
-  permissions     String[]            @default([])
-  status          PlatformAdminStatus @default(ACTIVE)
-  appointed_by_id Int?
-  appointed_by    User?               @relation("PlatformAdminAppointedBy", fields: [appointed_by_id], references: [id], onDelete: SetNull)
-  created_at      DateTime            @default(now())
-  updated_at      DateTime            @updatedAt
+  permissions                    String[]              @default([])
+  status                         PlatformAdminStatus   @default(ACTIVE)
+  appointed_by_id                Int?
+  appointed_by                   User?                 @relation("PlatformAdminAppointedBy", fields: [appointed_by_id], references: [id], onDelete: SetNull)
+  created_at                     DateTime              @default(now())
+  updated_at                     DateTime              @updatedAt
+  // Migration 7: appointment, link to the person's marketplace account, onboarding.
+  appointment_source             AppointmentSource     @default(LEGACY_CLI)
+  appointment_reason             String?
+  /// The person's own customer/vendor account (left untouched). At most one non-revoked
+  /// administrator per marketplace account (partial unique index in migration 7).
+  linked_user_id                 Int?
+  linked_user                    User?                 @relation("PlatformAdminLinkedUser", fields: [linked_user_id], references: [id], onDelete: SetNull)
+  application_id                 Int?                  @unique
+  application                    Application?          @relation(fields: [application_id], references: [id], onDelete: SetNull)
+  invitation_accepted_at         DateTime?
+  recovery_codes_acknowledged_at DateTime?
+  activated_at                   DateTime?
+  activated_by_id                Int?
+  activated_by                   User?                 @relation("PlatformAdminActivatedBy", fields: [activated_by_id], references: [id], onDelete: SetNull)
+  responsibilities               AdminResponsibility[]
+}
+
+enum AppointmentSource {
+  /// Appointed with the Stage A terminal command (admin:add).
+  LEGACY_CLI
+  /// Owner's exceptional direct appointment of an existing customer/vendor.
+  DIRECT
+  /// Through the Careers recruitment process.
+  RECRUITMENT
+}
+
+/// A named bundle of platform permissions (e.g. Customer Support). An admin may hold several;
+/// effective permissions = union of their responsibilities' permissions + individual grants.
+model Responsibility {
+  key         String                @id
+  name        String
+  description String?
+  permissions String[]              @default([])
+  created_at  DateTime              @default(now())
+  assignments AdminResponsibility[]
+}
+
+model AdminResponsibility {
+  admin_id           Int
+  admin              PlatformAdmin  @relation(fields: [admin_id], references: [user_id], onDelete: Cascade)
+  responsibility_key String
+  responsibility     Responsibility @relation(fields: [responsibility_key], references: [key])
+  assigned_by_id     Int?
+  assigned_by        User?          @relation("ResponsibilityAssignedBy", fields: [assigned_by_id], references: [id], onDelete: SetNull)
+  assigned_at        DateTime       @default(now())
+
+  @@id([admin_id, responsibility_key])
+}
+
+enum EmploymentType {
+  EMPLOYEE
+  CONTRACTOR
+  VOLUNTEER
+}
+
+enum StaffRecordStatus {
+  ACTIVE
+  ENDED
+}
+
+/// Employment record of a platform staff member: separate from account access and permissions.
+model StaffRecord {
+  id              Int               @id @default(autoincrement())
+  user_id         Int
+  user            User              @relation("StaffRecordUser", fields: [user_id], references: [id], onDelete: Cascade)
+  employment_type EmploymentType
+  title           String
+  start_date      DateTime?
+  end_date        DateTime?
+  status          StaffRecordStatus @default(ACTIVE)
+  created_at      DateTime          @default(now())
+  updated_at      DateTime          @updatedAt
+
+  @@index([user_id])
 }
 
 /// Single-use, expiring admin invitation sent by the owner. Only a hash of the link token is stored.
@@ -269,8 +398,11 @@ model PlatformInvitation {
   accepted_at   DateTime?
   revoked_at    DateTime?
   created_at    DateTime  @default(now())
+  /// Migration 7: the platform account this onboarding invitation is for.
+  admin_user_id Int?
 
   @@index([email])
+  @@index([admin_user_id])
 }
 
 /// One-time two-factor recovery codes (hashed).
@@ -286,11 +418,16 @@ model RecoveryCode {
 }
 
 /// Record of sensitive owner/admin actions. Rows are only ever added, never edited.
+/// A database trigger (migration 5) refuses DELETE and any UPDATE except the automatic
+/// actor_id -> NULL when the actor's account is deleted. Database superusers can still bypass it.
 model AuditLog {
   id          Int      @id @default(autoincrement())
   /// Null for actions by the system itself (e.g. a terminal command).
   actor_id    Int?
   actor       User?    @relation(fields: [actor_id], references: [id], onDelete: SetNull)
+  /// Who acted, as text at the time (e.g. "owner@example.com", "terminal: Jane Doe"), so the
+  /// record keeps its meaning after the account is deleted.
+  actor_label String?
   /// "SYSTEM", "PLATFORM_OWNER" or "PLATFORM_ADMIN", stored as text at the time of the action.
   actor_role  String
   action      String
@@ -303,4 +440,411 @@ model AuditLog {
 
   @@index([created_at])
   @@index([actor_id])
+}
+
+/// Admin Portal two-factor state for one platform account, kept in the database so it holds
+/// across restarts and across several API processes. Changed only by atomic conditional updates
+/// (src/platform/auth/mfaState.js, enrollmentPin.js).
+model PlatformAuthState {
+  user_id                       Int       @id
+  user                          User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  /// Highest 30-second TOTP step ever accepted: a code for this step or an earlier one is refused (replay).
+  last_totp_step                Int?
+  /// Wrong authenticator / recovery codes / PINs in the current 15-minute window.
+  failed_count                  Int       @default(0)
+  failed_window_started_at      DateTime?
+  /// While in the future, every code for this account is refused.
+  locked_until                  DateTime?
+  /// One-time enrolment PIN after an owner recovery or an admin 2FA reset (keyed hash only).
+  /// While set, two-factor setup for this account needs the PIN.
+  enrollment_pin_hash           String?
+  enrollment_pin_expires_at     DateTime?
+  enrollment_pin_failures       Int       @default(0)
+  /// Migration 11: the pending WebAuthn challenge (single use, short-lived).
+  webauthn_challenge            String?
+  webauthn_challenge_expires_at DateTime?
+  /// Temporary exception to second-factor enforcement. The expiry is compared using
+  /// PostgreSQL CURRENT_TIMESTAMP; TOTP secrets and recovery codes remain untouched.
+  two_factor_suspended_at                 DateTime?
+  two_factor_suspended_until              DateTime?
+  two_factor_suspension_reason            String?
+  two_factor_restored_at                  DateTime?
+  two_factor_suspend_notification_sent_at DateTime?
+  two_factor_restore_notification_sent_at DateTime?
+  updated_at                    DateTime  @default(now()) @updatedAt
+}
+
+/// Hit counters for the Admin Portal sign-in rate limits, shared by every API process.
+/// `key` is a SHA-256 of the limiter name + client key (no emails or IPs stored in clear).
+model AuthRateLimit {
+  key      String   @id
+  hits     Int
+  reset_at DateTime
+
+  @@index([reset_at])
+}
+
+// ── Recruitment (migration 8) ──────────────────────────────────────────────────
+
+enum VacancyStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+}
+
+enum VacancyVisibility {
+  PUBLIC
+  INVITE_ONLY
+}
+
+model Vacancy {
+  id                  Int                 @id @default(autoincrement())
+  title               String
+  summary             String
+  description         String
+  requirements        String?
+  employment_type     EmploymentType
+  location            String?
+  /// Responsibility keys this role would carry (informational; appointment assigns them explicitly).
+  responsibility_keys String[]            @default([])
+  status              VacancyStatus       @default(DRAFT)
+  visibility          VacancyVisibility   @default(PUBLIC)
+  deadline            DateTime?
+  created_by_id       Int?
+  created_by          User?               @relation(fields: [created_by_id], references: [id], onDelete: SetNull)
+  published_at        DateTime?
+  closed_at           DateTime?
+  created_at          DateTime            @default(now())
+  updated_at          DateTime            @updatedAt
+  applications        Application[]
+  invitations         VacancyInvitation[]
+
+  @@index([status, visibility])
+}
+
+/// Private invitation to apply (single use, hash only).
+model VacancyInvitation {
+  id            Int       @id @default(autoincrement())
+  vacancy_id    Int
+  vacancy       Vacancy   @relation(fields: [vacancy_id], references: [id], onDelete: Cascade)
+  email         String
+  token_hash    String    @unique
+  invited_by_id Int?
+  expires_at    DateTime
+  accepted_at   DateTime?
+  revoked_at    DateTime?
+  created_at    DateTime  @default(now())
+
+  @@index([email])
+}
+
+/// Recruitment identity of a marketplace account (CUSTOMER or VENDOR). Grants no platform access.
+model CandidateProfile {
+  id           Int           @id @default(autoincrement())
+  user_id      Int           @unique
+  user         User          @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  headline     String?
+  phone        String?
+  location     String?
+  summary      String?
+  links        String[]      @default([])
+  created_at   DateTime      @default(now())
+  updated_at   DateTime      @updatedAt
+  applications Application[]
+}
+
+enum ApplicationStatus {
+  SUBMITTED
+  SHORTLISTED
+  INFO_REQUESTED
+  INTERVIEW
+  ASSESSMENT
+  APPROVED
+  OFFERED
+  ACCEPTED
+  ONBOARDING
+  APPOINTED
+  REJECTED
+  WITHDRAWN
+  DECLINED
+}
+
+model Application {
+  id                    Int                   @id @default(autoincrement())
+  vacancy_id            Int
+  vacancy               Vacancy               @relation(fields: [vacancy_id], references: [id])
+  candidate_id          Int
+  candidate             CandidateProfile      @relation(fields: [candidate_id], references: [id], onDelete: Cascade)
+  status                ApplicationStatus     @default(SUBMITTED)
+  cover_letter          String?
+  invited               Boolean               @default(false)
+  identity_verified_at  DateTime?
+  references_checked_at DateTime?
+  decided_at            DateTime?
+  submitted_at          DateTime              @default(now())
+  updated_at            DateTime              @updatedAt
+  requests              ApplicationRequest[]
+  documents             ApplicationDocument[]
+  notes                 ApplicationNote[]
+  interviews            Interview[]
+  offers                Offer[]
+  events                ApplicationEvent[]
+  platform_admin        PlatformAdmin?
+
+  @@unique([vacancy_id, candidate_id])
+  @@index([status])
+}
+
+/// A request for more information, and the candidate's answer.
+model ApplicationRequest {
+  id             Int                   @id @default(autoincrement())
+  application_id Int
+  application    Application           @relation(fields: [application_id], references: [id], onDelete: Cascade)
+  message        String
+  due_at         DateTime?
+  response_text  String?
+  responded_at   DateTime?
+  created_at     DateTime              @default(now())
+  documents      ApplicationDocument[]
+}
+
+/// Files a candidate submitted. Stored outside the public uploads folder; served only to the
+/// candidate and authorised recruiters.
+model ApplicationDocument {
+  id             Int                 @id @default(autoincrement())
+  application_id Int
+  application    Application         @relation(fields: [application_id], references: [id], onDelete: Cascade)
+  request_id     Int?
+  request        ApplicationRequest? @relation(fields: [request_id], references: [id], onDelete: SetNull)
+  original_name  String
+  stored_name    String              @unique
+  mime           String
+  size           Int
+  uploaded_at    DateTime            @default(now())
+}
+
+/// Internal recruitment notes: never returned to candidates.
+model ApplicationNote {
+  id             Int         @id @default(autoincrement())
+  application_id Int
+  application    Application @relation(fields: [application_id], references: [id], onDelete: Cascade)
+  author_id      Int?
+  author         User?       @relation(fields: [author_id], references: [id], onDelete: SetNull)
+  body           String
+  created_at     DateTime    @default(now())
+}
+
+enum InterviewKind {
+  INTERVIEW
+  ASSESSMENT
+}
+
+enum InterviewStatus {
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+}
+
+model Interview {
+  id               Int             @id @default(autoincrement())
+  application_id   Int
+  application      Application     @relation(fields: [application_id], references: [id], onDelete: Cascade)
+  kind             InterviewKind
+  scheduled_at     DateTime
+  duration_minutes Int             @default(30)
+  location         String?
+  instructions     String?
+  status           InterviewStatus @default(SCHEDULED)
+  /// Candidate's answer to an assessment (text), when the assessment is done in the portal.
+  submission       String?
+  submitted_at     DateTime?
+  created_at       DateTime        @default(now())
+}
+
+enum OfferStatus {
+  ISSUED
+  ACCEPTED
+  DECLINED
+  WITHDRAWN
+}
+
+model Offer {
+  id                  Int            @id @default(autoincrement())
+  application_id      Int
+  application         Application    @relation(fields: [application_id], references: [id], onDelete: Cascade)
+  title               String
+  employment_type     EmploymentType
+  start_date          DateTime?
+  terms               String
+  responsibility_keys String[]       @default([])
+  status              OfferStatus    @default(ISSUED)
+  expires_at          DateTime?
+  issued_at           DateTime       @default(now())
+  responded_at        DateTime?
+}
+
+/// Candidate-visible timeline and notifications.
+model ApplicationEvent {
+  id             Int         @id @default(autoincrement())
+  application_id Int
+  application    Application @relation(fields: [application_id], references: [id], onDelete: Cascade)
+  kind           String
+  message        String
+  read_at        DateTime?
+  created_at     DateTime    @default(now())
+
+  @@index([application_id])
+}
+
+// ── Support, moderation, categories, settings (migration 9) ───────────────────
+
+enum CaseStatus {
+  OPEN
+  IN_PROGRESS
+  ESCALATED
+  RESOLVED
+  CLOSED
+}
+
+enum CasePriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+model SupportCase {
+  id             Int           @id @default(autoincrement())
+  reference      String        @unique
+  opened_by_id   Int?
+  opened_by      User?         @relation("CaseOpenedBy", fields: [opened_by_id], references: [id], onDelete: SetNull)
+  opener_role    String
+  subject        String
+  /// question | order_problem | payment | dispute | report_listing | report_review | account | other
+  category       String
+  order_id       Int?
+  order          Order?        @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  vendor_id      Int?
+  vendor         Vendor?       @relation(fields: [vendor_id], references: [id], onDelete: SetNull)
+  status         CaseStatus    @default(OPEN)
+  priority       CasePriority  @default(NORMAL)
+  assigned_to_id Int?
+  assigned_to    User?         @relation("CaseAssignedTo", fields: [assigned_to_id], references: [id], onDelete: SetNull)
+  escalated_at   DateTime?
+  resolved_at    DateTime?
+  resolution     String?
+  created_at     DateTime      @default(now())
+  updated_at     DateTime      @updatedAt
+  messages       CaseMessage[]
+  notes          CaseNote[]
+  events         CaseEvent[]
+
+  @@index([status])
+  @@index([opened_by_id])
+}
+
+/// Messages the case's customer/vendor can see. Never edited or deleted by the API.
+model CaseMessage {
+  id          Int         @id @default(autoincrement())
+  case_id     Int
+  case        SupportCase @relation(fields: [case_id], references: [id], onDelete: Cascade)
+  author_id   Int?
+  author      User?       @relation(fields: [author_id], references: [id], onDelete: SetNull)
+  author_role String
+  body        String
+  created_at  DateTime    @default(now())
+}
+
+/// Internal staff notes on a case: never shown to the customer or vendor.
+model CaseNote {
+  id         Int         @id @default(autoincrement())
+  case_id    Int
+  case       SupportCase @relation(fields: [case_id], references: [id], onDelete: Cascade)
+  author_id  Int?
+  author     User?       @relation(fields: [author_id], references: [id], onDelete: SetNull)
+  body       String
+  created_at DateTime    @default(now())
+}
+
+/// Status/assignment history of a case.
+model CaseEvent {
+  id          Int         @id @default(autoincrement())
+  case_id     Int
+  case        SupportCase @relation(fields: [case_id], references: [id], onDelete: Cascade)
+  actor_label String?
+  action      String
+  details     Json?
+  created_at  DateTime    @default(now())
+}
+
+/// Managed marketplace categories. MenuItem.category stays free text; vendors pick from these.
+model Category {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  is_active   Boolean  @default(true)
+  sort_order  Int      @default(0)
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+}
+
+/// Owner-controlled settings. Known keys and their types live in src/platform/settings.js.
+model PlatformSetting {
+  key           String   @id
+  value         Json
+  updated_by_id Int?
+  updated_at    DateTime @updatedAt
+}
+
+// ── Business staff (migration 10) ───────────────────────────────────────────
+
+enum BusinessMemberStatus {
+  INVITED
+  ACTIVE
+  SUSPENDED
+  REMOVED
+}
+
+/// An employee of one business. Business permissions only (src/business/permissions.js):
+/// never platform permissions. The business owner (Vendor.user) manages them.
+model BusinessMember {
+  id           Int                  @id @default(autoincrement())
+  vendor_id    Int
+  vendor       Vendor               @relation(fields: [vendor_id], references: [id], onDelete: Cascade)
+  user_id      Int?
+  user         User?                @relation("BusinessMemberUser", fields: [user_id], references: [id], onDelete: SetNull)
+  email        String
+  title        String?
+  permissions  String[]             @default([])
+  status       BusinessMemberStatus @default(INVITED)
+  token_hash   String?              @unique
+  expires_at   DateTime?
+  accepted_at  DateTime?
+  suspended_at DateTime?
+  removed_at   DateTime?
+  created_at   DateTime             @default(now())
+  updated_at   DateTime             @updatedAt
+
+  @@index([vendor_id])
+  @@index([user_id])
+}
+
+// ── Passkeys / security keys (migration 11) ─────────────────────────────────
+
+/// A WebAuthn authenticator registered by a platform account, as an extra second factor.
+model WebAuthnCredential {
+  id            Int       @id @default(autoincrement())
+  user_id       Int
+  user          User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  credential_id String    @unique
+  public_key    Bytes
+  counter       BigInt    @default(0)
+  transports    String[]  @default([])
+  name          String
+  created_at    DateTime  @default(now())
+  last_used_at  DateTime?
+  revoked_at    DateTime?
+
+  @@index([user_id])
 }

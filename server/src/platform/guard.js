@@ -8,8 +8,10 @@
 //   requireStepUp(min)     a two-factor code entered within the last `min` minutes
 import prisma from "../utils/prisma.js";
 import { AppError } from "../utils/errors.js";
-import { readPlatformSession } from "./session.js";
-import { accessProblem, assertConfigured, permissionsOf } from "./authService.js";
+import { readPlatformSession } from "./auth/session.js";
+import { accessProblem, assertConfigured, permissionsOf, WITH_ADMIN } from "./auth/authService.js";
+import { platformActor } from "./actors.js";
+import * as temporaryTwoFactor from "./auth/temporaryTwoFactor.js";
 
 const INVALID = () => new AppError("Your Admin Portal session has ended. Please sign in again.", 401, "PLATFORM_SESSION_INVALID");
 
@@ -22,7 +24,7 @@ export async function requirePlatform(req, res, next) {
 
     const user = await prisma.user.findUnique({
       where: { id: payload.id },
-      include: { platform_admin: { select: { status: true, permissions: true } } },
+      include: WITH_ADMIN, // effective permissions are recomputed on every request
     });
     if (!user || user.token_version !== payload.tv) throw INVALID();
     const problem = accessProblem(user);
@@ -30,14 +32,22 @@ export async function requirePlatform(req, res, next) {
     if (problem) throw new AppError("Admin Portal access for this account is suspended or revoked.", 403, "PLATFORM_ACCESS_DISABLED");
     if (!user.totp_enabled_at) throw INVALID(); // no 2FA, no portal
 
+    const temporaryTwoFactorSuspension = await temporaryTwoFactor.isSuspended(user.id);
+    if (!temporaryTwoFactorSuspension && payload.mfa <= 0) throw INVALID();
+    if (temporaryTwoFactorSuspension && !["GET", "HEAD", "OPTIONS"].includes(req.method) && req.path !== "/auth/logout") {
+      throw new AppError("Sensitive platform operations are unavailable during a temporary two-factor suspension.", 403, "PLATFORM_2FA_SUSPENDED");
+    }
+
     req.platform = {
       id: user.id,
       role: user.role,
       isOwner: user.role === "PLATFORM_OWNER",
       permissions: permissionsOf(user),
       mfaAt: payload.mfa,
+      temporaryTwoFactorSuspension,
       user,
     };
+    req.actor = platformActor(req.platform);
     next();
   } catch (err) {
     next(err);
@@ -49,6 +59,16 @@ export function requirePermission(...keys) {
     const p = req.platform;
     if (!p) return next(new AppError("Authentication required", 401));
     if (p.isOwner || keys.every((k) => p.permissions.includes(k))) return next();
+    next(new AppError("You don't have permission to do this.", 403, "PLATFORM_FORBIDDEN"));
+  };
+}
+
+/** The owner, or an admin holding at least ONE of the listed permissions (page-level access). */
+export function requireAnyPermission(...keys) {
+  return (req, res, next) => {
+    const p = req.platform;
+    if (!p) return next(new AppError("Authentication required", 401));
+    if (p.isOwner || keys.some((k) => p.permissions.includes(k))) return next();
     next(new AppError("You don't have permission to do this.", 403, "PLATFORM_FORBIDDEN"));
   };
 }

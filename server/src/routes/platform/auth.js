@@ -1,0 +1,70 @@
+// Admin Portal API: /api/v1/platform/...
+// Stage A: sign-in, two-factor, session. Every route after sign-in uses requirePlatform.
+// Every answer is Cache-Control: no-store (setup keys, QR codes and recovery codes pass here).
+import { Router } from "express";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
+import * as platformAuth from "../../platform/auth/authService.js";
+import { requirePlatform, requireStepUp } from "../../platform/guard.js";
+import * as admins from "../../platform/admins/adminService.js";
+import * as webauthn from "../../platform/auth/webauthn.js";
+import { PgStore } from "../../utils/pgRateLimit.js";
+
+const router = Router();
+
+// Persistent limits (PostgreSQL): shared by every API process, kept across restarts.
+// Failed-password limits per email+IP and per email live in platform/auth/loginLimits.js.
+const limitMessage = { error: "Too many attempts. Please wait a few minutes and try again.", code: "RATE_LIMITED" };
+const limiter = (prefix, max, minutes = 15) =>
+  rateLimit({
+    windowMs: minutes * 60_000,
+    limit: max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: limitMessage,
+    keyGenerator: (req) => ipKeyGenerator(req.ip || "unknown"),
+    store: new PgStore(prefix),
+    // A database hiccup must not open the door: refuse rather than skip the limit.
+    passOnStoreError: false,
+  });
+
+const loginPerIp = limiter("platform-login-ip", 10); // every attempt; stricter than the shop login (30)
+const codesPerIp = limiter("platform-codes-ip", 20); // two-factor, recovery and PIN codes (each account also locks after 5 wrong codes)
+
+const handle = (fn) => async (req, res, next) => {
+  try {
+    res.set("Cache-Control", "no-store");
+    res.json(await fn(req));
+  } catch (err) {
+    next(err);
+  }
+};
+
+router.post("/auth/login", loginPerIp, handle((req) => platformAuth.login(req.body, req)));
+router.post("/auth/2fa/setup", codesPerIp, handle((req) => platformAuth.startSetup(req.body, req)));
+router.post("/auth/2fa/confirm", codesPerIp, handle((req) => platformAuth.confirmSetup(req.body, req)));
+router.post("/auth/2fa/verify", codesPerIp, handle((req) => platformAuth.verify(req.body, req)));
+router.post("/auth/recovery", codesPerIp, handle((req) => platformAuth.useRecoveryCode(req.body, req)));
+
+router.get("/auth/me", requirePlatform, handle((req) => platformAuth.me(req.platform)));
+router.post("/auth/logout", requirePlatform, handle((req) => platformAuth.logout(req.platform, req)));
+router.post("/auth/step-up", codesPerIp, requirePlatform, handle((req) => platformAuth.stepUp(req.platform, req.body, req)));
+// New recovery codes: signed-in session + a current authenticator code in the request.
+router.post("/auth/recovery-codes", codesPerIp, requirePlatform, handle((req) => platformAuth.regenerateRecoveryCodes(req.platform, req.body, req)));
+
+// Onboarding of an appointed administrator (public, rate-limited; the token proves the email).
+router.post("/onboarding/inspect", loginPerIp, handle((req) => admins.inspectInvitation(req.body?.token)));
+router.post("/onboarding/accept", loginPerIp, handle((req) => admins.acceptInvitation(req.body, req)));
+router.post("/auth/onboarding/acknowledge", codesPerIp, handle((req) => platformAuth.acknowledgeRecoveryCodes(req.body, req)));
+
+// Security keys / passkeys (WebAuthn): second factor at sign-in and for step-up.
+router.post("/auth/security-key/options", codesPerIp, handle((req) => platformAuth.securityKeyOptions(req.body)));
+router.post("/auth/security-key/verify", codesPerIp, handle((req) => platformAuth.verifySecurityKey(req.body, req)));
+router.post("/auth/step-up/security-key/options", codesPerIp, requirePlatform, handle((req) => platformAuth.stepUpKeyOptions(req.platform)));
+router.post("/auth/step-up/security-key", codesPerIp, requirePlatform, handle((req) => platformAuth.stepUpWithKey(req.platform, req.body, req)));
+// Managing one's own keys: adding or removing one needs a fresh second factor.
+router.get("/auth/security-keys", requirePlatform, handle((req) => webauthn.list(req.platform)));
+router.post("/auth/security-keys/options", codesPerIp, requirePlatform, requireStepUp(10), handle((req) => webauthn.registrationOptions(req.platform)));
+router.post("/auth/security-keys", codesPerIp, requirePlatform, requireStepUp(10), handle((req) => webauthn.register(req.platform, req.body, req)));
+router.delete("/auth/security-keys/:id", requirePlatform, requireStepUp(10), handle((req) => webauthn.revoke(req.platform, req.params.id, req)));
+
+export default router;

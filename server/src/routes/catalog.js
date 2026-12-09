@@ -4,6 +4,9 @@ import { AppError } from "../utils/errors.js";
 import { optionalAuth } from "../middleware/auth.js";
 import { toInt, pickupSlots } from "../utils/helpers.js";
 import { serializeReview } from "../utils/format.js";
+import { VISIBLE_VENDOR, VISIBLE_REVIEW } from "../utils/marketplace.js";
+import { activeCategories } from "../platform/marketplace/service.js";
+import * as settings from "../platform/settings.js";
 
 const router = Router();
 
@@ -45,7 +48,7 @@ async function soldCounts(where = {}, days = 30) {
 router.get("/vendors", optionalAuth, async (req, res, next) => {
   try {
     const { q, cuisine, sort, open } = req.query;
-    const where = {};
+    const where = { ...VISIBLE_VENDOR };
     if (q) {
       where.OR = [
         { shop_name: { contains: q, mode: "insensitive" } },
@@ -65,7 +68,7 @@ router.get("/vendors", optionalAuth, async (req, res, next) => {
       prisma.vendor.findMany({ where, select: VENDOR_PUBLIC, orderBy }),
       prisma.menuItem.groupBy({
         by: ["vendor_id"],
-        where: { is_archived: false, is_available: true },
+        where: { is_archived: false, is_available: true, vendor: VISIBLE_VENDOR },
         _count: true,
         _min: { price: true },
       }),
@@ -89,7 +92,7 @@ router.get("/vendors", optionalAuth, async (req, res, next) => {
 router.get("/vendors/:id", optionalAuth, async (req, res, next) => {
   try {
     const id = toInt(req.params.id);
-    const vendor = await prisma.vendor.findUnique({ where: { id }, select: VENDOR_PUBLIC });
+    const vendor = await prisma.vendor.findFirst({ where: { id, ...VISIBLE_VENDOR }, select: VENDOR_PUBLIC });
     if (!vendor) throw new AppError("Shop not found", 404);
 
     const [items, sold, favs] = await Promise.all([
@@ -115,7 +118,7 @@ router.get("/vendors/:id", optionalAuth, async (req, res, next) => {
 
 router.get("/vendors/:id/slots", async (req, res, next) => {
   try {
-    const vendor = await prisma.vendor.findUnique({ where: { id: toInt(req.params.id) } });
+    const vendor = await prisma.vendor.findFirst({ where: { id: toInt(req.params.id), ...VISIBLE_VENDOR } });
     if (!vendor) throw new AppError("Shop not found", 404);
     res.json({ slots: vendor.is_open ? await pickupSlots(vendor) : [], slot_minutes: 10 });
   } catch (err) {
@@ -132,8 +135,8 @@ router.get("/insights", async (req, res, next) => {
       prisma.order.count({ where: { status: "CANCELLED", created_at: { gte: since } } }),
       prisma.order.findMany({ where: { checkout_seconds: { not: null } }, select: { checkout_seconds: true }, orderBy: { checkout_seconds: "asc" } }),
       prisma.order.groupBy({ by: ["ease_rating"], where: { ease_rating: { not: null } }, _count: true }),
-      prisma.vendor.count(),
-      prisma.review.aggregate({ _avg: { rating: true }, _count: true }),
+      prisma.vendor.count({ where: VISIBLE_VENDOR }),
+      prisma.review.aggregate({ where: VISIBLE_REVIEW, _avg: { rating: true }, _count: true }),
     ]);
     const secs = timed.map((t) => t.checkout_seconds);
     const median = secs.length ? secs[Math.floor(secs.length / 2)] : null;
@@ -158,7 +161,8 @@ router.get("/vendors/:id/reviews", async (req, res, next) => {
     const vendorId = toInt(req.params.id);
     const take = Math.min(parseInt(req.query.take) || 20, 50);
     const skip = parseInt(req.query.skip) || 0;
-    const where = { vendor_id: vendorId };
+    if (!(await prisma.vendor.count({ where: { id: vendorId, ...VISIBLE_VENDOR } }))) throw new AppError("Shop not found", 404);
+    const where = { vendor_id: vendorId, ...VISIBLE_REVIEW };
     if (req.query.rating) where.rating = toInt(req.query.rating);
     if (req.query.photos === "1") where.photos = { some: {} };
 
@@ -175,9 +179,9 @@ router.get("/vendors/:id/reviews", async (req, res, next) => {
         },
       }),
       prisma.review.count({ where }),
-      prisma.review.groupBy({ by: ["rating"], where: { vendor_id: vendorId }, _count: true }),
+      prisma.review.groupBy({ by: ["rating"], where: { vendor_id: vendorId, ...VISIBLE_REVIEW }, _count: true }),
       prisma.reviewPhoto.findMany({
-        where: { review: { vendor_id: vendorId } },
+        where: { review: { vendor_id: vendorId, ...VISIBLE_REVIEW } },
         orderBy: { id: "desc" },
         take: 12,
         select: { id: true, url: true, review_id: true },
@@ -209,7 +213,7 @@ router.get("/menu/search", async (req, res, next) => {
     const { q, category, max } = req.query;
     if (!q && !category) return res.json({ items: [] });
 
-    const AND = [{ is_available: true }, { is_archived: false }];
+    const AND = [{ is_available: true }, { is_archived: false }, { vendor: VISIBLE_VENDOR }];
     if (q) {
       const search = String(q).trim();
       AND.push({
@@ -242,7 +246,7 @@ router.get("/menu/categories", async (req, res, next) => {
   try {
     const rows = await prisma.menuItem.groupBy({
       by: ["category"],
-      where: { is_archived: false, category: { not: null } },
+      where: { is_archived: false, category: { not: null }, vendor: VISIBLE_VENDOR },
       _count: true,
       orderBy: { _count: { category: "desc" } },
     });
@@ -254,10 +258,10 @@ router.get("/menu/categories", async (req, res, next) => {
 
 router.get("/menu/popular", async (req, res, next) => {
   try {
-    const sold = await soldCounts({ menu_item: { is_available: true, is_archived: false } }, 14);
+    const sold = await soldCounts({ menu_item: { is_available: true, is_archived: false, vendor: VISIBLE_VENDOR } }, 14);
     const top = [...sold.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
     const items = await prisma.menuItem.findMany({
-      where: { id: { in: top.map(([id]) => id) } },
+      where: { id: { in: top.map(([id]) => id) }, vendor: VISIBLE_VENDOR },
       include: { vendor: { select: { id: true, shop_name: true, is_open: true, rating_avg: true } } },
     });
     const byId = new Map(items.map((i) => [i.id, i]));
@@ -268,6 +272,22 @@ router.get("/menu/popular", async (req, res, next) => {
         .sort((a, b) => Number(b.vendor.is_open) - Number(a.vendor.is_open))
         .slice(0, 8),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Managed categories (Owner/Marketplace admins maintain the list) and the platform notice.
+router.get("/categories", async (req, res, next) => {
+  try {
+    res.json({ categories: await activeCategories() });
+  } catch (err) {
+    next(err);
+  }
+});
+router.get("/platform-notice", async (req, res, next) => {
+  try {
+    res.json({ notice: (await settings.get("platform.notice")) || null, supportEmail: (await settings.get("support.contact_email")) || null, orderingEnabled: await settings.get("marketplace.ordering_enabled") });
   } catch (err) {
     next(err);
   }

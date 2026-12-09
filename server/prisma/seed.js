@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { seedRefusals, resetForSeed } from "./seedGuard.js";
 
 process.env.TZ ||= "Africa/Kigali";
 const prisma = new PrismaClient();
@@ -396,11 +397,16 @@ function code() {
 }
 
 async function main() {
+  // D1: only a database positively identified as a fresh development/test database is reset.
+  const refusals = await seedRefusals(prisma);
+  if (refusals.length) {
+    console.error(`\n✗ Refusing to seed: this doesn't look like a fresh development/test database (${refusals.join("; ")}).`);
+    console.error("  Nothing was deleted. Seed a new, empty Neon branch or local database instead.\n");
+    process.exitCode = 1;
+    return;
+  }
   console.log("Seeding IsokoHub…");
-
-  await prisma.$executeRawUnsafe(
-    'TRUNCATE "ReviewPhoto", "Review", "Favorite", "OrderItem", "Order", "Promo", "MenuItem", "Vendor", "User" RESTART IDENTITY CASCADE',
-  );
+  await resetForSeed(prisma);
 
   const hash = await bcrypt.hash("password123", 10);
 

@@ -115,6 +115,7 @@ const RESET_TICKET_TYPE = "password-reset";
 export function createResetTicket(user) {
   return {
     resetToken: jwt.sign({ typ: RESET_TICKET_TYPE, sub: String(user.id), tv: user.token_version }, config.jwt.secret, {
+      algorithm: "HS256",
       expiresIn: `${RESET_TICKET_MINUTES}m`,
     }),
     expiresInMinutes: RESET_TICKET_MINUTES,
@@ -124,7 +125,7 @@ export function createResetTicket(user) {
 /** Returns { userId, tokenVersion } for a valid, unexpired ticket, otherwise null. */
 export function readResetTicket(ticket) {
   try {
-    const payload = jwt.verify(String(ticket || ""), config.jwt.secret);
+    const payload = jwt.verify(String(ticket || ""), config.jwt.secret, { algorithms: ["HS256"] });
     if (payload.typ !== RESET_TICKET_TYPE) return null;
     return { userId: Number(payload.sub), tokenVersion: payload.tv };
   } catch {

@@ -26,7 +26,7 @@ export async function requireVendor(userId) {
 
 export async function recomputeRating(vendorId, tx = prisma) {
   const agg = await tx.review.aggregate({
-    where: { vendor_id: vendorId },
+    where: { vendor_id: vendorId, hidden_at: null }, // hidden (moderated) reviews do not count
     _avg: { rating: true },
     _count: true,
   });

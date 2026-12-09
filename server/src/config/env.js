@@ -73,11 +73,24 @@ export const config = {
     senderName: optional("BREVO_SENDER_NAME", "IsokoHub"),
   },
 
-  // Admin Portal: encrypts two-factor secrets and keys the recovery-code hashes.
-  // Without it the portal refuses sign-in (503); the rest of the app is unaffected.
+  // Admin Portal. Two separate keys, both required for the portal (else it answers 503;
+  // the rest of the app is unaffected):
+  //   PLATFORM_SECRET_KEY  encrypts two-factor secrets and keys recovery-code / PIN hashes.
+  //                        Changing it makes every enrolled authenticator unreadable.
+  //   PLATFORM_JWT_SECRET  signs Admin Portal sign-in tickets and sessions only. Changing it
+  //                        just signs everyone out of the portal.
+  // JWT_SECRET keeps signing customer/vendor sessions: a leak of one key never opens the other side.
   platform: {
     secretKey: optional("PLATFORM_SECRET_KEY"),
+    jwtSecret: optional("PLATFORM_JWT_SECRET"),
     sessionHours: 8,
+    // Passkeys / security keys (WebAuthn). The relying-party id is the site's domain (no port);
+    // origins are the exact page origins allowed to use them. Defaults come from CLIENT_URL.
+    webauthn: {
+      rpName: "IsokoHub Admin Portal",
+      rpId: optional("WEBAUTHN_RP_ID", new URL(clientUrl).hostname),
+      origins: optional("WEBAUTHN_ORIGINS", clientUrls.join(",")).split(",").map((s) => s.trim()).filter(Boolean),
+    },
   },
 
   google: {
@@ -111,16 +124,21 @@ if (config.google.enabled && !config.google.callbackUrl.endsWith(CALLBACK_PATH))
   console.warn(`Warning: GOOGLE_CALLBACK_URL should end with ${CALLBACK_PATH} (local: http://localhost:3001${CALLBACK_PATH}). Google sign-in will fail until it does.`);
 }
 
-// The key is never printed. 32+ characters (e.g. 32 random bytes as base64url = 43 characters).
-config.platform.enabled = Boolean(config.platform.secretKey);
-if (config.platform.secretKey && config.platform.secretKey.length < 32) {
-  problems.push("PLATFORM_SECRET_KEY must be at least 32 characters (generate 32 random bytes)");
+// Keys are never printed. 32+ characters each (e.g. 32 random bytes as base64url = 43 characters).
+const platform = config.platform;
+config.platform.enabled = Boolean(platform.secretKey && platform.jwtSecret);
+if (Boolean(platform.secretKey) !== Boolean(platform.jwtSecret)) {
+  problems.push("Set both PLATFORM_SECRET_KEY and PLATFORM_JWT_SECRET, or neither (the Admin Portal needs both)");
 }
-if (config.platform.secretKey && config.platform.secretKey === config.jwt.secret) {
-  problems.push("PLATFORM_SECRET_KEY must be different from JWT_SECRET");
+for (const [name, value] of [["PLATFORM_SECRET_KEY", platform.secretKey], ["PLATFORM_JWT_SECRET", platform.jwtSecret]]) {
+  if (value && value.length < 32) problems.push(`${name} must be at least 32 characters (generate 32 random bytes)`);
+}
+const keys = [config.jwt.secret, platform.secretKey, platform.jwtSecret].filter(Boolean);
+if (new Set(keys).size !== keys.length) {
+  problems.push("JWT_SECRET, PLATFORM_SECRET_KEY and PLATFORM_JWT_SECRET must all be different");
 }
 if (isProduction && !config.platform.enabled) {
-  problems.push("PLATFORM_SECRET_KEY is required in production (Admin Portal two-factor)");
+  problems.push("PLATFORM_SECRET_KEY and PLATFORM_JWT_SECRET are required in production (Admin Portal)");
 }
 
 if (isProduction && config.jwt.secret.length < 32) {

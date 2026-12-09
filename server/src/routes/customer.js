@@ -7,6 +7,8 @@ import { notify, orderEvent } from "../realtime.js";
 import fs from "node:fs";
 import { upload, fileUrl } from "../middleware/upload.js";
 import { uniqueOrderCode, toInt, hhmm, evaluatePromo, recomputeRating, slotLoad } from "../utils/helpers.js";
+import { VISIBLE_VENDOR } from "../utils/marketplace.js";
+import * as settings from "../platform/settings.js";
 
 const router = Router();
 router.use(authenticate, requireRole("CUSTOMER"));
@@ -55,7 +57,11 @@ router.post("/orders", async (req, res, next) => {
       throw new AppError("Enter a valid mobile money number, e.g. 0788123456", 400);
     }
 
-    const vendor = await prisma.vendor.findUnique({ where: { id: Number(vendor_id) } });
+    if (!(await settings.get("marketplace.ordering_enabled"))) {
+      throw new AppError("Ordering is paused on IsokoHub right now. Please try again later.", 503, "ORDERING_PAUSED");
+    }
+    // Pending, rejected or suspended businesses (or a suspended owner) can't receive orders.
+    const vendor = await prisma.vendor.findFirst({ where: { id: Number(vendor_id), ...VISIBLE_VENDOR } });
     if (!vendor) throw new AppError("Shop not found", 404);
     if (!vendor.is_open) throw new AppError(`${vendor.shop_name} isn't taking orders right now`, 400);
 
@@ -268,7 +274,7 @@ router.post("/orders/:id/review", upload.array("photos", 4), async (req, res, ne
 router.get("/favorites", async (req, res, next) => {
   try {
     const favs = await prisma.favorite.findMany({
-      where: { user_id: req.user.id },
+      where: { user_id: req.user.id, vendor: VISIBLE_VENDOR },
       orderBy: { created_at: "desc" },
       include: {
         vendor: {

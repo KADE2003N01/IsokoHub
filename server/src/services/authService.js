@@ -7,6 +7,7 @@ import { createSessionToken, publicUser } from "../utils/session.js";
 import { cleanEmail, cleanName, cleanPhone, cleanRole, checkNewPassword, requireString } from "../utils/validation.js";
 import * as tokens from "./authTokens.js";
 import * as email from "./email/emailService.js";
+import * as audit from "../platform/audit.js";
 
 const BCRYPT_ROUNDS = 12;
 // Compared against when the email is unknown, so "no such user" takes as long as "wrong password".
@@ -68,7 +69,7 @@ export async function register(input) {
   return { status: "VERIFICATION_REQUIRED", email: user.email, emailVia };
 }
 
-export async function login(input) {
+export async function login(input, req = null) {
   const emailAddress = cleanEmail(input.email);
   const password = typeof input.password === "string" ? input.password : "";
   if (!password) throw new AppError("Enter your password", 400, "PASSWORD_REQUIRED");
@@ -80,7 +81,10 @@ export async function login(input) {
   if (!user.password_hash) throw GOOGLE_ONLY();
   if (!passwordOk) throw WRONG_PASSWORD();
   // Only after the password is proven, so these don't reveal anything to a guesser.
-  if (isPlatform(user)) throw PLATFORM_ACCOUNT();
+  if (isPlatform(user)) {
+    await audit.record({ actor: audit.actorOf(user), action: "platform.shop_login.refused", target: { type: "User", id: user.id }, req });
+    throw PLATFORM_ACCOUNT();
+  }
   if (user.suspended_at) throw SUSPENDED();
 
   if (!user.email_verified_at) {
@@ -145,7 +149,7 @@ const RESET_TICKET_INVALID = () =>
   new AppError("Your reset session has expired. Please start again.", 400, "RESET_SESSION_EXPIRED");
 
 /** Step 1: email a reset code (to registered addresses only, but always answer the same). */
-export async function forgotPassword(input) {
+export async function forgotPassword(input, req = null) {
   const emailAddress = cleanEmail(input.email);
   const user = await prisma.user.findUnique({ where: { email: emailAddress } });
   if (user) {
@@ -155,6 +159,10 @@ export async function forgotPassword(input) {
     });
     // Not awaited: waiting for Brevo would make "account exists" answers measurably slower.
     if (code) email.sendPasswordResetCode(user, code);
+    // Not awaited either (same timing for every account).
+    if (code && isPlatform(user)) {
+      audit.record({ actor: audit.actorOf(user), action: "platform.password.reset_requested", target: { type: "User", id: user.id }, req });
+    }
   }
   return { message: "If an account uses that email, we've sent it a 6-digit code." };
 }
@@ -172,7 +180,7 @@ export async function verifyResetCode(input) {
 }
 
 /** Step 3: set the new password. The ticket works once (the change bumps token_version). */
-export async function resetPassword(input) {
+export async function resetPassword(input, req = null) {
   const ticket = tokens.readResetTicket(input.resetToken);
   if (!ticket) throw RESET_TICKET_INVALID();
   const password = checkNewPassword(input.password);
@@ -187,6 +195,9 @@ export async function resetPassword(input) {
     if (count !== 1) throw RESET_TICKET_INVALID();
     await tokens.cancelCodes(ticket.userId, "RESET_PASSWORD", tx);
     const updated = await tx.user.findUnique({ where: { id: ticket.userId } });
+    if (isPlatform(updated)) {
+      await audit.record({ actor: audit.actorOf(updated), action: "platform.password.reset", target: { type: "User", id: updated.id }, details: { two_factor_unchanged: true, sessions_ended: true }, req }, tx);
+    }
     // The code proved they own the inbox.
     if (updated.email_verified_at) return updated;
     return tx.user.update({ where: { id: updated.id }, data: { email_verified_at: new Date() } });
@@ -250,6 +261,11 @@ export async function logoutEverywhere(userId) {
  * Signs in (or signs up) with a profile that Google has already verified.
  * Matching order: same Google account -> same verified email (link) -> new account.
  */
+async function googleRefused(user) {
+  await audit.record({ actor: audit.actorOf(user), action: "platform.google_login.refused", target: { type: "User", id: user.id } });
+  return GOOGLE_REFUSED();
+}
+
 export async function signInWithGoogle(profile, roleForNewAccount) {
   if (!profile.emailVerified) {
     throw new AppError("Your Google account's email isn't verified, so it can't be used here.", 400, "GOOGLE_EMAIL_UNVERIFIED");
@@ -258,14 +274,14 @@ export async function signInWithGoogle(profile, roleForNewAccount) {
   // Platform accounts never sign in or get linked through Google; suspended accounts are refused.
   const byGoogleId = await prisma.user.findUnique({ where: { google_id: profile.googleId } });
   if (byGoogleId) {
-    if (isPlatform(byGoogleId)) throw GOOGLE_REFUSED();
+    if (isPlatform(byGoogleId)) throw await googleRefused(byGoogleId);
     if (byGoogleId.suspended_at) throw SUSPENDED();
     return session(byGoogleId);
   }
 
   const byEmail = await prisma.user.findUnique({ where: { email: profile.email } });
   if (byEmail) {
-    if (isPlatform(byEmail)) throw GOOGLE_REFUSED(); // checked BEFORE linking
+    if (isPlatform(byEmail)) throw await googleRefused(byEmail); // checked BEFORE linking
     if (byEmail.suspended_at) throw SUSPENDED();
     return session(await linkGoogle(byEmail, profile));
   }

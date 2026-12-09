@@ -8,12 +8,16 @@ import authRoutes from "./routes/auth.js";
 import catalogRoutes from "./routes/catalog.js";
 import customerRoutes from "./routes/customer.js";
 import vendorRoutes from "./routes/vendor.js";
-import platformRoutes from "./routes/platform.js";
+import platformRoutes from "./routes/platform/index.js";
+import careersRoutes from "./routes/careers.js";
+import supportRoutes from "./routes/support.js";
+import businessRoutes from "./routes/business.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { sanitizeBody } from "./middleware/sanitize.js";
 import { UPLOAD_DIR } from "./middleware/upload.js";
 import { streamRouter } from "./realtime.js";
 import prisma from "./utils/prisma.js";
+import { startExpiryWorker } from "./platform/auth/temporaryTwoFactor.js";
 
 // Opening hours and pickup slots are local (Kigali) time.
 process.env.TZ ||= "Africa/Kigali";
@@ -22,6 +26,7 @@ const app = express();
 // Behind a reverse proxy (nginx, Render, etc.) set TRUST_PROXY=1 so req.ip is the real client address.
 if (process.env.TRUST_PROXY) app.set("trust proxy", Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY);
 const port = config.port;
+startExpiryWorker();
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 // Only the frontend origin may call the API from a browser. Auth uses a Bearer header, not cookies.
@@ -58,6 +63,9 @@ app.use("/api/v1", streamRouter);
 // Admin Portal: its own sign-in, sessions and stricter limits (see routes/platform.js).
 app.use("/api/v1/platform", apiLimiter, platformRoutes);
 app.use("/api/v1/vendor", apiLimiter, vendorRoutes);
+app.use("/api/v1", apiLimiter, careersRoutes);
+app.use("/api/v1", apiLimiter, supportRoutes);
+app.use("/api/v1", apiLimiter, businessRoutes);
 app.use("/api/v1", apiLimiter, catalogRoutes);
 // Customer routes only see their own prefixes, so unknown paths 404 instead of 403.
 app.use("/api/v1", apiLimiter, (req, res, next) => (/^\/(orders|favorites|promos)(\/|$)/.test(req.path) ? customerRoutes(req, res, next) : next()));

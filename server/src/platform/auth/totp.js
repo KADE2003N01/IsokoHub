@@ -3,7 +3,7 @@
 // Built on node:crypto only. Secrets are stored encrypted (AES-256-GCM) with a key derived
 // from PLATFORM_SECRET_KEY, never in plain text.
 import crypto from "node:crypto";
-import { config } from "../config/env.js";
+import { config } from "../../config/env.js";
 
 const STEP_SECONDS = 30;
 const DIGITS = 6;
@@ -91,7 +91,7 @@ export function otpauthUrl(secret, accountLabel) {
 }
 
 // ── Encryption at rest ──
-function key(purpose) {
+export function key(purpose) {
   if (!config.platform.secretKey) throw new Error("PLATFORM_SECRET_KEY is not set");
   return crypto.createHash("sha256").update(`isokohub:${purpose}:${config.platform.secretKey}`).digest();
 }

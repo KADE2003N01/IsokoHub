@@ -8,7 +8,7 @@ export function createSessionToken(user) {
   return jwt.sign(
     { id: user.id, role: user.role, tv: user.token_version },
     config.jwt.secret,
-    { expiresIn: config.jwt.expiresIn },
+    { algorithm: "HS256", expiresIn: config.jwt.expiresIn },
   );
 }
 
@@ -16,7 +16,9 @@ export function createSessionToken(user) {
 export function readSessionToken(token) {
   if (!token) return null;
   try {
-    const payload = jwt.verify(token, config.jwt.secret);
+    // HS256 only (what every shop token is signed with): "none" and other algorithms are refused.
+    // Admin Portal tokens use a different key (PLATFORM_JWT_SECRET), so they fail here anyway.
+    const payload = jwt.verify(token, config.jwt.secret, { algorithms: ["HS256"] });
     // Other signed tokens (e.g. password-reset tickets) have a "typ"; they are never sessions.
     return payload.typ || !Number.isInteger(payload.id) ? null : payload;
   } catch {

@@ -10,14 +10,19 @@
 // - A password reset never touches the two-factor secret or the recovery codes.
 import bcrypt from "bcryptjs";
 import QRCode from "qrcode";
-import prisma from "../utils/prisma.js";
-import { config } from "../config/env.js";
-import { AppError } from "../utils/errors.js";
-import { cleanEmail } from "../utils/validation.js";
+import prisma from "../../utils/prisma.js";
+import { config } from "../../config/env.js";
+import { AppError } from "../../utils/errors.js";
+import { cleanEmail } from "../../utils/validation.js";
 import * as totp from "./totp.js";
-import * as audit from "./audit.js";
+import * as audit from "../audit.js";
+import * as mfa from "./mfaState.js";
+import * as loginLimits from "./loginLimits.js";
+import * as pins from "./enrollmentPin.js";
+import * as webauthn from "./webauthn.js";
+import * as temporaryTwoFactor from "./temporaryTwoFactor.js";
 import { createMfaTicket, createPlatformSession, readMfaTicket } from "./session.js";
-import { PERMISSIONS } from "./permissions.js";
+import { effectivePermissions, ADMIN_WITH_PERMISSIONS } from "../permissions.js";
 
 export const PLATFORM_ROLES = ["PLATFORM_OWNER", "PLATFORM_ADMIN"];
 const DUMMY_HASH = bcrypt.hashSync("platform-timing-equaliser", 12);
@@ -44,70 +49,43 @@ export function assertConfigured() {
   }
 }
 
-const WITH_ADMIN = { platform_admin: { select: { status: true, permissions: true } } };
+const WITH_ADMIN = { platform_admin: ADMIN_WITH_PERMISSIONS };
+export { WITH_ADMIN };
+const AWAITING_ACTIVATION = () =>
+  new AppError("Your onboarding is complete. The platform owner still has to activate your access; you'll be able to sign in after that.", 403, "PLATFORM_AWAITING_ACTIVATION");
 
 /** Why this account can't use the portal right now, or null if it can. */
 export function accessProblem(user) {
   if (!user || !PLATFORM_ROLES.includes(user.role)) return "NOT_PLATFORM";
   if (!user.email_verified_at) return "NOT_VERIFIED";
   if (user.suspended_at) return "SUSPENDED";
+  if (user.role === "PLATFORM_ADMIN" && user.platform_admin?.status === "PENDING_ONBOARDING") return "ONBOARDING";
   if (user.role === "PLATFORM_ADMIN" && user.platform_admin?.status !== "ACTIVE") return "ADMIN_INACTIVE";
   return null;
 }
 
+/** An appointed administrator still onboarding: may set up 2FA, never gets a session. */
+const isOnboarding = (user) => accessProblem(user) === "ONBOARDING";
+
+/** Effective permissions: responsibilities ∪ individual grants, known keys only (permissions.js). */
 export function permissionsOf(user) {
-  if (user.role === "PLATFORM_OWNER") return Object.keys(PERMISSIONS);
-  // Only known keys count, even if something unexpected was stored.
-  return (user.platform_admin?.permissions || []).filter((p) => PERMISSIONS[p]);
+  return effectivePermissions(user);
 }
 
 const destinationOf = (user) => (user.role === "PLATFORM_OWNER" ? "/owner" : "/admin");
-const actorOf = (user) => ({ id: user.id, role: user.role });
+const actorOf = (user) => audit.actorOf(user);
 
-// ── Wrong-code throttling (per account, on top of the per-IP limits in the routes) ──
-// In memory: fine for one API instance. 5 wrong codes in 15 minutes locks codes for 15 minutes.
-const failures = new Map(); // userId -> { count, first, lockedUntil }
-const MAX_FAILS = 5;
-const WINDOW_MS = 15 * 60_000;
-
-function assertNotLocked(userId) {
-  const f = failures.get(userId);
-  if (f?.lockedUntil && f.lockedUntil > Date.now()) {
-    throw new AppError("Too many wrong codes. Wait 15 minutes and try again.", 429, "PLATFORM_CODE_LOCKED");
-  }
-}
-/** Counts a wrong code. Returns true when this failure is the one that locks the account's codes. */
-function noteFailure(userId) {
-  const now = Date.now();
-  let f = failures.get(userId);
-  if (!f || now - f.first > WINDOW_MS) f = { count: 0, first: now, lockedUntil: 0 };
-  f.count++;
-  const locksNow = f.count === MAX_FAILS;
-  if (f.count >= MAX_FAILS) f.lockedUntil = now + WINDOW_MS;
-  failures.set(userId, f);
-  return locksNow;
-}
+// ── Wrong-code throttling and replay protection: persistent, see mfaState.js ──
 async function noteFailureAndAudit(user, req) {
-  if (noteFailure(user.id)) {
-    await audit.record({ actor: actorOf(user), action: "platform.codes.locked", target: { type: "User", id: user.id }, details: { minutes: WINDOW_MS / 60_000 }, req });
+  const { lockedNow } = await mfa.noteFailure(user.id);
+  if (lockedNow) {
+    await audit.record({ actor: actorOf(user), action: "platform.codes.locked", target: { type: "User", id: user.id }, details: { minutes: mfa.LOCK_MINUTES }, req });
   }
 }
-const clearFailures = (userId) => failures.delete(userId);
 
-// A code may be used once: remember recently accepted (user, time-step) pairs.
-const usedSteps = new Map(); // "userId:step" -> expiry
-function claimStep(userId, step) {
-  const now = Date.now();
-  for (const [k, exp] of usedSteps) if (exp < now) usedSteps.delete(k);
-  const key = `${userId}:${step}`;
-  if (usedSteps.has(key)) return false;
-  usedSteps.set(key, now + 3 * 60_000);
-  return true;
-}
-
-/** Checks a TOTP code for this user. Throws on a wrong/reused code (and counts it). */
-async function checkTotp(user, code, req, context) {
-  assertNotLocked(user.id);
+/** Checks a TOTP code for this user. Throws on a wrong/reused code (and counts it). Also used by terminal commands (owner approval). */
+export async function checkTotp(user, code, req, context) {
+  await mfa.assertNotLocked(user.id);
   let secret;
   try {
     secret = totp.decryptSecret(user.totp_secret_enc);
@@ -115,12 +93,21 @@ async function checkTotp(user, code, req, context) {
     throw new AppError("Two-factor isn't set up correctly for this account. Contact the platform owner.", 409, "PLATFORM_2FA_UNREADABLE");
   }
   const step = totp.verifyCode(secret, code);
-  if (step === null || !claimStep(user.id, step)) {
+  // A code is accepted only if its time step is newer than the last accepted one (no replay).
+  if (step === null || !(await mfa.claimTotpStep(user.id, step))) {
     await audit.record({ actor: actorOf(user), action: "platform.2fa.failed", target: { type: "User", id: user.id }, details: { context }, req });
     await noteFailureAndAudit(user, req);
     throw WRONG_CODE();
   }
-  clearFailures(user.id);
+  await mfa.clearFailures(user.id);
+}
+
+/** The one-time enrolment PIN, when one is pending (after a 2FA reset). */
+async function checkPin(user, pin, req) {
+  await pins.checkPin(user.id, pin, async () => {
+    await audit.record({ actor: actorOf(user), action: "platform.enrollment_pin.failed", target: { type: "User", id: user.id }, req });
+    await noteFailureAndAudit(user, req);
+  });
 }
 
 // ── Step 1: password ──
@@ -130,26 +117,44 @@ export async function login(input, req) {
   const password = typeof input?.password === "string" ? input.password : "";
   if (!password) throw new AppError("Enter your password", 400, "PASSWORD_REQUIRED");
 
+  await loginLimits.assertLoginAllowed(req);
+
   const user = await prisma.user.findUnique({ where: { email }, include: WITH_ADMIN });
   const passwordOk = await bcrypt.compare(password, user?.password_hash || DUMMY_HASH); // same timing either way
   const isPlatform = user && PLATFORM_ROLES.includes(user.role);
 
   if (!isPlatform || !user.password_hash || !passwordOk) {
+    await loginLimits.noteLoginFailure(req);
     if (isPlatform) {
       await audit.record({ actor: actorOf(user), action: "platform.login.failed", target: { type: "User", id: user.id }, details: { reason: "password" }, req });
     }
     throw GENERIC();
   }
 
+  await loginLimits.noteLoginSuccess(req);
   const problem = accessProblem(user);
   if (problem === "NOT_VERIFIED") throw GENERIC();
-  if (problem) {
+  if (problem && problem !== "ONBOARDING") {
     await audit.record({ actor: actorOf(user), action: "platform.login.refused", target: { type: "User", id: user.id }, details: { reason: problem }, req });
     throw DISABLED();
   }
 
+  if (user.totp_enabled_at && await temporaryTwoFactor.isSuspended(user.id)) {
+    await audit.record({
+      actor: actorOf(user),
+      action: "platform.login.success",
+      target: { type: "User", id: user.id },
+      details: { method: "password_during_temporary_2fa_suspension", sensitive_operations_restricted: true },
+      req,
+    });
+    return { token: createPlatformSession(user, 0), destination: destinationOf(user), temporaryTwoFactorSuspension: true };
+  }
+
   const step = user.totp_enabled_at ? "verify" : "setup";
-  return { step, ticket: createMfaTicket(user, step) };
+  // After a 2FA reset, setup also needs the one-time enrolment PIN.
+  const pinRequired = step === "setup" && (await pins.isPending(user.id));
+  const securityKeys = step === "verify" ? await prisma.webAuthnCredential.count({ where: { user_id: user.id, revoked_at: null } }) : 0;
+  return { step, ticket: createMfaTicket(user, step), ...(pinRequired && { pinRequired }), ...(securityKeys > 0 && { securityKeyAvailable: true }) };
 }
 
 /** Loads and re-checks the account behind a sign-in ticket. */
@@ -162,7 +167,8 @@ async function ticketUser(ticket, step) {
   if (!user || user.token_version !== t.tv) throw TICKET_EXPIRED();
   const problem = accessProblem(user);
   if (problem === "NOT_PLATFORM" || problem === "NOT_VERIFIED") throw TICKET_EXPIRED();
-  if (problem) throw DISABLED();
+  if (problem && problem !== "ONBOARDING") throw DISABLED();
+  if (step === "acknowledge" && (problem !== "ONBOARDING" || !user.totp_enabled_at)) throw TICKET_EXPIRED();
   if (step === "setup" && user.totp_enabled_at) throw new AppError("Two-factor is already set up. Please sign in again.", 409, "PLATFORM_2FA_ALREADY_SET");
   if (step === "verify" && !user.totp_enabled_at) throw TICKET_EXPIRED();
   return user;
@@ -170,8 +176,9 @@ async function ticketUser(ticket, step) {
 
 // ── Step 2a (first time): two-factor setup ──
 /** Creates (or replaces, until confirmed) the pending secret and returns what the app needs. */
-export async function startSetup(input) {
+export async function startSetup(input, req) {
   const user = await ticketUser(input?.ticket, "setup");
+  await checkPin(user, input?.pin, req);
   const secret = totp.newSecret();
   // Only while totp_enabled_at is still null: a confirmed secret is never replaced here.
   const { count } = await prisma.user.updateMany({
@@ -201,6 +208,8 @@ export async function startSetup(input) {
 export async function confirmSetup(input, req) {
   const user = await ticketUser(input?.ticket, "setup");
   if (!user.totp_secret_enc) throw new AppError("Start the two-factor setup first.", 400, "PLATFORM_2FA_NOT_STARTED");
+  const pinPending = await pins.isPending(user.id);
+  if (pinPending) await checkPin(user, input?.pin, req);
   await checkTotp(user, input?.code, req, "setup");
 
   const codes = totp.newRecoveryCodes(RECOVERY_CODE_COUNT);
@@ -208,12 +217,18 @@ export async function confirmSetup(input, req) {
   await prisma.$transaction(async (tx) => {
     const { count } = await tx.user.updateMany({ where: { id: user.id, totp_enabled_at: null }, data: { totp_enabled_at: now } });
     if (count !== 1) throw new AppError("Two-factor is already set up. Please sign in again.", 409, "PLATFORM_2FA_ALREADY_SET");
+    // Single use: the PIN is consumed with the enrolment, or the enrolment doesn't happen.
+    if (pinPending && !(await pins.consumePin(tx, user.id, input?.pin))) throw pins.PIN_EXPIRED();
     await tx.recoveryCode.deleteMany({ where: { user_id: user.id } });
     await tx.recoveryCode.createMany({ data: codes.map((c) => ({ user_id: user.id, code_hash: totp.hashRecoveryCode(user.id, c) })) });
-    await audit.record({ actor: actorOf(user), action: "platform.2fa.enrolled", target: { type: "User", id: user.id }, details: { recovery_codes: codes.length }, req }, tx);
-    await audit.record({ actor: actorOf(user), action: "platform.login.success", target: { type: "User", id: user.id }, details: { method: "totp_setup" }, req }, tx);
+    await audit.record({ actor: actorOf(user), action: "platform.2fa.enrolled", target: { type: "User", id: user.id }, details: { recovery_codes: codes.length, ...(pinPending && { after_reset: true }) }, req }, tx);
+    if (!isOnboarding(user)) {
+      await audit.record({ actor: actorOf(user), action: "platform.login.success", target: { type: "User", id: user.id }, details: { method: "totp_setup" }, req }, tx);
+    }
   });
 
+  // Onboarding administrators get their codes, then must confirm they saved them; no session.
+  if (isOnboarding(user)) return { recoveryCodes: codes, step: "acknowledge", ticket: createMfaTicket(user, "acknowledge"), onboarding: true };
   return { token: createPlatformSession(user), destination: destinationOf(user), recoveryCodes: codes };
 }
 
@@ -221,6 +236,7 @@ export async function confirmSetup(input, req) {
 export async function verify(input, req) {
   const user = await ticketUser(input?.ticket, "verify");
   await checkTotp(user, input?.code, req, "login");
+  if (isOnboarding(user)) return onboardingNext(user);
   await audit.record({ actor: actorOf(user), action: "platform.login.success", target: { type: "User", id: user.id }, details: { method: "totp" }, req });
   return { token: createPlatformSession(user), destination: destinationOf(user) };
 }
@@ -228,7 +244,7 @@ export async function verify(input, req) {
 /** Step 2b alternative: a one-time recovery code instead of the authenticator. */
 export async function useRecoveryCode(input, req) {
   const user = await ticketUser(input?.ticket, "verify");
-  assertNotLocked(user.id);
+  await mfa.assertNotLocked(user.id);
   const hash = totp.hashRecoveryCode(user.id, input?.code);
   // Conditional update: a code can only be marked used once, even in a race.
   const { count } = await prisma.recoveryCode.updateMany({ where: { user_id: user.id, code_hash: hash, used_at: null }, data: { used_at: new Date() } });
@@ -237,11 +253,35 @@ export async function useRecoveryCode(input, req) {
     await noteFailureAndAudit(user, req);
     throw WRONG_RECOVERY();
   }
-  clearFailures(user.id);
+  await mfa.clearFailures(user.id);
+  if (isOnboarding(user)) return onboardingNext(user);
   const left = await prisma.recoveryCode.count({ where: { user_id: user.id, used_at: null } });
   await audit.record({ actor: actorOf(user), action: "platform.recovery_code.used", target: { type: "User", id: user.id }, details: { codes_left: left }, req });
   await audit.record({ actor: actorOf(user), action: "platform.login.success", target: { type: "User", id: user.id }, details: { method: "recovery_code" }, req });
   return { token: createPlatformSession(user), destination: destinationOf(user), recoveryCodesLeft: left };
+}
+
+// ── Onboarding (appointed administrators) ──
+/** After a correct code: confirm the recovery codes are saved, or wait for the owner. */
+function onboardingNext(user) {
+  if (!user.platform_admin.recovery_codes_acknowledged_at) return { step: "acknowledge", ticket: createMfaTicket(user, "acknowledge"), onboarding: true };
+  throw AWAITING_ACTIVATION();
+}
+
+/** The new administrator confirms they stored their recovery codes. Still no session. */
+export async function acknowledgeRecoveryCodes(input, req) {
+  const user = await ticketUser(input?.ticket, "acknowledge");
+  if (input?.confirmed !== true) throw new AppError("Confirm that you saved your recovery codes somewhere safe.", 400, "CONFIRMATION_REQUIRED");
+  const unused = await prisma.recoveryCode.count({ where: { user_id: user.id, used_at: null } });
+  if (unused === 0) throw new AppError("No recovery codes to confirm. Sign in again.", 409, "PLATFORM_NO_RECOVERY_CODES");
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.platformAdmin.updateMany({
+      where: { user_id: user.id, status: "PENDING_ONBOARDING", recovery_codes_acknowledged_at: null },
+      data: { recovery_codes_acknowledged_at: new Date() },
+    });
+    if (count === 1) await audit.record({ actor: actorOf(user), action: "admin.onboarding.recovery_codes_acknowledged", target: { type: "User", id: user.id }, req }, tx);
+  });
+  return { awaitingActivation: true, message: "Onboarding complete. The platform owner will now activate your access." };
 }
 
 // ── Signed in ──
@@ -254,6 +294,7 @@ export async function me(platform) {
     permissions: platform.permissions,
     twoFactorEnabledAt: u.totp_enabled_at,
     recoveryCodesLeft: left,
+    securityKeys: await prisma.webAuthnCredential.count({ where: { user_id: u.id, revoked_at: null } }),
     verifiedAt: new Date(platform.mfaAt * 1000).toISOString(),
     destination: destinationOf(u),
   };
@@ -262,7 +303,7 @@ export async function me(platform) {
 /** Ends every platform session of this account (token_version bump). */
 export async function logout(platform, req) {
   await prisma.user.update({ where: { id: platform.id }, data: { token_version: { increment: 1 } } });
-  await audit.record({ actor: { id: platform.id, role: platform.role }, action: "platform.logout", target: { type: "User", id: platform.id }, req });
+  await audit.record({ actor: audit.actorOf(platform), action: "platform.logout", target: { type: "User", id: platform.id }, req });
   return { message: "Signed out" };
 }
 
@@ -281,7 +322,7 @@ export async function regenerateRecoveryCodes(platform, input, req) {
     await tx.recoveryCode.deleteMany({ where: { user_id: platform.id } });
     await tx.recoveryCode.createMany({ data: codes.map((c) => ({ user_id: platform.id, code_hash: totp.hashRecoveryCode(platform.id, c) })) });
     await audit.record(
-      { actor: { id: platform.id, role: platform.role }, action: "platform.recovery_codes.regenerated", target: { type: "User", id: platform.id }, details: { new_codes: codes.length, unused_codes_invalidated: unused }, req },
+      { actor: audit.actorOf(platform), action: "platform.recovery_codes.regenerated", target: { type: "User", id: platform.id }, details: { new_codes: codes.length, unused_codes_invalidated: unused }, req },
       tx,
     );
     return unused;
@@ -292,6 +333,29 @@ export async function regenerateRecoveryCodes(platform, input, req) {
 /** Fresh two-factor code for sensitive actions: returns a new session with a new `mfa` time. */
 export async function stepUp(platform, input, req) {
   await checkTotp(platform.user, input?.code, req, "step_up");
-  await audit.record({ actor: { id: platform.id, role: platform.role }, action: "platform.step_up", target: { type: "User", id: platform.id }, req });
+  await audit.record({ actor: audit.actorOf(platform), action: "platform.step_up", target: { type: "User", id: platform.id }, req });
+  return { token: createPlatformSession(platform.user) };
+}
+
+// ── Security keys (WebAuthn) as the second factor ──
+/** Sign-in: options for the "verify" step (instead of the 6-digit code). */
+export async function securityKeyOptions(input) {
+  const user = await ticketUser(input?.ticket, "verify");
+  return webauthn.authenticationOptions(user);
+}
+
+export async function verifySecurityKey(input, req) {
+  const user = await ticketUser(input?.ticket, "verify");
+  await webauthn.verifyAssertion(user, input?.response, req, "login");
+  if (isOnboarding(user)) return onboardingNext(user);
+  await audit.record({ actor: actorOf(user), action: "platform.login.success", target: { type: "User", id: user.id }, details: { method: "security_key" }, req });
+  return { token: createPlatformSession(user), destination: destinationOf(user) };
+}
+
+export const stepUpKeyOptions = (platform) => webauthn.authenticationOptions(platform.user);
+
+export async function stepUpWithKey(platform, input, req) {
+  await webauthn.verifyAssertion(platform.user, input?.response, req, "step_up");
+  await audit.record({ actor: audit.actorOf(platform), action: "platform.step_up", target: { type: "User", id: platform.id }, details: { method: "security_key" }, req });
   return { token: createPlatformSession(platform.user) };
 }

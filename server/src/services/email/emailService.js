@@ -66,3 +66,10 @@ export function sendPasswordChanged(user) {
 export function sendGoogleLinked(user) {
   return send(user, templates.googleLinkedTemplate({ name: user.name, appUrl: config.clientUrl }), "google-linked");
 }
+
+/** A generic notice to `to` ({ email, name }); see templates.noticeTemplate. Returns { via }. */
+export function sendNotice(to, notice) {
+  return send({ id: to.id ?? "-", email: to.email, name: to.name }, templates.noticeTemplate({ name: to.name, ...notice }), notice.kind || "notice");
+}
+
+export const appUrl = (path = "/") => `${config.clientUrl}${path}`;

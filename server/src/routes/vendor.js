@@ -2,14 +2,17 @@ import { Router } from "express";
 import prisma from "../utils/prisma.js";
 import { AppError } from "../utils/errors.js";
 import { authenticate } from "../middleware/auth.js";
-import { requireRole } from "../middleware/roleGuard.js";
+import { businessContext, allow, ownerOnly, currentVendor } from "../business/context.js";
 import { upload, fileUrl } from "../middleware/upload.js";
-import { requireVendor, toInt, isValidHHMM } from "../utils/helpers.js";
+import { toInt, isValidHHMM } from "../utils/helpers.js";
 import { serializeReview } from "../utils/format.js";
 import { notify, orderEvent } from "../realtime.js";
+import * as settings from "../platform/settings.js";
+import * as audit from "../platform/audit.js";
+import * as staff from "../business/staff.js";
 
 const router = Router();
-router.use(authenticate, requireRole("VENDOR"));
+router.use(authenticate, businessContext);
 
 // ── Shop profile ──────────────────────────────────────────
 function profileData(body, { partial = false } = {}) {
@@ -45,51 +48,92 @@ function profileData(body, { partial = false } = {}) {
 
 router.get("/profile", async (req, res, next) => {
   try {
-    const vendor = await prisma.vendor.findUnique({ where: { user_id: req.user.id } });
-    res.json({ vendor });
+    const vendor = req.business.vendor;
+    res.json({ vendor, business: { role: req.business.role, permissions: req.business.permissions } });
   } catch (err) {
     next(err);
   }
 });
 
-router.post("/profile", async (req, res, next) => {
+router.post("/profile", ownerOnly, async (req, res, next) => {
   try {
     const existing = await prisma.vendor.findUnique({ where: { user_id: req.user.id } });
     if (existing) throw new AppError("Your shop is already set up", 409);
-    const vendor = await prisma.vendor.create({ data: { user_id: req.user.id, ...profileData(req.body) } });
+    if (!(await settings.get("vendors.registration_open"))) {
+      throw new AppError("IsokoHub isn't accepting new businesses right now. Please try again later.", 503, "VENDOR_REGISTRATION_CLOSED");
+    }
+    // New shops start PENDING (hidden, no orders) until IsokoHub approves them.
+    const vendor = await prisma.vendor.create({ data: { user_id: req.user.id, ...profileData(req.body), approval_status: "PENDING", submitted_at: new Date() } });
     res.status(201).json({ vendor });
   } catch (err) {
     next(err);
   }
 });
 
-router.put("/profile", async (req, res, next) => {
+// Marketplace approval status of this business, as the vendor sees it.
+router.get("/application", async (req, res, next) => {
   try {
-    await requireVendor(req.user.id);
-    const vendor = await prisma.vendor.update({ where: { user_id: req.user.id }, data: profileData(req.body, { partial: true }) });
+    const v = currentVendor(req);
+    res.json({
+      application: {
+        status: v.approval_status,
+        basis: v.approval_basis,
+        submitted_at: v.submitted_at,
+        reviewed_at: v.reviewed_at,
+        rejection_reason: v.approval_status === "REJECTED" ? v.rejection_reason : null,
+        business_suspended: !!v.suspended_at,
+        suspended_reason: v.suspended_at ? v.suspended_reason : null,
+        visible: v.approval_status === "APPROVED" && !v.suspended_at,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// After a rejection, the vendor fixes the details and asks for a new review.
+router.post("/application/resubmit", ownerOnly, async (req, res, next) => {
+  try {
+    const v = currentVendor(req);
+    const { count } = await prisma.vendor.updateMany({
+      where: { id: v.id, approval_status: "REJECTED" },
+      data: { approval_status: "PENDING", submitted_at: new Date(), rejection_reason: null },
+    });
+    if (count !== 1) throw new AppError("Only a rejected application can be resubmitted.", 409, "STATE_CONFLICT");
+    await audit.record({ actor: { id: req.user.id, role: "VENDOR", label: null }, action: "business.application.resubmitted", target: { type: "Vendor", id: v.id }, req });
+    res.json({ message: "Resubmitted. IsokoHub will review your business again." });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put("/profile", allow("profile.manage"), async (req, res, next) => {
+  try {
+    currentVendor(req);
+    const vendor = await prisma.vendor.update({ where: { id: currentVendor(req).id }, data: profileData(req.body, { partial: true }) });
     res.json({ vendor });
   } catch (err) {
     next(err);
   }
 });
 
-router.post("/profile/images", upload.fields([{ name: "cover", maxCount: 1 }, { name: "logo", maxCount: 1 }]), async (req, res, next) => {
+router.post("/profile/images", allow("profile.manage"), upload.fields([{ name: "cover", maxCount: 1 }, { name: "logo", maxCount: 1 }]), async (req, res, next) => {
   try {
-    await requireVendor(req.user.id);
+    currentVendor(req);
     const data = {};
     if (req.files?.cover?.[0]) data.cover_url = fileUrl(req.files.cover[0]);
     if (req.files?.logo?.[0]) data.image_url = fileUrl(req.files.logo[0]);
     if (!Object.keys(data).length) throw new AppError("Choose an image to upload", 400);
-    const vendor = await prisma.vendor.update({ where: { user_id: req.user.id }, data });
+    const vendor = await prisma.vendor.update({ where: { id: currentVendor(req).id }, data });
     res.json({ vendor });
   } catch (err) {
     next(err);
   }
 });
 
-router.patch("/status", async (req, res, next) => {
+router.patch("/status", allow("profile.manage"), async (req, res, next) => {
   try {
-    const existing = await requireVendor(req.user.id);
+    const existing = currentVendor(req);
     const vendor = await prisma.vendor.update({ where: { id: existing.id }, data: { is_open: !existing.is_open } });
     res.json({ vendor });
   } catch (err) {
@@ -117,9 +161,9 @@ async function ownItem(req, vendor) {
   return item;
 }
 
-router.get("/menu", async (req, res, next) => {
+router.get("/menu", allow("menu.manage", "orders.view"), async (req, res, next) => {
   try {
-    const vendor = await requireVendor(req.user.id);
+    const vendor = currentVendor(req);
     const since = new Date(Date.now() - 30 * 864e5);
     const [items, sold] = await Promise.all([
       prisma.menuItem.findMany({ where: { vendor_id: vendor.id, is_archived: false }, orderBy: [{ category: "asc" }, { name: "asc" }] }),
@@ -138,9 +182,9 @@ router.get("/menu", async (req, res, next) => {
   }
 });
 
-router.post("/menu", upload.single("image"), async (req, res, next) => {
+router.post("/menu", allow("menu.manage"), upload.single("image"), async (req, res, next) => {
   try {
-    const vendor = await requireVendor(req.user.id);
+    const vendor = currentVendor(req);
     const data = menuData(req.body);
     if (req.file) data.image_url = fileUrl(req.file);
     else if (req.body.image_url && /^https?:\/\//.test(req.body.image_url)) data.image_url = req.body.image_url;
@@ -151,9 +195,9 @@ router.post("/menu", upload.single("image"), async (req, res, next) => {
   }
 });
 
-router.put("/menu/:id", upload.single("image"), async (req, res, next) => {
+router.put("/menu/:id", allow("menu.manage"), upload.single("image"), async (req, res, next) => {
   try {
-    const vendor = await requireVendor(req.user.id);
+    const vendor = currentVendor(req);
     const existing = await ownItem(req, vendor);
     const data = menuData(req.body);
     if (req.file) data.image_url = fileUrl(req.file);
@@ -165,9 +209,9 @@ router.put("/menu/:id", upload.single("image"), async (req, res, next) => {
   }
 });
 
-router.patch("/menu/:id/availability", async (req, res, next) => {
+router.patch("/menu/:id/availability", allow("menu.manage", "orders.manage"), async (req, res, next) => {
   try {
-    const vendor = await requireVendor(req.user.id);
+    const vendor = currentVendor(req);
     const existing = await ownItem(req, vendor);
     const item = await prisma.menuItem.update({ where: { id: existing.id }, data: { is_available: !existing.is_available } });
     res.json({ item });
@@ -177,9 +221,9 @@ router.patch("/menu/:id/availability", async (req, res, next) => {
 });
 
 // Archive rather than hard-delete so past orders keep their line items.
-router.delete("/menu/:id", async (req, res, next) => {
+router.delete("/menu/:id", allow("menu.manage"), async (req, res, next) => {
   try {
-    const vendor = await requireVendor(req.user.id);
+    const vendor = currentVendor(req);
     const existing = await ownItem(req, vendor);
     await prisma.menuItem.update({ where: { id: existing.id }, data: { is_archived: true, is_available: false } });
     res.json({ message: "Item removed from menu" });
@@ -208,9 +252,9 @@ function redactFinished(o) {
   return { ...o, payment_phone: null, customer: o.customer ? { ...o.customer, phone: null } : o.customer };
 }
 
-router.get("/orders", async (req, res, next) => {
+router.get("/orders", allow("orders.view", "orders.manage"), async (req, res, next) => {
   try {
-    const vendor = await requireVendor(req.user.id);
+    const vendor = currentVendor(req);
     const where = { vendor_id: vendor.id };
     if (req.query.status) {
       where.status = { in: String(req.query.status).split(",").map((s) => s.trim().toUpperCase()) };
@@ -233,9 +277,9 @@ router.get("/orders", async (req, res, next) => {
   }
 });
 
-router.patch("/orders/:id/status", async (req, res, next) => {
+router.patch("/orders/:id/status", allow("orders.manage"), async (req, res, next) => {
   try {
-    const vendor = await requireVendor(req.user.id);
+    const vendor = currentVendor(req);
     const { status, reason } = req.body;
     if (!status) throw new AppError("status is required", 400);
 
@@ -267,7 +311,7 @@ router.patch("/orders/:id/status", async (req, res, next) => {
     });
     if (changed.count !== 1) throw new AppError("This order just changed. The board has been refreshed.", 409);
     const updated = await prisma.order.findUnique({ where: { id: order.id }, include: VENDOR_ORDER_INCLUDE });
-    notify([order.customer_id, req.user.id], "order.updated", orderEvent(updated));
+    notify([...new Set([order.customer_id, vendor.user_id, req.user.id])], "order.updated", orderEvent(updated));
     res.json(redactFinished(updated));
   } catch (err) {
     next(err);
@@ -275,9 +319,9 @@ router.patch("/orders/:id/status", async (req, res, next) => {
 });
 
 // Counts for the sidebar badges (polled often, so kept cheap)
-router.get("/badges", async (req, res, next) => {
+router.get("/badges", allow("orders.view", "orders.manage"), async (req, res, next) => {
   try {
-    const vendor = await requireVendor(req.user.id);
+    const vendor = currentVendor(req);
     const [new_orders, unreplied] = await Promise.all([
       prisma.order.count({ where: { vendor_id: vendor.id, status: "SUBMITTED" } }),
       prisma.review.count({ where: { vendor_id: vendor.id, vendor_reply: null } }),
@@ -294,9 +338,9 @@ function dayKey(d) {
   return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
 }
 
-router.get("/stats", async (req, res, next) => {
+router.get("/stats", allow("stats.view"), async (req, res, next) => {
   try {
-    const vendor = await requireVendor(req.user.id);
+    const vendor = currentVendor(req);
     const startToday = new Date();
     startToday.setHours(0, 0, 0, 0);
     const since = new Date(startToday.getTime() - 29 * 864e5);
@@ -386,9 +430,9 @@ router.get("/stats", async (req, res, next) => {
 });
 
 // ── Reviews ───────────────────────────────────────────────
-router.get("/reviews", async (req, res, next) => {
+router.get("/reviews", allow("reviews.reply", "stats.view"), async (req, res, next) => {
   try {
-    const vendor = await requireVendor(req.user.id);
+    const vendor = currentVendor(req);
     const where = { vendor_id: vendor.id };
     if (req.query.filter === "unreplied") where.vendor_reply = null;
     if (req.query.filter === "photos") where.photos = { some: {} };
@@ -408,9 +452,9 @@ router.get("/reviews", async (req, res, next) => {
   }
 });
 
-router.put("/reviews/:id/reply", async (req, res, next) => {
+router.put("/reviews/:id/reply", allow("reviews.reply"), async (req, res, next) => {
   try {
-    const vendor = await requireVendor(req.user.id);
+    const vendor = currentVendor(req);
     const review = await prisma.review.findUnique({ where: { id: toInt(req.params.id) } });
     if (!review || review.vendor_id !== vendor.id) throw new AppError("Review not found", 404);
     const reply = String(req.body.reply || "").trim().slice(0, 600);
@@ -430,9 +474,9 @@ router.put("/reviews/:id/reply", async (req, res, next) => {
 });
 
 // ── Promotions ────────────────────────────────────────────
-router.get("/promos", async (req, res, next) => {
+router.get("/promos", allow("promos.manage"), async (req, res, next) => {
   try {
-    const vendor = await requireVendor(req.user.id);
+    const vendor = currentVendor(req);
     const promos = await prisma.promo.findMany({ where: { vendor_id: vendor.id }, orderBy: { created_at: "desc" } });
     const discounts = await prisma.order.groupBy({
       by: ["promo_code"],
@@ -448,9 +492,9 @@ router.get("/promos", async (req, res, next) => {
   }
 });
 
-router.post("/promos", async (req, res, next) => {
+router.post("/promos", allow("promos.manage"), async (req, res, next) => {
   try {
-    const vendor = await requireVendor(req.user.id);
+    const vendor = currentVendor(req);
     const code = String(req.body.code || "").trim().toUpperCase();
     const percent_off = parseInt(req.body.percent_off);
     if (!/^[A-Z0-9]{3,16}$/.test(code)) throw new AppError("Codes are 3–16 letters or numbers", 400);
@@ -473,9 +517,9 @@ router.post("/promos", async (req, res, next) => {
   }
 });
 
-router.patch("/promos/:id", async (req, res, next) => {
+router.patch("/promos/:id", allow("promos.manage"), async (req, res, next) => {
   try {
-    const vendor = await requireVendor(req.user.id);
+    const vendor = currentVendor(req);
     const promo = await prisma.promo.findUnique({ where: { id: toInt(req.params.id) } });
     if (!promo || promo.vendor_id !== vendor.id) throw new AppError("Promo not found", 404);
     const updated = await prisma.promo.update({ where: { id: promo.id }, data: { is_active: !promo.is_active } });
@@ -484,5 +528,21 @@ router.patch("/promos/:id", async (req, res, next) => {
     next(err);
   }
 });
+
+// ── Business staff (owner only) ──
+const staffHandle = (fn) => async (req, res, next) => {
+  try {
+    res.json(await fn(req));
+  } catch (err) {
+    if (err?.status === 400 && !err.statusCode) return next(new AppError(err.message, 400, "VALIDATION"));
+    next(err);
+  }
+};
+router.get("/staff", ownerOnly, staffHandle((req) => staff.list(currentVendor(req))));
+router.post("/staff", ownerOnly, staffHandle((req) => staff.invite(currentVendor(req), req, req.body)));
+router.patch("/staff/:id/permissions", ownerOnly, staffHandle((req) => staff.updatePermissions(currentVendor(req), req, req.params.id, req.body)));
+router.post("/staff/:id/suspend", ownerOnly, staffHandle((req) => staff.suspend(currentVendor(req), req, req.params.id)));
+router.post("/staff/:id/reinstate", ownerOnly, staffHandle((req) => staff.reinstate(currentVendor(req), req, req.params.id)));
+router.post("/staff/:id/remove", ownerOnly, staffHandle((req) => staff.remove(currentVendor(req), req, req.params.id)));
 
 export default router;
