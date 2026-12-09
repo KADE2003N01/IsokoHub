@@ -10,6 +10,7 @@ import api, { errMsg } from "../composables/useApi.js";
 import Logo from "../components/ui/Logo.vue";
 import ThemeToggle from "../components/ui/ThemeToggle.vue";
 import { Menu as MenuIcon, X, ExternalLink, LogOut } from "lucide-vue-next";
+import { migrateKey } from "../lib/storage.js";
 
 const auth = useAuthStore();
 const shop = useShopStore();
@@ -21,10 +22,11 @@ const drawer = ref(false);
 const toggling = ref(false);
 const unreplied = ref(0);
 let lastCount = null;
-const sound = ref(localStorage.getItem("cb-chime") !== "off");
+migrateKey("isoko-chime"); // moves an existing cb-chime setting across once
+const sound = ref((localStorage.getItem("isoko-chime") ?? localStorage.getItem("cb-chime")) !== "off");
 watch(sound, (v) => {
   try {
-    localStorage.setItem("cb-chime", v ? "on" : "off");
+    localStorage.setItem("isoko-chime", v ? "on" : "off");
   } catch {
     /* ignore */
   }
@@ -54,7 +56,7 @@ watch(() => route.fullPath, () => (drawer.value = false));
 const nav = computed(() => [
   { to: "/vendor", label: "Overview", exact: true },
   { to: "/vendor/orders", label: "Orders", badge: shop.newOrders, hot: true },
-  { to: "/vendor/menu", label: "Menu" },
+  { to: "/vendor/menu", label: "Items" },
   { to: "/vendor/reviews", label: "Reviews", badge: unreplied.value },
   { to: "/vendor/promotions", label: "Promotions" },
   { to: "/vendor/settings", label: "Shop settings" },
@@ -95,7 +97,7 @@ async function toggleOpen() {
   toggling.value = true;
   try {
     const v = await shop.toggleOpen();
-    toast.success(v.is_open ? "You're accepting orders" : "Orders paused. Customers can still browse your menu.");
+    toast.success(v.is_open ? "You're accepting orders" : "Orders paused. Customers can still browse your items.");
   } catch (e) {
     toast.error(errMsg(e));
   } finally {
@@ -144,7 +146,7 @@ function logout() {
 
       <div class="mx-3 rounded-lg border border-side-line bg-side-panel p-3">
         <p class="truncate text-sm font-semibold">{{ shop.profile?.shop_name }}</p>
-        <p class="truncate text-xs text-side-ink/75">{{ shop.profile?.cuisine || "Food vendor" }} · {{ shop.profile?.opens_at }}–{{ shop.profile?.closes_at }}</p>
+        <p class="truncate text-xs text-side-ink/75">{{ shop.profile?.cuisine || "Shop" }} · {{ shop.profile?.opens_at }}–{{ shop.profile?.closes_at }}</p>
         <button
           class="mt-3 flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm font-semibold transition"
           :class="shop.profile?.is_open ? 'bg-forest-2 text-white hover:bg-forest' : 'bg-side-line text-side-ink hover:bg-white/10'"

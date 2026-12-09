@@ -12,40 +12,40 @@ onMounted(async () => {
 });
 
 const workflow = [
-  ["Vendor", "adds meals, prices and what's available today."],
-  ["Student", "browses menus and compares prices across campus."],
-  ["Student", "chooses quantities and a pickup time, then submits the order."],
+  ["Vendor", "adds items, prices and what's available today."],
+  ["Customer", "browses shops and compares prices across vendors."],
+  ["Customer", "chooses quantities and a pickup time, then submits the order."],
   ["Vendor", "sees the order straight away and updates its status."],
-  ["Student", "collects the meal; the vendor marks it completed."],
+  ["Customer", "collects the order; the vendor marks it completed."],
 ];
 
 const decisions = [
   {
-    need: "Students have a few minutes between lectures.",
-    built: "Ordering takes three steps: pick a shop, add food, choose a time. The basket remembers itself if you get interrupted.",
+    need: "Customers are busy and want to order quickly.",
+    built: "Ordering takes three steps: pick a shop, add items, choose a time. The basket remembers itself if you get interrupted.",
   },
   {
-    need: "Prices are hard to find before you get to a stall.",
-    built: "Every menu is public without an account, and Compare dishes puts the same meal from different shops side by side.",
+    need: "Prices are hard to find before you get to a shop.",
+    built: "Every shop's items are public without an account, and Compare puts the same item from different shops side by side.",
   },
   {
-    need: "Students need to know when to walk over.",
+    need: "Customers need to know when to come and collect.",
     built: "Each status says what happens next in plain words, the page updates itself, and a pickup code replaces names shouted across a queue.",
   },
   {
-    need: "Small vendors are busy cooking, not looking at screens.",
+    need: "Small vendors are busy serving, not looking at screens.",
     built: "New orders get a badge, a count in the browser tab, and an optional chime. One button moves an order to the next step.",
   },
   {
-    need: "Lunch rush crowds the counter.",
+    need: "Busy hours crowd the shop.",
     built: "Pickup is booked in 10-minute slots with a cap the vendor sets, and vendors can pause orders with one switch.",
   },
   {
-    need: "Menus go out of date.",
-    built: "Vendors mark a dish sold out in one tap; students can't order it, and the menu still shows it so nobody wonders where it went.",
+    need: "Listings go out of date.",
+    built: "Vendors mark an item sold out in one tap; customers can't order it, and the shop still shows it so nobody wonders where it went.",
   },
   {
-    need: "Many students use phones with small screens.",
+    need: "Many customers use phones with small screens.",
     built: "Every page is designed for a 375px phone first, buttons are at least 44px tall, text meets WCAG AA contrast, and motion is reduced if your phone asks for it.",
   },
 ];
@@ -55,11 +55,11 @@ const fmtSecs = (s) => (s == null ? "—" : s < 60 ? `${s} s` : `${Math.floor(s 
 
 <template>
   <div class="mx-auto max-w-4xl px-4 py-12 sm:px-6">
-    <p class="eyebrow">About the project</p>
-    <h1 class="display mt-2 text-[2.4rem] font-semibold leading-tight sm:text-5xl">Pre-ordering built around how students and vendors actually work</h1>
+    <p class="eyebrow">About IsokoHub</p>
+    <h1 class="display mt-2 text-[2.4rem] font-semibold leading-tight sm:text-5xl">A marketplace built around how customers and vendors actually work</h1>
     <p class="mt-5 max-w-2xl text-lg leading-relaxed text-ink-2">
-      CampusBite connects students at UR-CST with food shops in and around campus. Students view menus, compare prices and pre-order for a pickup time.
-      Vendors publish meals and manage orders from a simple dashboard. Version 1 is pickup only.
+      IsokoHub connects customers with local shops and businesses. Customers browse what shops sell, compare prices and order ahead for a pickup time.
+      Vendors publish their items and manage orders from a simple dashboard. Version 1 is pickup only.
     </p>
 
     <section id="how-it-works" class="mt-14">
@@ -76,7 +76,7 @@ const fmtSecs = (s) => (s == null ? "—" : s < 60 ? `${s} s` : `${Math.floor(s 
     <section class="mt-14">
       <h2 class="display text-2xl font-semibold">Human-centred design</h2>
       <p class="mt-2 max-w-2xl text-ink-2">
-        We start from the people using it: a student with ten minutes between classes, and a vendor with both hands busy at a charcoal grill.
+        We start from the people using it: a customer with little time to spare, and a vendor with both hands busy serving people at the counter.
         Each feature answers a specific need.
       </p>
       <div class="mt-6 overflow-hidden rounded-xl border border-line">
@@ -93,8 +93,8 @@ const fmtSecs = (s) => (s == null ? "—" : s < 60 ? `${s} s` : `${Math.floor(s 
     <section class="mt-14">
       <h2 class="display text-2xl font-semibold">How we evaluate it</h2>
       <p class="mt-2 max-w-2xl text-ink-2">
-        The proposal asks whether people can order without help, how long ordering takes, and how easy they find it.
-        After each order, students get one optional question. The numbers below are live and anonymous.
+        We track whether people can order without help, how long ordering takes, and how easy they find it.
+        After each order, customers get one optional question. The numbers below are live and anonymous.
       </p>
       <div v-if="m" class="mt-6 grid gap-3 sm:grid-cols-3">
         <div class="card p-5">
@@ -123,7 +123,7 @@ const fmtSecs = (s) => (s == null ? "—" : s < 60 ? `${s} s` : `${Math.floor(s 
           <li>We ask only for your name, email and password. A phone number is optional.</li>
           <li>Vendors see your name and number only while your order is in progress.</li>
           <li>Reviews show your first name and initial, never your email.</li>
-          <li>Only a shop's owner can change its menu or orders.</li>
+          <li>Only a shop's owner can change its items or orders.</li>
         </ul>
       </div>
       <div>
@@ -131,14 +131,11 @@ const fmtSecs = (s) => (s == null ? "—" : s < 60 ? `${s} s` : `${Math.floor(s 
         <ul class="mt-4 list-disc space-y-2 pl-5 text-ink-2">
           <li>Delivery and driver tracking</li>
           <li>Advanced demand prediction</li>
-          <li>Multiple campuses</li>
+          <li>Nationwide coverage</li>
         </ul>
         <p class="mt-3 text-sm text-muted">Mobile money is simulated in this prototype.</p>
       </div>
     </section>
 
-    <p class="mt-16 border-t border-line pt-6 text-sm text-muted">
-      University of Rwanda, UR-CST · Year 3 Computer Science · E-commerce project, Group 5
-    </p>
   </div>
 </template>

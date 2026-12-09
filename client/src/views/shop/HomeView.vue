@@ -31,7 +31,7 @@ const sort = ref("recommended");
 const greeting = computed(() => {
   const h = new Date().getHours();
   const part = h < 11 ? "Morning" : h < 17 ? "Afternoon" : "Evening";
-  return auth.isStudent ? `${part}, ${auth.firstName}.` : null;
+  return auth.isCustomer ? `${part}, ${auth.firstName}.` : null;
 });
 
 const meal = computed(() => {
@@ -63,7 +63,7 @@ function search() {
 }
 
 useLive(["order.updated"], async () => {
-  if (!auth.isStudent) return;
+  if (!auth.isCustomer) return;
   try {
     active.value = (await api.get("/orders", { params: { scope: "active" } })).data;
   } catch {
@@ -76,7 +76,7 @@ onMounted(async () => {
     const [v, p] = await Promise.all([api.get("/vendors"), api.get("/menu/popular")]);
     vendors.value = v.data.vendors;
     popular.value = p.data.items;
-    if (auth.isStudent) active.value = (await api.get("/orders", { params: { scope: "active" } })).data;
+    if (auth.isCustomer) active.value = (await api.get("/orders", { params: { scope: "active" } })).data;
   } catch (e) {
     error.value = errMsg(e);
   } finally {
@@ -110,12 +110,12 @@ onMounted(async () => {
       <div class="grid items-end gap-10 lg:grid-cols-[1.15fr_1fr]">
         <div>
           <p v-if="greeting" class="text-sm font-semibold text-chili">{{ greeting }}</p>
-          <p v-else class="eyebrow">UR-CST campus, Nyarugenge</p>
+          <p v-else class="eyebrow">Local shops, one marketplace</p>
           <h1 class="display mt-3 text-[2.6rem] font-semibold leading-[1.02] sm:text-[3.6rem]">
             {{ meal }}, ready<br />when you walk up.
           </h1>
           <p class="mt-5 max-w-md text-[1.05rem] leading-relaxed text-ink-2">
-            Order from the stalls and cafés around campus, pay with MoMo, and pick it up without queueing between lectures.
+            Order from local shops and businesses, pay with MoMo, and pick it up without waiting in line.
           </p>
           <form class="mt-7 flex max-w-lg gap-2" @submit.prevent="search">
             <div class="relative flex-1">
@@ -161,7 +161,7 @@ onMounted(async () => {
       <div class="mx-auto max-w-6xl px-4 sm:px-6">
         <div class="flex items-end justify-between">
           <div>
-            <h2 class="display text-2xl font-semibold">What campus is eating</h2>
+            <h2 class="display text-2xl font-semibold">Popular right now</h2>
             <p class="text-sm text-muted">Most ordered in the last two weeks</p>
           </div>
           <RouterLink to="/search" class="link hidden text-sm sm:inline">Compare all dishes</RouterLink>
@@ -188,7 +188,7 @@ onMounted(async () => {
     <section id="shops" class="mx-auto max-w-6xl px-4 pt-12 sm:px-6">
       <div class="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 class="display text-[1.9rem] font-semibold">Shops in and around campus</h2>
+          <h2 class="display text-[1.9rem] font-semibold">Shops near you</h2>
           <p v-if="!loading" class="text-sm text-muted">{{ shown.length }} {{ shown.length === 1 ? "place" : "places" }}<template v-if="cuisine"> serving {{ cuisine.toLowerCase() }}</template></p>
         </div>
         <label class="flex items-center gap-2 text-sm text-ink-2">
@@ -229,10 +229,10 @@ onMounted(async () => {
     <section v-if="!auth.isAuthenticated" id="sell" class="mx-auto mt-20 max-w-6xl px-4 sm:px-6">
       <div class="grid overflow-hidden rounded-xl bg-ink text-paper md:grid-cols-2">
         <div class="p-8 sm:p-10">
-          <p class="eyebrow text-paper/60">For stall owners</p>
-          <h2 class="display mt-3 text-3xl font-semibold leading-tight">Run a kiosk or café in and around campus?</h2>
-          <p class="mt-3 max-w-md text-paper/75">Get orders before the lunch rush, see what sells, and stop losing customers to the queue. Free while we're in pilot.</p>
-          <RouterLink :to="{ name: 'register', query: { as: 'vendor' } }" class="btn btn-lg mt-6 bg-paper text-ink hover:bg-white">List your stall</RouterLink>
+          <p class="eyebrow text-paper/60">For business owners</p>
+          <h2 class="display mt-3 text-3xl font-semibold leading-tight">Run a shop or business?</h2>
+          <p class="mt-3 max-w-md text-paper/75">Get orders before the busy hours, see what sells, and stop losing customers to the queue. Free while we're in pilot.</p>
+          <RouterLink :to="{ name: 'register', query: { as: 'vendor' } }" class="btn btn-lg mt-6 bg-paper text-ink hover:bg-white">List your shop</RouterLink>
         </div>
         <img src="https://images.unsplash.com/photo-1517433670267-08bbd4be890f?w=1000&q=70&auto=format&fit=crop" alt="Bakery counter" class="h-56 w-full object-cover md:h-full" />
       </div>

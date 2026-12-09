@@ -8,12 +8,12 @@ const routes = [
   { path: "/", name: "home", component: HomeView, meta: { customer: true } },
   { path: "/search", name: "search", component: () => import("../views/shop/SearchView.vue"), meta: { customer: true } },
   { path: "/shops/:id", name: "shop", component: () => import("../views/shop/ShopView.vue"), meta: { customer: true } },
-  { path: "/checkout", name: "checkout", component: () => import("../views/shop/CheckoutView.vue"), meta: { auth: true, role: "STUDENT" } },
-  { path: "/orders", name: "orders", component: () => import("../views/shop/OrdersView.vue"), meta: { auth: true, role: "STUDENT" } },
-  { path: "/orders/:id", name: "order", component: () => import("../views/shop/OrderView.vue"), meta: { auth: true, role: "STUDENT" } },
+  { path: "/checkout", name: "checkout", component: () => import("../views/shop/CheckoutView.vue"), meta: { auth: true, role: "CUSTOMER" } },
+  { path: "/orders", name: "orders", component: () => import("../views/shop/OrdersView.vue"), meta: { auth: true, role: "CUSTOMER" } },
+  { path: "/orders/:id", name: "order", component: () => import("../views/shop/OrderView.vue"), meta: { auth: true, role: "CUSTOMER" } },
   { path: "/about", name: "about", component: () => import("../views/shop/AboutView.vue"), meta: { customer: true, title: "About" } },
-  { path: "/saved", name: "saved", component: () => import("../views/shop/SavedView.vue"), meta: { auth: true, role: "STUDENT" } },
-  { path: "/account", name: "account", component: () => import("../views/shop/AccountView.vue"), meta: { auth: true, role: "STUDENT" } },
+  { path: "/saved", name: "saved", component: () => import("../views/shop/SavedView.vue"), meta: { auth: true, role: "CUSTOMER" } },
+  { path: "/account", name: "account", component: () => import("../views/shop/AccountView.vue"), meta: { auth: true, role: "CUSTOMER" } },
 
   // ── Auth ──
   { path: "/login", name: "login", component: () => import("../views/auth/LoginView.vue"), meta: { guest: true, layout: "bare" } },
@@ -34,7 +34,7 @@ const routes = [
     children: [
       { path: "", name: "vendor-home", component: () => import("../views/vendor/OverviewView.vue"), meta: { title: "Overview" } },
       { path: "orders", name: "vendor-orders", component: () => import("../views/vendor/OrdersView.vue"), meta: { title: "Orders" } },
-      { path: "menu", name: "vendor-menu", component: () => import("../views/vendor/MenuView.vue"), meta: { title: "Menu" } },
+      { path: "menu", name: "vendor-menu", component: () => import("../views/vendor/MenuView.vue"), meta: { title: "Items" } },
       { path: "reviews", name: "vendor-reviews", component: () => import("../views/vendor/ReviewsView.vue"), meta: { title: "Reviews" } },
       { path: "promotions", name: "vendor-promos", component: () => import("../views/vendor/PromosView.vue"), meta: { title: "Promotions" } },
       { path: "settings", name: "vendor-settings", component: () => import("../views/vendor/SettingsView.vue"), meta: { title: "Shop settings" } },
@@ -90,7 +90,7 @@ router.beforeEach(async (to) => {
 
 router.afterEach((to) => {
   const t = to.meta.title;
-  document.title = t ? `${t} · IsokoHub` : "IsokoHub · Order ahead";
+  document.title = t ? `${t} · IsokoHub` : "IsokoHub · Local marketplace";
 });
 
 export default router;

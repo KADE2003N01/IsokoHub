@@ -69,7 +69,7 @@ async function toggle(item) {
   try {
     const { data } = await api.patch(`/vendor/menu/${item.id}/availability`);
     item.is_available = data.item.is_available;
-    item.is_available ? toast.success(`Students can order ${item.name} again.`, "Back on the menu") : toast.warning(`${item.name} can't be ordered until you switch it back on.`, "Marked sold out");
+    item.is_available ? toast.success(`Customers can order ${item.name} again.`, "Available again") : toast.warning(`${item.name} can't be ordered until you switch it back on.`, "Marked sold out");
   } catch (e) {
     toast.error(errMsg(e));
   } finally {
@@ -99,7 +99,7 @@ async function confirmRemove() {
     </Teleport>
 
     <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
-      <input v-model="search" type="search" class="field sm:max-w-xs" placeholder="Search your menu" />
+      <input v-model="search" type="search" class="field sm:max-w-xs" placeholder="Search your items" />
       <p class="text-sm text-muted">
         <span class="num font-semibold text-ink">{{ items.length }}</span> items
         <template v-if="soldOut"> · <span class="num font-semibold text-danger">{{ soldOut }}</span> sold out</template>
@@ -113,10 +113,10 @@ async function confirmRemove() {
     <div v-if="loading" class="space-y-2">
       <div v-for="i in 5" :key="i" class="skeleton h-20" />
     </div>
-    <EmptyState v-else-if="!items.length" title="Your menu is empty" body="Add the dishes you sell, with prices and a photo. Students can order as soon as you're open.">
+    <EmptyState v-else-if="!items.length" title="You have no items yet" body="Add what you sell, with prices and a photo. Customers can order as soon as you're open.">
       <button class="btn btn-primary" @click="openNew">Add your first item</button>
     </EmptyState>
-    <EmptyState v-else-if="!filtered.length" title="No matches" body="Nothing on your menu matches that search." />
+    <EmptyState v-else-if="!filtered.length" title="No matches" body="None of your items match that search." />
 
     <div v-else class="space-y-6">
       <section v-for="[name, list] in groups" :key="name">
@@ -163,7 +163,7 @@ async function confirmRemove() {
     <ConfirmDialog
       :open="!!removing"
       :title="`Remove ${removing?.name || ''}?`"
-      body="It disappears from your menu straight away. Past orders that included it are kept."
+      body="It disappears from your shop straight away. Past orders that included it are kept."
       confirm-label="Remove item"
       danger
       :busy="removeBusy"

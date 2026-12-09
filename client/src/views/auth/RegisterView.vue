@@ -13,7 +13,7 @@ const auth = useAuthStore();
 const router = useRouter();
 const route = useRoute();
 
-const role = ref(route.query.as === "vendor" ? "VENDOR" : "STUDENT");
+const role = ref(route.query.as === "vendor" ? "VENDOR" : "CUSTOMER");
 const emptyForm = () => ({ name: "", email: String(route.query.email || ""), phone: "", password: "" });
 const form = ref(emptyForm());
 const error = ref("");
@@ -69,14 +69,12 @@ async function submit() {
 <template>
   <AuthShell
     :image="role === 'VENDOR' ? 'https://images.unsplash.com/photo-1517433670267-08bbd4be890f?w=1400&q=72&auto=format&fit=crop' : 'https://images.unsplash.com/photo-1601050690597-df0568f70950?w=1400&q=72&auto=format&fit=crop'"
-    :quote="role === 'VENDOR' ? 'Half my lunch orders come in before 11 now. I cook to the list instead of guessing.' : 'Cheaper than I expected, and I stopped missing the start of afternoon labs.'"
-    :who="role === 'VENDOR' ? 'Diane U., Sweet Tooth Bakery' : 'Kevin N., Civil Engineering, Year 2'"
   >
     <h1 class="display text-[2.1rem] font-semibold">Create your account</h1>
 
     <div class="mt-6 grid grid-cols-2 rounded-lg border border-line-2 p-1 text-sm" role="radiogroup">
-      <button type="button" class="rounded-md py-2 font-semibold transition" :class="role === 'STUDENT' ? 'bg-ink text-paper' : 'text-ink-2'" @click="role = 'STUDENT'">I'm ordering food</button>
-      <button type="button" class="rounded-md py-2 font-semibold transition" :class="role === 'VENDOR' ? 'bg-ink text-paper' : 'text-ink-2'" @click="role = 'VENDOR'">I run a food stall</button>
+      <button type="button" class="rounded-md py-2 font-semibold transition" :class="role === 'CUSTOMER' ? 'bg-ink text-paper' : 'text-ink-2'" @click="role = 'CUSTOMER'">I want to shop</button>
+      <button type="button" class="rounded-md py-2 font-semibold transition" :class="role === 'VENDOR' ? 'bg-ink text-paper' : 'text-ink-2'" @click="role = 'VENDOR'">I want to sell</button>
     </div>
 
     <div class="mt-6">
@@ -97,7 +95,7 @@ async function submit() {
         <input id="r-email" v-model="form.email" type="email" class="field" autocomplete="email" inputmode="email" placeholder="e.g. aline.uwase@example.com" required />
       </div>
       <div>
-        <label class="label" for="r-phone">Mobile number <span class="font-normal text-muted">(optional, used for MoMo and if the vendor needs to reach you)</span></label>
+        <label class="label" for="r-phone">Mobile number <span class="font-normal text-muted">(optional, used for MoMo and if the shop needs to reach you)</span></label>
         <input id="r-phone" v-model="form.phone" class="field num" inputmode="tel" autocomplete="tel-national" placeholder="e.g. 0788 123 456" />
       </div>
       <div>

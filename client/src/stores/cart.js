@@ -1,11 +1,14 @@
 import { defineStore } from "pinia";
 import { ref, computed, watch } from "vue";
+import { LEGACY_KEYS, migrateKey } from "../lib/storage.js";
 
-const KEY = "cb-cart-v2";
+const KEY = "isoko-cart-v2";
+migrateKey(KEY); // moves an existing cb-cart-v2 basket across once
 
 function load() {
   try {
-    return JSON.parse(localStorage.getItem(KEY)) || null;
+    // Falls back to the old key if the migration couldn't write (e.g. storage full).
+    return JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(LEGACY_KEYS[KEY])) || null;
   } catch {
     return null;
   }

@@ -15,9 +15,9 @@ const toast = useToast();
 let offLive = null;
 onMounted(() => {
   offLive = on("order.updated", (o) => {
-    if (!auth.isStudent) return;
+    if (!auth.isCustomer) return;
     if (o.status === "READY") {
-      toast.success(`Order ${o.code} is waiting at the counter. Show your pickup code.`, "Ready for pickup", { duration: 10000 });
+      toast.success(`Order ${o.code} is ready to collect. Show your pickup code at the shop.`, "Ready for pickup", { duration: 10000 });
       try {
         navigator.vibrate?.([200, 100, 200]);
       } catch {
@@ -60,7 +60,7 @@ function logout() {
 
 const links = [
   { to: "/", label: "Shops", exact: true },
-  { to: "/search", label: "Compare dishes" },
+  { to: "/search", label: "Search" },
   { to: "/about", label: "How it works" },
 ];
 const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l.to));
@@ -86,11 +86,11 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
 
         <form class="relative ml-auto hidden w-64 xl:block" @submit.prevent="search">
           <svg class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
-          <input v-model="q" class="field h-9 pl-9 text-sm" placeholder="Search dishes, e.g. chapati" aria-label="Search dishes" />
+          <input v-model="q" class="field h-9 pl-9 text-sm" placeholder="Search items" aria-label="Search items" />
         </form>
 
         <div class="ml-auto flex items-center gap-1 xl:ml-0">
-          <template v-if="auth.isStudent">
+          <template v-if="auth.isCustomer">
             <RouterLink to="/orders" class="btn btn-ghost btn-sm hidden sm:inline-flex">Orders</RouterLink>
             <RouterLink to="/saved" class="btn btn-ghost btn-sm hidden sm:inline-flex">Saved</RouterLink>
           </template>
@@ -138,10 +138,10 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
 
       <!-- Scrolls on its own so every item is reachable on short screens; the header itself doesn't scroll. -->
       <div v-if="menuOpen" class="max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-t border-line bg-paper px-4 pb-4 pt-3 sm:hidden">
-        <form class="mb-3" @submit.prevent="search"><input v-model="q" class="field" placeholder="Search dishes" /></form>
+        <form class="mb-3" @submit.prevent="search"><input v-model="q" class="field" placeholder="Search items" aria-label="Search items" /></form>
         <nav class="flex flex-col text-[0.95rem]">
           <RouterLink v-for="l in links" :key="l.to" :to="l.to" class="py-2.5 font-medium">{{ l.label }}</RouterLink>
-          <template v-if="auth.isStudent">
+          <template v-if="auth.isCustomer">
             <RouterLink to="/orders" class="py-2.5 font-medium">My orders</RouterLink>
             <RouterLink to="/saved" class="py-2.5 font-medium">Saved shops</RouterLink>
             <RouterLink to="/account" class="py-2.5 font-medium">Account</RouterLink>

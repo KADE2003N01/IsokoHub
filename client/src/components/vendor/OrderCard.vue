@@ -36,8 +36,8 @@ const paid = computed(() => props.order.payment_status === "PAID");
     <header class="flex items-start justify-between gap-2">
       <div class="min-w-0">
         <p class="font-mono text-[0.8rem] font-semibold tracking-wide">{{ order.code }}</p>
-        <p class="truncate font-medium">{{ order.student?.name }}</p>
-        <a v-if="order.student?.phone" :href="`tel:${order.student.phone}`" class="num text-xs text-muted hover:text-ink">{{ order.student.phone }}</a>
+        <p class="truncate font-medium">{{ order.customer?.name }}</p>
+        <a v-if="order.customer?.phone" :href="`tel:${order.customer.phone}`" class="num text-xs text-muted hover:text-ink">{{ order.customer.phone }}</a>
       </div>
       <div class="shrink-0 text-right">
         <p class="num font-semibold">{{ clock(order.pickup_time) }}</p>

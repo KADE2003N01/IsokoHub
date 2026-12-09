@@ -50,7 +50,7 @@ async function submit() {
     if (comment.value.trim()) fd.append("comment", comment.value.trim());
     files.value.forEach((f) => fd.append("photos", f.file));
     const { data } = await api.post(`/orders/${props.order.id}/review`, fd);
-    toast.success("Other students can now see it on the shop page.", "Review posted");
+    toast.success("Other customers can now see it on the shop page.", "Review posted");
     emit("done", data);
   } catch (e) {
     toast.error(errMsg(e));
@@ -71,7 +71,7 @@ async function submit() {
     <textarea id="rv-comment" v-model="comment" rows="4" maxlength="1000" class="field" placeholder="Taste, portion, was it ready on time…" />
     <p class="hint text-right">{{ comment.length }}/1000</p>
 
-    <p class="label mt-3">Photos <span class="font-normal text-muted">(up to 4, helps other students a lot)</span></p>
+    <p class="label mt-3">Photos <span class="font-normal text-muted">(up to 4, helps other customers a lot)</span></p>
     <div class="flex flex-wrap gap-2">
       <div v-for="(f, i) in files" :key="f.url" class="relative h-20 w-20 overflow-hidden rounded-md">
         <img :src="f.url" class="h-full w-full object-cover" alt="" />

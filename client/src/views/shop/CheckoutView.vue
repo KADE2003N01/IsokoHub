@@ -49,7 +49,7 @@ onMounted(async () => {
     const issues = [];
     for (const line of cart.items) {
       const live = byId.get(line.menu_item_id);
-      if (!live) issues.push(`${line.name} is no longer on the menu`);
+      if (!live) issues.push(`${line.name} is no longer available`);
       else if (!live.is_available) issues.push(`${line.name} is sold out`);
       else if (live.price !== line.price) {
         line.price = live.price;
@@ -146,7 +146,7 @@ async function place() {
               <h2 class="display text-xl font-semibold"><span class="mr-2 font-mono text-sm text-muted">01</span>Pickup time</h2>
               <span v-if="vendor" class="text-xs text-muted">{{ vendor.location }}</span>
             </div>
-            <p class="mt-1 text-sm text-muted">The kitchen needs about {{ cart.vendor.prep_minutes }} minutes. Your order page will show when it's ready.</p>
+            <p class="mt-1 text-sm text-muted">The shop needs about {{ cart.vendor.prep_minutes }} minutes to prepare your order. Your order page will show when it's ready.</p>
             <div class="mt-4"><PickupSlots ref="slotsRef" v-model="pickup" :vendor="vendor || cart.vendor" /></div>
           </section>
 
@@ -175,7 +175,7 @@ async function place() {
           </section>
 
           <section class="card p-5 sm:p-6">
-            <h2 class="display text-xl font-semibold"><span class="mr-2 font-mono text-sm text-muted">03</span>Note for the kitchen</h2>
+            <h2 class="display text-xl font-semibold"><span class="mr-2 font-mono text-sm text-muted">03</span>Note for the shop</h2>
             <textarea v-model="note" rows="2" maxlength="300" class="field mt-4" placeholder="Optional, e.g. no onions, extra pili-pili" />
           </section>
         </div>
@@ -222,7 +222,7 @@ async function place() {
             <button class="btn btn-hot btn-lg mt-5 w-full" :disabled="!canPlace" @click="place">
               {{ placing ? "Placing order…" : method === "CASH" ? "Place order" : `Place order · pay ${rwf(total)}` }}
             </button>
-            <p class="mt-2 text-center text-xs text-muted">You can cancel for free until the kitchen accepts.</p>
+            <p class="mt-2 text-center text-xs text-muted">You can cancel for free until the shop accepts.</p>
           </div>
         </aside>
       </div>

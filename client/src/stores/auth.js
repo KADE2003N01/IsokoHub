@@ -14,7 +14,7 @@ export const useAuthStore = defineStore("auth", () => {
 
   const isAuthenticated = computed(() => !!token.value && !!user.value);
   const isVendor = computed(() => user.value?.role === "VENDOR");
-  const isStudent = computed(() => user.value?.role === "STUDENT");
+  const isCustomer = computed(() => user.value?.role === "CUSTOMER");
   const firstName = computed(() => user.value?.name?.split(" ")[0] || "");
 
   function setSession(data) {
@@ -86,7 +86,7 @@ export const useAuthStore = defineStore("auth", () => {
   }
 
   /** Full-page navigation to the API, which redirects to Google. */
-  function startGoogleSignIn({ role = "STUDENT", redirect = "" } = {}) {
+  function startGoogleSignIn({ role = "CUSTOMER", redirect = "" } = {}) {
     const params = new URLSearchParams({ role, redirect });
     window.location.assign(`${API_BASE_URL}/auth/google?${params}`);
   }
@@ -130,7 +130,7 @@ export const useAuthStore = defineStore("auth", () => {
   }
 
   return {
-    user, token, googleEnabled, isAuthenticated, isVendor, isStudent, firstName,
+    user, token, googleEnabled, isAuthenticated, isVendor, isCustomer, firstName,
     register, login, logout, verifyEmail, resendVerification, forgotPassword, verifyResetCode, resetPassword,
     loadProviders, startGoogleSignIn, acceptGoogleToken, fetchMe, updateMe, changePassword, logoutEverywhere,
   };

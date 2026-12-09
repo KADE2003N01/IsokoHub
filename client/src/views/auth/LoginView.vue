@@ -60,11 +60,7 @@ async function submit() {
 </script>
 
 <template>
-  <AuthShell
-    image="https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=1400&q=72&auto=format&fit=crop"
-    quote="I order the brochettes during my 10 o'clock and they're waiting for me at 11. Game changer during exams."
-    who="Grace I., Computer Engineering, Year 3"
-  >
+  <AuthShell image="https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=1400&q=72&auto=format&fit=crop">
     <h1 class="display text-[2.1rem] font-semibold">Welcome back</h1>
     <p class="mt-1 text-sm text-muted">Log in to order, or to run your shop.</p>
 
@@ -96,15 +92,15 @@ async function submit() {
     <p class="mt-6 text-sm text-ink-2">New here? <RouterLink :to="{ name: 'register', query: route.query }" class="link">Create an account</RouterLink></p>
 
     <section class="mt-8 border-t border-line pt-5 text-xs leading-relaxed text-muted" aria-labelledby="disclaimer-title">
-      <h2 id="disclaimer-title" class="eyebrow mb-2">Please note</h2>
+      <h2 id="disclaimer-title" class="eyebrow mb-2">Development preview</h2>
       <ul class="space-y-1.5">
-        <li><strong class="font-semibold text-ink-2">Academic prototype.</strong> Built by Group 5, Year 3 Computer Science, UR-CST, for an e-commerce course. It is not a commercial or official University of Rwanda service.</li>
+        <li><strong class="font-semibold text-ink-2">Still being built.</strong> IsokoHub is a development preview. Features, shops and data may change or be reset.</li>
         <li>
-          <strong class="font-semibold text-ink-2">Photos.</strong> Food and venue photos come from
+          <strong class="font-semibold text-ink-2">Photos.</strong> Illustrative photos on these pages come from
           <a href="https://unsplash.com" target="_blank" rel="noopener noreferrer" class="underline underline-offset-2 hover:text-ink">Unsplash</a>
           and are used under the
           <a href="https://unsplash.com/license" target="_blank" rel="noopener noreferrer" class="underline underline-offset-2 hover:text-ink">Unsplash License</a>.
-          They illustrate dishes and are not photos of the listed vendors' food.
+          They are not photos of listed shops or their products.
         </li>
         <li><strong class="font-semibold text-ink-2">Sample data.</strong> Shops, people, reviews and orders are fictional demo data. Any resemblance to real people is coincidental.</li>
         <li><strong class="font-semibold text-ink-2">No real payments.</strong> MTN MoMo and Airtel Money are simulated and no money is charged. Those names belong to their owners.</li>

@@ -104,11 +104,11 @@ onMounted(async () => {
 
 <template>
   <div class="mx-auto max-w-6xl px-4 py-10 sm:px-6">
-    <h1 class="display text-[2.2rem] font-semibold">Compare dishes across campus</h1>
-    <p class="mt-1 text-ink-2">Same craving, different prices. Find who does it cheapest, fastest or best.</p>
+    <h1 class="display text-[2.2rem] font-semibold">Search items</h1>
+    <p class="mt-1 text-ink-2">Compare the same item across shops by price, rating and ready time.</p>
 
     <form class="mt-6 flex flex-col gap-2 sm:flex-row" @submit.prevent="submit">
-      <input v-model="q" class="field h-11 flex-1" placeholder="What are you hungry for?" aria-label="Dish name" autofocus />
+      <input v-model="q" class="field h-11 flex-1" placeholder="What are you looking for?" aria-label="Item name" autofocus />
       <select v-model.number="maxPrice" class="field h-11 sm:w-44" aria-label="Maximum price">
         <option :value="0">Any price</option>
         <option :value="1000">Under 1,000 RWF</option>
@@ -135,7 +135,7 @@ onMounted(async () => {
 
     <div v-if="searched && results.length" class="mt-8 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
       <p class="text-sm text-ink-2">
-        <strong>{{ results.length }}</strong> dishes
+        <strong>{{ results.length }}</strong> {{ results.length === 1 ? "item" : "items" }}
         <template v-if="results.length > 1"> · <span class="num">{{ rwf(cheapest) }}</span> to <span class="num">{{ rwf(priciest) }}</span></template>
       </p>
       <div class="flex items-center gap-3 text-sm">
@@ -143,7 +143,7 @@ onMounted(async () => {
         <select v-model="sort" class="field h-9 w-auto text-sm" aria-label="Sort">
           <option value="price">Cheapest first</option>
           <option value="rating">Best rated shop</option>
-          <option value="fast">Fastest kitchen</option>
+          <option value="fast">Quickest ready time</option>
         </select>
       </div>
     </div>
@@ -174,8 +174,8 @@ onMounted(async () => {
     </ul>
 
     <div v-else-if="searched" class="mt-10 text-center">
-      <p class="display text-2xl font-semibold">No shops in and around campus sell "{{ q || category }}" yet</p>
-      <p class="mt-1 text-sm text-muted">Try a broader word, like "rice" or "juice".</p>
+      <p class="display text-2xl font-semibold">No shops sell "{{ q || category }}" yet</p>
+      <p class="mt-1 text-sm text-muted">Try a broader or different word.</p>
     </div>
 
     <div v-else class="mt-10 grid gap-3 sm:grid-cols-3">

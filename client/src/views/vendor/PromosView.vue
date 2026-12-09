@@ -43,7 +43,7 @@ async function create() {
     });
     promos.value.unshift(data.promo);
     open.value = false;
-    toast.success(`Students can use ${data.promo.code} at checkout now.`, "Code created");
+    toast.success(`Customers can use ${data.promo.code} at checkout now.`, "Code created");
   } catch (e) {
     toast.error(errMsg(e));
   } finally {
@@ -56,7 +56,7 @@ async function toggle(p) {
   try {
     const { data } = await api.patch(`/vendor/promos/${p.id}`);
     p.is_active = data.promo.is_active;
-    p.is_active ? toast.success(`Students can use ${p.code} at checkout.`, "Code switched on") : toast.info(`${p.code} no longer works at checkout.`, "Code switched off");
+    p.is_active ? toast.success(`Customers can use ${p.code} at checkout.`, "Code switched on") : toast.info(`${p.code} no longer works at checkout.`, "Code switched off");
   } catch (e) {
     toast.error(errMsg(e));
   } finally {
@@ -80,12 +80,12 @@ const today = new Date().toISOString().slice(0, 10);
     </Teleport>
 
     <p class="mb-5 max-w-2xl text-sm text-ink-2">
-      Discount codes that students type at checkout. Use them for slow afternoons, new dishes, or to thank regulars.
+      Discount codes that customers type at checkout. Use them for quiet days, new items, or to thank regulars.
       Discounts come off the order total; you can switch a code off at any time.
     </p>
 
     <div v-if="loading" class="space-y-2"><div v-for="i in 3" :key="i" class="skeleton h-20" /></div>
-    <EmptyState v-else-if="!promos.length" title="No codes yet" body="Create a code like LUNCH10 and share it on your counter or WhatsApp status.">
+    <EmptyState v-else-if="!promos.length" title="No codes yet" body="Create a code like SAVE10 and share it in your shop or on your WhatsApp status.">
       <button class="btn btn-primary" @click="openNew">Create a code</button>
     </EmptyState>
 

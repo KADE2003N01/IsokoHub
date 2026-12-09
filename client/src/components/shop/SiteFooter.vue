@@ -9,7 +9,7 @@
 // - An item without `to` is a planned page: shown as greyed text marked "Soon",
 //   never as a link. Give it a `to` once the page exists.
 // - No newsletter form or social icons until a backend / official accounts exist.
-// - Categories come from the API (/menu/categories, most-used first).
+// - Categories come from the API (/menu/categories, most-used first); never hard-coded.
 import { ref, computed, onMounted } from "vue";
 import { RouterLink } from "vue-router";
 import api from "../../composables/useApi.js";
@@ -56,7 +56,7 @@ const sections = computed(() => {
       ? [
           { label: "Vendor dashboard", to: { name: "vendor-home" } },
           { label: "Incoming orders", to: { name: "vendor-orders" } },
-          { label: "Edit your menu", to: { name: "vendor-menu" } },
+          { label: "Manage your items", to: { name: "vendor-menu" } },
           soon("Vendor guidelines"),
           soon("Vendor support"),
         ]
@@ -72,7 +72,7 @@ const sections = computed(() => {
           soon("Vendor support"),
         ],
   };
-  // Customer pages need a student sign-in; the router sends visitors to log in first.
+  // Customer pages need a customer sign-in; the router sends visitors to log in first.
   const support = {
     title: "Customer support",
     items: [
@@ -109,7 +109,7 @@ const legal = [
           <!-- Not a link: "Explore marketplace" below already goes home. -->
           <Logo light />
           <p class="mt-3 text-[15px] font-semibold text-white">Everything you need, all in one marketplace.</p>
-          <p class="mt-1 max-w-xs leading-relaxed">Discover food and drinks from local shops and cafés, order ahead, and support the businesses around you.</p>
+          <p class="mt-1 max-w-xs leading-relaxed">Discover what local shops and businesses sell, order online, and support the businesses around you.</p>
           <div class="mt-4 flex flex-wrap gap-2">
             <RouterLink to="/" class="btn btn-sm bg-[#F4A340] font-semibold text-[#193B50] hover:bg-[#f7b660] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">Explore marketplace</RouterLink>
             <RouterLink
@@ -146,7 +146,7 @@ const legal = [
       <div class="mt-7 flex flex-col gap-2 border-t border-white/10 pt-4 lg:flex-row lg:items-center lg:gap-6">
         <p class="whitespace-nowrap text-sm font-semibold text-white">Shop with confidence</p>
         <ul class="flex flex-wrap gap-x-5 gap-y-1 text-xs">
-          <li class="flex items-center gap-1.5"><span class="text-[#F4A340]" aria-hidden="true">✓</span>Reviews only from customers who picked up an order</li>
+          <li class="flex items-center gap-1.5"><span class="text-[#F4A340]" aria-hidden="true">✓</span>Reviews only from customers who completed an order</li>
           <li class="flex items-center gap-1.5"><span class="text-[#F4A340]" aria-hidden="true">✓</span>Live order status</li>
           <li class="flex items-center gap-1.5"><span class="text-[#F4A340]" aria-hidden="true">✓</span>New accounts confirm their email</li>
         </ul>

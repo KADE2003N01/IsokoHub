@@ -16,7 +16,7 @@ watch(() => props.value, (v) => (on.value = v));
 
 async function toggle() {
   if (!auth.isAuthenticated) return router.push({ name: "login", query: { redirect: route.fullPath } });
-  if (!auth.isStudent) return;
+  if (!auth.isCustomer) return;
   const next = !on.value;
   on.value = next;
   try {

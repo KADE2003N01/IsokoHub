@@ -53,14 +53,14 @@ export function initials(name = "") {
     .join("");
 }
 
-// Status names follow the project brief (§2.4); `help` tells the student what happens next.
+// Status names follow the project brief (§2.4); `help` tells the customer what happens next.
 export const STATUS = {
-  SUBMITTED: { label: "Submitted", short: "New", tone: "honey", help: "Sent to the vendor. You can still cancel until they accept." },
-  ACCEPTED: { label: "Accepted", short: "Accepted", tone: "sky", help: "The vendor has your order and will start it soon." },
-  PREPARING: { label: "Preparing", short: "Preparing", tone: "plum", help: "Your food is being made now." },
-  READY: { label: "Ready for pickup", short: "Ready", tone: "forest", help: "Go to the counter and show your pickup code." },
-  COMPLETED: { label: "Completed", short: "Completed", tone: "muted", help: "Collected. Enjoy your meal." },
-  CANCELLED: { label: "Cancelled", short: "Cancelled", tone: "chili", help: "This order won't be prepared." },
+  SUBMITTED: { label: "Submitted", short: "New", tone: "honey", help: "Sent to the shop. You can still cancel until they accept." },
+  ACCEPTED: { label: "Accepted", short: "Accepted", tone: "sky", help: "The shop has your order and will start on it soon." },
+  PREPARING: { label: "Preparing", short: "Preparing", tone: "plum", help: "The shop is getting your order ready." },
+  READY: { label: "Ready for pickup", short: "Ready", tone: "forest", help: "Collect it from the shop and show your pickup code." },
+  COMPLETED: { label: "Completed", short: "Completed", tone: "muted", help: "Collected. Thank you for your order." },
+  CANCELLED: { label: "Cancelled", short: "Cancelled", tone: "chili", help: "This order won't go ahead." },
 };
 
 export const PAYMENT = {

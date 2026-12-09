@@ -84,7 +84,7 @@ async function loadReviews(reset = false) {
     summary.value = data.summary;
     if (reset && !reviewFilter.value.rating && !reviewFilter.value.photos) reviewPhotos.value = data.photos;
   } catch (e) {
-    /* reviews are secondary; keep the menu usable */
+    /* reviews are secondary; keep the item list usable */
   } finally {
     reviewsLoading.value = false;
   }
@@ -174,7 +174,7 @@ watch(() => route.params.id, (id) => id && load(), { immediate: true });
       <div class="sticky top-16 z-30 -mx-4 border-b border-line bg-paper px-4 sm:-mx-6 sm:px-6">
         <div class="flex items-center gap-6">
           <button class="relative py-3.5 text-sm font-semibold" :class="tab === 'menu' ? 'text-ink' : 'text-muted hover:text-ink'" @click="tab = 'menu'">
-            Menu <span class="font-normal text-muted">{{ items.length }}</span>
+            Items <span class="font-normal text-muted">{{ items.length }}</span>
             <span v-if="tab === 'menu'" class="absolute inset-x-0 -bottom-px h-0.5 bg-ink" />
           </button>
           <button class="relative py-3.5 text-sm font-semibold" :class="tab === 'reviews' ? 'text-ink' : 'text-muted hover:text-ink'" @click="tab = 'reviews'">
@@ -188,13 +188,13 @@ watch(() => route.params.id, (id) => id && load(), { immediate: true });
       </div>
 
       <div v-if="!live && !auth.isVendor" class="mt-6 rounded-md border-l-4 border-warn bg-warn-soft px-4 py-3 text-sm text-ink">
-        <strong>{{ vendor.shop_name }}</strong> isn't taking orders right now. You can still browse the menu{{ vendor.is_open ? ` — they open at ${vendor.opens_at}` : "" }}.
+        <strong>{{ vendor.shop_name }}</strong> isn't taking orders right now. You can still browse their items{{ vendor.is_open ? ` — they open at ${vendor.opens_at}` : "" }}.
       </div>
 
       <!-- MENU -->
       <div v-show="tab === 'menu'" class="grid gap-10 pt-4 lg:grid-cols-[1fr_320px]">
         <div class="min-w-0">
-          <input v-model="menuQ" class="field mt-2 max-w-sm" placeholder="Search this menu" aria-label="Search this menu" />
+          <input v-model="menuQ" class="field mt-2 max-w-sm" placeholder="Search this shop's items" aria-label="Search this shop's items" />
           <section v-for="[cat, list] in grouped" :id="`cat-${cat}`" :key="cat" class="scroll-mt-32 pt-8">
             <h2 class="display text-xl font-semibold">{{ cat }}</h2>
             <div class="divide-y divide-line">
@@ -212,7 +212,7 @@ watch(() => route.params.id, (id) => id && load(), { immediate: true });
             </div>
           </section>
           <p v-if="!grouped.length" class="py-12 text-center text-muted">
-            {{ items.length ? `No dishes match "${menuQ}".` : "Menu details have not been added yet. This directory listing is not taking orders." }}
+            {{ items.length ? `No items match "${menuQ}".` : "No items have been added yet. This directory listing is not taking orders." }}
           </p>
         </div>
 

@@ -1,12 +1,14 @@
 // Light / dark theme. Starts from the device setting, then remembers the user's choice.
 import { ref } from "vue";
+import { LEGACY_KEYS, migrateKey } from "../lib/storage.js";
 
-const KEY = "cb-theme";
+const KEY = "isoko-theme";
+migrateKey(KEY); // moves an existing cb-theme choice across once
 const media = window.matchMedia("(prefers-color-scheme: dark)");
 
 function stored() {
   try {
-    return localStorage.getItem(KEY);
+    return localStorage.getItem(KEY) ?? localStorage.getItem(LEGACY_KEYS[KEY]);
   } catch {
     return null;
   }

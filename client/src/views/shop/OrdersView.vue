@@ -54,7 +54,7 @@ onMounted(async () => {
     </div>
 
     <p v-if="toReview && tab === 'past'" class="mt-5 rounded-md bg-honey-soft px-4 py-3 text-sm text-ink">
-      {{ toReview }} order{{ toReview > 1 ? "s" : "" }} waiting for your rating. Reviews with photos help other students pick.
+      {{ toReview }} order{{ toReview > 1 ? "s" : "" }} waiting for your rating. Reviews with photos help other customers choose.
     </p>
 
     <div v-if="loading" class="mt-6 space-y-3"><div v-for="i in 4" :key="i" class="skeleton h-24" /></div>
@@ -83,8 +83,8 @@ onMounted(async () => {
       </li>
     </ul>
 
-    <EmptyState v-else class="mt-8" :title="tab === 'active' ? 'Nothing cooking right now' : 'No past orders yet'" body="When you order, you'll be able to follow it here from kitchen to counter.">
-      <RouterLink to="/" class="btn btn-primary">Find something to eat</RouterLink>
+    <EmptyState v-else class="mt-8" :title="tab === 'active' ? 'No active orders' : 'No past orders yet'" body="When you order, you'll be able to follow it here until it's ready to collect.">
+      <RouterLink to="/" class="btn btn-primary">Browse shops</RouterLink>
     </EmptyState>
   </div>
 </template>

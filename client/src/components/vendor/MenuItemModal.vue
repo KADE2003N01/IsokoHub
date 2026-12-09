@@ -62,7 +62,7 @@ async function save() {
   busy.value = true;
   try {
     const { data } = props.item ? await api.put(`/vendor/menu/${props.item.id}`, fd) : await api.post("/vendor/menu", fd);
-    toast.success(props.item ? "Item updated" : `${data.item.name} added to your menu`);
+    toast.success(props.item ? "Item updated" : `${data.item.name} added to your items`);
     emit("saved", data.item);
   } catch (e) {
     toast.error(errMsg(e));
@@ -73,7 +73,7 @@ async function save() {
 </script>
 
 <template>
-  <Modal :open="open" :title="item ? 'Edit item' : 'New menu item'" @close="emit('close')">
+  <Modal :open="open" :title="item ? 'Edit item' : 'New item'" @close="emit('close')">
     <form id="menu-item-form" class="space-y-4" @submit.prevent="save">
       <div class="flex gap-4">
         <FoodImage :src="shownImage" :alt="form.name || 'New item'" class="h-24 w-24 shrink-0 text-sm" />
@@ -88,16 +88,16 @@ async function save() {
       </div>
       <div>
         <label class="label" for="mi-name">Name</label>
-        <input id="mi-name" v-model="form.name" class="field" required maxlength="80" placeholder="e.g. Beef Brochettes (2)" />
+        <input id="mi-name" v-model="form.name" class="field" required maxlength="80" placeholder="e.g. Item name and size" />
       </div>
       <div>
         <label class="label" for="mi-desc">Description</label>
-        <textarea id="mi-desc" v-model="form.description" class="field" rows="2" maxlength="300" placeholder="What's in it, portion size, spice level" />
+        <textarea id="mi-desc" v-model="form.description" class="field" rows="2" maxlength="300" placeholder="Size, material, what's included" />
       </div>
       <div class="grid grid-cols-2 gap-3">
         <div>
           <label class="label" for="mi-cat">Category</label>
-          <input id="mi-cat" v-model="form.category" class="field" list="mi-cats" maxlength="30" placeholder="Plates, Drinks…" />
+          <input id="mi-cat" v-model="form.category" class="field" list="mi-cats" maxlength="30" placeholder="e.g. Drinks, Shirts, Phone accessories" />
           <datalist id="mi-cats"><option v-for="c in categories" :key="c" :value="c" /></datalist>
         </div>
         <div>
@@ -108,7 +108,7 @@ async function save() {
     </form>
     <template #footer>
       <button class="btn btn-ghost" @click="emit('close')">Cancel</button>
-      <button class="btn btn-primary" form="menu-item-form" :disabled="busy">{{ busy ? "Saving…" : item ? "Save changes" : "Add to menu" }}</button>
+      <button class="btn btn-primary" form="menu-item-form" :disabled="busy">{{ busy ? "Saving…" : item ? "Save changes" : "Add item" }}</button>
     </template>
   </Modal>
 </template>

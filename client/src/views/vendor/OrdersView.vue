@@ -157,7 +157,7 @@ const itemsText = (o) => o.items.map((i) => `${i.quantity}× ${i.menu_item.name}
     <!-- Board -->
     <template v-if="tab === 'board'">
       <div v-if="!shop.profile?.is_open" class="mb-4 rounded-lg border-l-4 border-warn bg-warn-soft px-4 py-3 text-sm text-ink">
-        Orders are paused, so students can't place new orders. Use the switch in the sidebar to reopen.
+        Orders are paused, so customers can't place new orders. Use the switch in the sidebar to reopen.
       </div>
       <div v-if="!boardLoaded" class="grid gap-3 md:grid-cols-4">
         <div v-for="i in 4" :key="i" class="skeleton h-72" />
@@ -223,10 +223,10 @@ const itemsText = (o) => o.items.map((i) => `${i.quantity}× ${i.menu_item.name}
           <tbody class="divide-y divide-line">
             <tr v-for="o in history" :key="o.id" class="align-top hover:bg-paper/60">
               <td class="whitespace-nowrap px-4 py-2.5 font-mono text-xs font-semibold">{{ o.code }}</td>
-              <td class="px-4 py-2.5">{{ o.student?.name }}<span v-if="o.review" class="ml-1.5 text-xs text-honey">★{{ o.review.rating }}</span></td>
+              <td class="px-4 py-2.5">{{ o.customer?.name }}<span v-if="o.review" class="ml-1.5 text-xs text-honey">★{{ o.review.rating }}</span></td>
               <td class="max-w-[260px] px-4 py-2.5 text-ink-2">
                 <span class="line-clamp-2">{{ itemsText(o) }}</span>
-                <span v-if="o.cancel_reason" class="mt-0.5 block text-xs text-danger">{{ o.cancelled_by === "STUDENT" ? "Customer" : "You" }}: {{ o.cancel_reason }}</span>
+                <span v-if="o.cancel_reason" class="mt-0.5 block text-xs text-danger">{{ o.cancelled_by === "CUSTOMER" ? "Customer" : "You" }}: {{ o.cancel_reason }}</span>
               </td>
               <td class="whitespace-nowrap px-4 py-2.5 text-ink-2">{{ when(o.pickup_time) }}</td>
               <td class="whitespace-nowrap px-4 py-2.5 text-xs text-ink-2">{{ PAYMENT[o.payment_method] }}<span class="block text-muted">{{ o.payment_status.toLowerCase() }}</span></td>
@@ -241,7 +241,7 @@ const itemsText = (o) => o.items.map((i) => `${i.quantity}× ${i.menu_item.name}
               <span class="font-mono text-xs font-semibold">{{ o.code }}</span>
               <StatusPill :status="o.status" short />
             </div>
-            <p class="mt-1 font-medium">{{ o.student?.name }}</p>
+            <p class="mt-1 font-medium">{{ o.customer?.name }}</p>
             <p class="text-ink-2">{{ itemsText(o) }}</p>
             <p v-if="o.cancel_reason" class="text-xs text-danger">{{ o.cancel_reason }}</p>
             <div class="mt-1 flex justify-between text-xs text-muted">
@@ -260,7 +260,7 @@ const itemsText = (o) => o.items.map((i) => `${i.quantity}× ${i.menu_item.name}
       confirm-label="Cancel order"
       danger
       :busy="cancelBusy"
-      :reasons="['Item sold out', 'Kitchen closing early', `Can't make it by pickup time`]"
+      :reasons="['Item sold out', 'Closing early', `Can't make it by pickup time`]"
       @close="cancelling = null"
       @confirm="confirmCancel"
     />

@@ -35,7 +35,7 @@ async function rateEase(n) {
   try {
     await api.post(`/orders/${order.value.id}/ease`, { rating: n });
   } catch {
-    /* optional feedback; never block the student */
+    /* optional feedback; never block the customer */
   }
 }
 
@@ -47,12 +47,12 @@ const eta = computed(() => (order.value ? minutesUntil(order.value.pickup_time) 
 const headline = computed(() => {
   const o = order.value;
   if (!o) return "";
-  if (o.status === "READY") return "Ready at the counter";
-  if (o.status === "COMPLETED") return "Enjoy your food";
+  if (o.status === "READY") return "Ready to collect";
+  if (o.status === "COMPLETED") return "Order complete";
   if (o.status === "CANCELLED") return "Order cancelled";
-  if (o.status === "PREPARING") return "They're cooking it now";
-  if (o.status === "ACCEPTED") return "The kitchen has your order";
-  return "Waiting for the kitchen to accept";
+  if (o.status === "PREPARING") return "Your order is being prepared";
+  if (o.status === "ACCEPTED") return "The shop has your order";
+  return "Waiting for the shop to accept";
 });
 
 async function load() {
@@ -159,7 +159,7 @@ function reviewed(review) {
                 <div class="text-right">
                   <p class="eyebrow" :class="order.status === 'READY' && 'text-white/70'">Pickup code</p>
                   <p class="font-mono text-3xl font-semibold tracking-wider">{{ order.code.replace("CB-", "") }}</p>
-                  <p class="text-xs" :class="order.status === 'READY' ? 'text-white/70' : 'text-muted'">Show this at the counter</p>
+                  <p class="text-xs" :class="order.status === 'READY' ? 'text-white/70' : 'text-muted'">Show this when you collect</p>
                 </div>
               </div>
             </div>
@@ -169,7 +169,7 @@ function reviewed(review) {
               <p class="font-semibold">Approve {{ rwf(order.total_amount) }} on your phone</p>
               <p class="mt-1 text-sm text-ink-2">
                 We sent a payment request via {{ PAYMENT[order.payment_method] }} to <span class="num font-mono">{{ order.payment_phone }}</span>.
-                Enter your PIN to confirm. The kitchen starts once you've paid.
+                Enter your PIN to confirm. The shop starts once you've paid.
               </p>
               <div class="mt-4 flex flex-wrap items-center gap-3">
                 <button class="btn btn-dark" :disabled="paying" @click="pay">{{ paying ? "Checking…" : "I've approved it" }}</button>
@@ -206,7 +206,7 @@ function reviewed(review) {
             <div v-else class="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <p class="display text-xl font-semibold">How was it?</p>
-                <p class="text-sm text-muted">Rate {{ order.vendor.shop_name }} and add a photo of your food.</p>
+                <p class="text-sm text-muted">Rate {{ order.vendor.shop_name }} and add a photo of your order.</p>
               </div>
               <button class="btn btn-primary" @click="reviewOpen = true">Write a review</button>
             </div>
@@ -253,7 +253,7 @@ function reviewed(review) {
       <ConfirmDialog
         :open="cancelOpen"
         title="Cancel this order?"
-        body="The kitchen hasn't started yet, so this is free. Mobile money payments are refunded automatically."
+        body="The shop hasn't started on it yet, so this is free. Mobile money payments are refunded automatically."
         confirm-label="Cancel order"
         danger
         :busy="cancelling"

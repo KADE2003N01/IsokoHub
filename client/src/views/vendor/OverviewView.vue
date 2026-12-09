@@ -134,7 +134,7 @@ function dayName(date) {
       <section class="card">
         <div class="flex items-baseline justify-between px-4 py-3 sm:px-5">
           <h2 class="font-semibold">Top sellers</h2>
-          <RouterLink to="/vendor/menu" class="text-sm font-semibold text-forest hover:underline">Menu</RouterLink>
+          <RouterLink to="/vendor/menu" class="text-sm font-semibold text-forest hover:underline">Items</RouterLink>
         </div>
         <ol v-if="stats.top_items.length" class="divide-y divide-line border-t border-line">
           <li v-for="(it, i) in stats.top_items" :key="it.id" class="flex items-center gap-3 px-4 py-2.5 sm:px-5">

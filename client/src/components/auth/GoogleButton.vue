@@ -4,7 +4,7 @@ import { ref } from "vue";
 import { useAuthStore } from "../../stores/auth.js";
 
 const props = defineProps({
-  role: { type: String, default: "STUDENT" },
+  role: { type: String, default: "CUSTOMER" },
   redirect: { type: String, default: "" },
   label: { type: String, default: "Continue with Google" },
 });

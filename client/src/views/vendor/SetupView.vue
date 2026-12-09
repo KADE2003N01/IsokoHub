@@ -18,7 +18,7 @@ async function create(payload) {
   busy.value = true;
   try {
     await shop.create(payload);
-    toast.success("Your shop is set up. Add your first menu items next.");
+    toast.success("Your shop is set up. Add your first items next.");
     router.push("/vendor/menu");
   } catch (e) {
     toast.error(errMsg(e));
@@ -44,15 +44,15 @@ function logout() {
       <div>
         <p class="eyebrow">Step 1 of 2</p>
         <h1 class="display mt-2 text-4xl font-semibold leading-tight">Set up your shop, {{ auth.firstName }}.</h1>
-        <p class="mt-4 text-ink-2">This is what students see when they browse. You can change any of it later in Shop settings.</p>
+        <p class="mt-4 text-ink-2">This is what customers see when they browse. You can change any of it later in Shop settings.</p>
         <ol class="mt-8 space-y-4 border-l border-line-2 pl-5 text-sm">
           <li>
             <p class="font-semibold">Shop details</p>
             <p class="text-muted">Name, location, hours and how long orders usually take.</p>
           </li>
           <li class="text-muted">
-            <p class="font-semibold text-ink-2">Menu</p>
-            <p>Add dishes with prices and photos.</p>
+            <p class="font-semibold text-ink-2">Items</p>
+            <p>Add what you sell, with prices and photos.</p>
           </li>
           <li class="text-muted">
             <p class="font-semibold text-ink-2">Open for orders</p>
