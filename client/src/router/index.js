@@ -2,6 +2,18 @@ import { createRouter, createWebHistory } from "vue-router";
 import { useAuthStore } from "../stores/auth.js";
 import { useShopStore } from "../stores/shop.js";
 import HomeView from "../views/shop/HomeView.vue";
+import { usePlatformStore } from "../stores/platform.js";
+import { SECTIONS } from "../lib/platformNav.js";
+
+// Admin Portal sections: the same pages under /owner and /admin. The server decides what
+// each account may actually see or do; these routes only decide which page to show.
+const platformChildren = (prefix) =>
+  SECTIONS.map((s) => ({
+    path: s.path,
+    name: `${prefix}-${s.key}`,
+    component: s.key === "overview" ? () => import("../views/platform/PlatformOverviewView.vue") : () => import("../views/platform/PlatformSectionView.vue"),
+    meta: { section: s.key, title: s.label },
+  }));
 
 const routes = [
   // ── Customer storefront ──
@@ -16,14 +28,21 @@ const routes = [
   { path: "/account", name: "account", component: () => import("../views/shop/AccountView.vue"), meta: { auth: true, role: "CUSTOMER" } },
 
   // ── Auth ──
-  { path: "/login", name: "login", component: () => import("../views/auth/LoginView.vue"), meta: { guest: true, layout: "bare" } },
-  { path: "/register", name: "register", component: () => import("../views/auth/RegisterView.vue"), meta: { guest: true, layout: "bare" } },
-  { path: "/verify-email", name: "verify-email", component: () => import("../views/auth/VerifyEmailView.vue"), meta: { guest: true, layout: "bare", title: "Confirm your email" } },
+  { path: "/login", name: "login", component: () => import("../views/auth/LoginView.vue"), meta: { footer: true, guest: true, layout: "bare" } },
+  { path: "/register", name: "register", component: () => import("../views/auth/RegisterView.vue"), meta: { footer: true, guest: true, layout: "bare" } },
+  { path: "/verify-email", name: "verify-email", component: () => import("../views/auth/VerifyEmailView.vue"), meta: { footer: true, guest: true, layout: "bare", title: "Confirm your email" } },
   // Not guest-only: signed-in Google users come here to add a password.
-  { path: "/forgot-password", name: "forgot-password", component: () => import("../views/auth/ForgotPasswordView.vue"), meta: { layout: "bare", title: "Forgot password" } },
+  { path: "/forgot-password", name: "forgot-password", component: () => import("../views/auth/ForgotPasswordView.vue"), meta: { footer: true, layout: "bare", title: "Forgot password" } },
   // Password reset now uses a 6-digit code; old reset-link emails land on the new page.
   { path: "/reset-password", redirect: { name: "forgot-password", query: { expired: "1" } } },
   { path: "/auth/google", name: "google-callback", component: () => import("../views/auth/GoogleCallbackView.vue"), meta: { layout: "bare", title: "Signing in" } },
+
+  // ── Admin Portal (Stage 1: sign-in page only, no authentication yet) ──
+  { path: "/admin/login", name: "admin-login", component: () => import("../views/platform/AdminLoginView.vue"), meta: { footer: true, layout: "bare", title: "Admin Portal" } },
+
+  // Owner Control Room and admin workspace: only with a platform session (two-factor done).
+  { path: "/owner", component: () => import("../layouts/PlatformLayout.vue"), meta: { platform: "owner", layout: "platform" }, children: platformChildren("owner") },
+  { path: "/admin", component: () => import("../layouts/PlatformLayout.vue"), meta: { platform: "admin", layout: "platform" }, children: platformChildren("admin") },
 
   // ── Vendor workspace ──
   { path: "/vendor/setup", name: "vendor-setup", component: () => import("../views/vendor/SetupView.vue"), meta: { auth: true, role: "VENDOR", layout: "bare" } },
@@ -56,6 +75,25 @@ const router = createRouter({
 });
 
 router.beforeEach(async (to) => {
+  // ── Admin Portal: its own session, separate from the shop login ──
+  const portal = to.matched.find((r) => r.meta.platform)?.meta.platform;
+  if (portal) {
+    const platform = usePlatformStore();
+    if (!platform.token) return { name: "admin-login" };
+    if (!platform.me) {
+      try {
+        await platform.loadMe();
+      } catch {
+        return { name: "admin-login", query: { notice: "expired" } };
+      }
+    }
+    if (!platform.me) return { name: "admin-login" };
+    // Each role has its own workspace.
+    if (portal === "owner" && !platform.isOwner) return { path: "/admin" };
+    if (portal === "admin" && platform.isOwner) return { path: "/owner" };
+    return true;
+  }
+
   const auth = useAuthStore();
 
   if (to.meta.guest && auth.isAuthenticated) {

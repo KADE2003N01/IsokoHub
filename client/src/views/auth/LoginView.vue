@@ -84,6 +84,7 @@ async function submit() {
       <AuthAlert v-if="error">
         {{ error }}
         <RouterLink v-if="errorCode === 'ACCOUNT_NOT_FOUND'" :to="{ name: 'register', query: { ...route.query, email: email.trim() } }" class="font-semibold underline">Sign up with this email</RouterLink>
+        <RouterLink v-else-if="errorCode === 'PLATFORM_ACCOUNT'" :to="{ name: 'admin-login' }" class="font-semibold underline">Go to the Admin Portal</RouterLink>
         <RouterLink v-else-if="errorCode === 'INVALID_PASSWORD' || errorCode === 'GOOGLE_ACCOUNT' || errorCode === 'TOO_MANY_FAILED_LOGINS'" :to="{ name: 'forgot-password', query: { email: email.trim() } }" class="font-semibold underline">Reset password</RouterLink>
       </AuthAlert>
       <button class="btn btn-primary btn-lg w-full" :disabled="busy" :aria-busy="busy">{{ busy ? "Logging in…" : "Log in" }}</button>

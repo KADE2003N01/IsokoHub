@@ -1,0 +1,126 @@
+<script setup>
+// Admin Portal shell, used by both /owner (Owner Control Room) and /admin (staff workspace).
+// Separate from the marketplace (ShopLayout) and the business workspace (VendorLayout):
+// no shopping or vendor navigation appears here. The menu comes from the server's /me
+// (role + permissions); it is display only, the server enforces every request.
+import { ref, computed, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import {
+  LayoutDashboard, Users, Store, ShieldCheck, ShoppingBag, ReceiptText, LifeBuoy, BarChart3, Settings, ScrollText,
+  Bell, LogOut, Menu as MenuIcon, X,
+} from "lucide-vue-next";
+import Logo from "../components/ui/Logo.vue";
+import { usePlatformStore } from "../stores/platform.js";
+import { visibleSections } from "../lib/platformNav.js";
+
+const platform = usePlatformStore();
+const route = useRoute();
+const router = useRouter();
+
+const ICONS = { overview: LayoutDashboard, customers: Users, businesses: Store, admins: ShieldCheck, marketplace: ShoppingBag, orders: ReceiptText, support: LifeBuoy, analytics: BarChart3, settings: Settings, security: ScrollText };
+
+const base = computed(() => (platform.isOwner ? "/owner" : "/admin"));
+const sections = computed(() => visibleSections(platform.me));
+const roleLabel = computed(() => (platform.isOwner ? "Platform Owner" : "Platform Admin"));
+const workspace = computed(() => (platform.isOwner ? "Owner Control Room" : "Admin workspace"));
+const initials = computed(() => (platform.me?.user?.name || "?").split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase());
+
+const drawer = ref(false);
+const bell = ref(false);
+const menu = ref(false);
+watch(() => route.fullPath, () => {
+  drawer.value = false;
+  bell.value = false;
+  menu.value = false;
+});
+
+const linkTo = (s) => (s.path ? `${base.value}/${s.path}` : base.value);
+const isActive = (s) => (s.path ? route.path.startsWith(`${base.value}/${s.path}`) : route.path === base.value);
+
+const signingOut = ref(false);
+async function signOut() {
+  signingOut.value = true;
+  await platform.logout().catch(() => null);
+  router.replace({ name: "admin-login", query: { notice: "signed-out" } });
+}
+</script>
+
+<template>
+  <div class="min-h-screen bg-[#f4f6f8] text-ink dark:bg-paper">
+    <!-- Sidebar (desktop) / drawer (mobile) -->
+    <div v-if="drawer" class="fixed inset-0 z-30 bg-black/40 lg:hidden" aria-hidden="true" @click="drawer = false" />
+    <aside
+      class="fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-[#193B50] text-white transition-transform lg:translate-x-0"
+      :class="drawer ? 'translate-x-0' : '-translate-x-full'"
+      aria-label="Admin Portal"
+    >
+      <div class="flex items-center justify-between px-5 pb-4 pt-5">
+        <Logo light />
+        <button class="rounded p-1 text-white/70 hover:text-white lg:hidden" aria-label="Close menu" @click="drawer = false"><X class="h-5 w-5" /></button>
+      </div>
+      <div class="mx-5 mb-4 rounded-lg bg-white/5 px-3 py-2">
+        <p class="text-[0.7rem] font-semibold uppercase tracking-[0.14em] text-[#F4A340]">{{ workspace }}</p>
+        <p class="mt-0.5 text-xs text-white/60">IsokoHub Admin Portal</p>
+      </div>
+      <nav class="flex-1 overflow-y-auto px-3 pb-4" aria-label="Sections">
+        <RouterLink
+          v-for="s in sections"
+          :key="s.key"
+          :to="linkTo(s)"
+          class="mb-0.5 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors"
+          :class="isActive(s) ? 'bg-[#159B83] font-semibold text-white' : 'text-white/75 hover:bg-white/10 hover:text-white'"
+          :aria-current="isActive(s) ? 'page' : undefined"
+        >
+          <component :is="ICONS[s.icon]" class="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+          <span class="flex-1">{{ s.label }}</span>
+          <span v-if="!s.available" class="rounded-sm border border-white/15 px-1 text-[10px] uppercase leading-4 tracking-wide text-white/45">Soon</span>
+        </RouterLink>
+      </nav>
+      <div class="border-t border-white/10 px-5 py-4 text-xs text-white/50">Signed in with two-factor · session ends after 8 hours or when this tab closes</div>
+    </aside>
+
+    <!-- Main column -->
+    <div class="lg:pl-64">
+      <header class="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-line bg-card/95 px-4 backdrop-blur sm:px-6">
+        <button class="rounded-md p-2 text-ink-2 hover:bg-paper-2 lg:hidden" aria-label="Open menu" @click="drawer = true"><MenuIcon class="h-5 w-5" /></button>
+        <p class="min-w-0 flex-1 truncate font-semibold">{{ route.meta.title || workspace }}</p>
+
+        <!-- Notifications: none exist yet, said plainly -->
+        <div class="relative">
+          <button class="rounded-md p-2 text-ink-2 hover:bg-paper-2" :aria-expanded="bell" aria-label="Notifications" @click="bell = !bell; menu = false">
+            <Bell class="h-5 w-5" />
+          </button>
+          <div v-if="bell" class="absolute right-0 mt-2 w-72 rounded-lg border border-line bg-card p-4 text-sm shadow-lg" role="status">
+            <p class="font-semibold">Notifications</p>
+            <p class="mt-1 text-ink-2">No notifications yet. Alerts for platform events will appear here once they're built.</p>
+          </div>
+        </div>
+
+        <!-- Identity + account menu -->
+        <div class="relative">
+          <button class="flex items-center gap-2 rounded-md py-1 pl-1 pr-2 hover:bg-paper-2" :aria-expanded="menu" aria-label="Account menu" @click="menu = !menu; bell = false">
+            <span class="flex h-8 w-8 items-center justify-center rounded-full bg-[#193B50] text-xs font-semibold text-white" aria-hidden="true">{{ initials }}</span>
+            <span class="hidden text-left leading-tight sm:block">
+              <span class="block max-w-[11rem] truncate text-sm font-semibold">{{ platform.me?.user?.name }}</span>
+              <span class="block text-xs" :class="platform.isOwner ? 'text-[#c27716]' : 'text-[#159B83]'">{{ roleLabel }}</span>
+            </span>
+          </button>
+          <div v-if="menu" class="absolute right-0 mt-2 w-64 rounded-lg border border-line bg-card p-2 text-sm shadow-lg">
+            <div class="px-3 py-2">
+              <p class="truncate font-semibold">{{ platform.me?.user?.name }}</p>
+              <p class="truncate text-xs text-muted">{{ platform.me?.user?.email }}</p>
+              <p class="mt-1 text-xs" :class="platform.isOwner ? 'text-[#c27716]' : 'text-[#159B83]'">{{ roleLabel }}</p>
+            </div>
+            <button class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-danger hover:bg-paper-2" :disabled="signingOut" @click="signOut">
+              <LogOut class="h-4 w-4" /> {{ signingOut ? "Signing out…" : "Sign out of the Admin Portal" }}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main class="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+        <RouterView />
+      </main>
+    </div>
+  </div>
+</template>

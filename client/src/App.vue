@@ -2,6 +2,7 @@
 import { computed, watch } from "vue";
 import { useRoute } from "vue-router";
 import ShopLayout from "./layouts/ShopLayout.vue";
+import SiteFooter from "./components/shop/SiteFooter.vue";
 import ToastStack from "./components/ui/ToastStack.vue";
 import ConfirmHost from "./components/ui/ConfirmHost.vue";
 import { useAuthStore } from "./stores/auth.js";
@@ -22,7 +23,11 @@ const layout = computed(() => (route.matched.length ? route.meta.layout || "shop
   <ShopLayout v-if="layout === 'shop'">
     <RouterView />
   </ShopLayout>
-  <RouterView v-else-if="layout" />
+  <template v-else-if="layout">
+    <RouterView />
+    <!-- Sign-in and sign-up pages keep the public footer until the person is inside their account. -->
+    <SiteFooter v-if="route.meta.footer" class="mt-0!" />
+  </template>
   <ToastStack />
   <ConfirmHost />
 </template>

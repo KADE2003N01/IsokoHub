@@ -86,6 +86,8 @@ const sections = computed(() => {
       soon("Help & FAQs"),
       soon("Contact us"),
       soon("Returns & refunds"),
+      // Entry point only: the page itself grants nothing.
+      { label: "Admin Portal", to: { name: "admin-login" } },
     ],
   };
   return [explore, byCategory, sell, support];

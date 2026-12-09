@@ -1,0 +1,480 @@
+<script setup>
+// Admin Portal sign-in. Steps:
+//   password -> (first time) setup: scan QR, enter code -> codes: save recovery codes -> portal
+//   password -> verify: authenticator code (or a recovery code) -> portal
+// The password-step "ticket", the setup key/QR code and the recovery codes are kept in memory
+// only, never stored or logged, and dropped as soon as they're no longer needed.
+// Two-factor is switched on by the server only after it verifies a code: scanning does nothing.
+import { ref, watch, onMounted, onBeforeUnmount, nextTick } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import Logo from "../../components/ui/Logo.vue";
+import PasswordInput from "../../components/auth/PasswordInput.vue";
+import AuthAlert from "../../components/auth/AuthAlert.vue";
+import CodeInput from "../../components/auth/CodeInput.vue";
+import RecoveryCodesList from "../../components/platform/RecoveryCodesList.vue";
+import { copyText } from "../../lib/recoveryCodes.js";
+import { usePlatformStore } from "../../stores/platform.js";
+
+const platform = usePlatformStore();
+const route = useRoute();
+const router = useRouter();
+
+const step = ref("password"); // password | setup | verify | recovery | codes
+const email = ref("");
+const password = ref("");
+const code = ref("");
+const recovery = ref("");
+const errors = ref({});
+const error = ref("");
+const busy = ref(false);
+const ticket = ref("");
+const setup = ref(null); // { qrDataUrl, otpauthUrl, manualKey, accountLabel, ... }
+const keyCopied = ref(false);
+const recoveryCodes = ref([]);
+const savedCodes = ref(false);
+const destination = ref("/owner");
+
+const NOTICES = {
+  expired: "Your Admin Portal session has ended. Please sign in again.",
+  disabled: "Admin Portal access for this account is suspended or revoked.",
+  "signed-out": "You've signed out of the Admin Portal.",
+  "password-changed": "Your password was changed. Sign in with the new password and your two-factor code.",
+};
+const notice = ref(NOTICES[route.query.notice] || "");
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const message = (e, fallback = "Something went wrong. Please try again.") =>
+  !e?.response ? "Can't reach the server. Check your connection and try again." : e.response.status >= 500 && e.response.status !== 503 ? fallback : e.response.data?.error || fallback;
+const codeOf = (e) => e?.response?.data?.code || "";
+
+function focus(id) {
+  nextTick(() => document.getElementById(id)?.focus());
+}
+
+/** A ticket problem sends the person back to the password step. */
+function handleStepError(e) {
+  const c = codeOf(e);
+  const wasSetup = step.value === "setup";
+  if (c === "PLATFORM_TICKET_EXPIRED" || c === "PLATFORM_2FA_ALREADY_SET" || c === "PLATFORM_ACCESS_DISABLED") {
+    restart();
+  }
+  error.value = message(e);
+  if (wasSetup && c === "PLATFORM_TICKET_EXPIRED") {
+    error.value += " If you already added IsokoHub to your authenticator app, delete that entry: you'll get a new QR code.";
+  }
+}
+
+function restart() {
+  step.value = "password";
+  ticket.value = "";
+  setup.value = null;
+  keyCopied.value = false;
+  code.value = "";
+  recovery.value = "";
+  password.value = "";
+  focus("admin-password");
+}
+
+async function submitPassword() {
+  notice.value = "";
+  error.value = "";
+  const e = {};
+  if (!email.value.trim()) e.email = "Enter your email address.";
+  else if (!EMAIL_RE.test(email.value.trim())) e.email = "Enter a valid email address, like name@example.com.";
+  if (!password.value) e.password = "Enter your password.";
+  errors.value = e;
+  if (Object.keys(e).length) return focus(e.email ? "admin-email" : "admin-password");
+
+  busy.value = true;
+  try {
+    const res = await platform.login(email.value.trim(), password.value);
+    password.value = ""; // not needed any more
+    ticket.value = res.ticket;
+    if (res.step === "setup") {
+      setup.value = await platform.startSetup(res.ticket);
+      step.value = "setup";
+      focus("setup-code");
+    } else {
+      step.value = "verify";
+      focus("verify-code");
+    }
+  } catch (err) {
+    error.value = message(err);
+    password.value = "";
+    focus("admin-password");
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function submitSetup() {
+  error.value = "";
+  if (code.value.length !== 6) return (error.value = "Enter the 6-digit code from your authenticator app.");
+  busy.value = true;
+  try {
+    const res = await platform.confirmSetup(ticket.value, code.value);
+    ticket.value = "";
+    setup.value = null; // the QR code and key leave the page
+    keyCopied.value = false;
+    recoveryCodes.value = res.recoveryCodes;
+    destination.value = res.destination;
+    step.value = "codes";
+  } catch (err) {
+    code.value = "";
+    handleStepError(err);
+    if (step.value === "setup") focus("setup-code");
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function submitVerify() {
+  error.value = "";
+  if (code.value.length !== 6) return (error.value = "Enter the 6-digit code from your authenticator app.");
+  busy.value = true;
+  try {
+    const res = await platform.verify(ticket.value, code.value);
+    ticket.value = "";
+    router.replace(res.destination);
+  } catch (err) {
+    code.value = "";
+    handleStepError(err);
+    if (step.value === "verify") focus("verify-code");
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function submitRecovery() {
+  error.value = "";
+  if (!recovery.value.trim()) return (error.value = "Enter one of your recovery codes.");
+  busy.value = true;
+  try {
+    const res = await platform.useRecoveryCode(ticket.value, recovery.value);
+    ticket.value = "";
+    recovery.value = "";
+    router.replace({ path: res.destination, query: { recovery: String(res.recoveryCodesLeft) } });
+  } catch (err) {
+    handleStepError(err);
+    if (step.value === "recovery") focus("recovery-code");
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function copyKey() {
+  keyCopied.value = await copyText(setup.value?.manualKey.replace(/\s/g, "") || "");
+}
+
+// Leaving while the recovery codes are on screen would lose them for good: ask first.
+function warnBeforeLeaving(e) {
+  e.preventDefault();
+  e.returnValue = "";
+}
+watch(step, (now) => {
+  if (now === "codes") window.addEventListener("beforeunload", warnBeforeLeaving);
+  else window.removeEventListener("beforeunload", warnBeforeLeaving);
+});
+
+function finish() {
+  window.removeEventListener("beforeunload", warnBeforeLeaving);
+  recoveryCodes.value = []; // shown once: gone from the page now
+  router.replace(destination.value);
+}
+
+// Already signed in to the portal? Go straight in.
+onMounted(async () => {
+  if (platform.token) {
+    try {
+      const me = await platform.loadMe();
+      if (me) return router.replace(me.destination);
+    } catch {
+      /* session over: stay here */
+    }
+  }
+  focus("admin-email");
+});
+
+// Keep the portal out of search engines.
+let robots;
+onMounted(() => {
+  robots = Object.assign(document.createElement("meta"), { name: "robots", content: "noindex, nofollow" });
+  document.head.appendChild(robots);
+});
+onBeforeUnmount(() => {
+  robots?.remove();
+  window.removeEventListener("beforeunload", warnBeforeLeaving);
+  recoveryCodes.value = [];
+  setup.value = null;
+  ticket.value = "";
+});
+</script>
+
+<template>
+  <div class="grid min-h-screen bg-[#193B50] lg:grid-cols-[1fr_1.1fr]">
+    <!-- Brand panel -->
+    <aside class="relative flex flex-col overflow-hidden px-6 pb-8 pt-6 text-white sm:px-12 lg:py-10">
+      <div class="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-[#159B83]/20 blur-3xl" aria-hidden="true" />
+      <div class="pointer-events-none absolute -bottom-32 -left-20 h-80 w-80 rounded-full bg-[#F4A340]/10 blur-3xl" aria-hidden="true" />
+
+      <RouterLink to="/" class="relative self-start rounded focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#F4A340]" aria-label="IsokoHub home">
+        <Logo light />
+      </RouterLink>
+
+      <div class="relative mt-8 lg:mt-0 lg:flex lg:flex-1 lg:flex-col lg:justify-center">
+        <p class="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-[#F4A340]">
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z" />
+          </svg>
+          Platform management
+        </p>
+        <h1 class="display mt-3 text-[2rem] font-semibold leading-tight sm:text-[2.6rem]">Admin Portal</h1>
+        <p class="mt-3 max-w-md text-white/75 lg:text-[1.05rem] lg:leading-relaxed">The private workspace for running the IsokoHub marketplace.</p>
+
+        <ul class="mt-8 hidden max-w-md space-y-3 text-sm text-white/80 lg:block">
+          <li class="flex gap-3"><span class="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#159B83]" aria-hidden="true" />Accounts are appointed by the Platform Owner; there is no public sign-up.</li>
+          <li class="flex gap-3"><span class="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#159B83]" aria-hidden="true" />Two-factor authentication is required for every account.</li>
+          <li class="flex gap-3"><span class="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#159B83]" aria-hidden="true" />Sensitive actions are recorded in an audit log.</li>
+        </ul>
+      </div>
+
+      <p class="relative mt-8 hidden text-xs text-white/50 lg:block">IsokoHub · Platform portal</p>
+    </aside>
+
+    <!-- Sign-in panel -->
+    <main class="flex flex-col bg-paper px-6 py-8 sm:px-12 lg:rounded-l-3xl lg:py-10">
+      <div class="flex flex-1 items-center">
+        <div class="mx-auto w-full max-w-sm">
+          <!-- Step: password -->
+          <template v-if="step === 'password'">
+            <h2 class="display text-2xl font-semibold">Sign in</h2>
+            <p class="mt-1 text-sm text-ink-2">Use the account you were appointed with.</p>
+
+            <div class="mt-5 flex gap-3 rounded-lg border border-[#F4A340]/50 bg-[#F4A340]/10 px-4 py-3 text-sm leading-relaxed text-ink" role="note">
+              <svg class="mt-0.5 h-4 w-4 shrink-0 text-[#c27716]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="4" y="11" width="16" height="10" rx="2" />
+                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+              </svg>
+              <p><strong class="font-semibold">Restricted access.</strong> This portal is exclusively for administrators appointed by the IsokoHub Platform Owner.</p>
+            </div>
+
+            <form class="mt-6 space-y-4" novalidate @submit.prevent="submitPassword">
+              <AuthAlert v-if="notice" tone="info">{{ notice }}</AuthAlert>
+              <div>
+                <label class="label" for="admin-email">Email address</label>
+                <input
+                  id="admin-email"
+                  v-model="email"
+                  type="email"
+                  class="field"
+                  autocomplete="username"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  :aria-invalid="Boolean(errors.email)"
+                  :aria-describedby="errors.email ? 'admin-email-error' : undefined"
+                  :disabled="busy"
+                  @input="errors.email = ''"
+                />
+                <p v-if="errors.email" id="admin-email-error" class="mt-1.5 text-sm text-danger">{{ errors.email }}</p>
+              </div>
+              <div>
+                <label class="label" for="admin-password">Password</label>
+                <PasswordInput
+                  id="admin-password"
+                  v-model="password"
+                  autocomplete="current-password"
+                  :aria-invalid="Boolean(errors.password)"
+                  :aria-describedby="errors.password ? 'admin-password-error' : undefined"
+                  :disabled="busy"
+                  @input="errors.password = ''"
+                />
+                <p v-if="errors.password" id="admin-password-error" class="mt-1.5 text-sm text-danger">{{ errors.password }}</p>
+                <div class="mt-1.5 text-right">
+                  <RouterLink :to="{ name: 'forgot-password', query: email ? { email: email.trim() } : {} }" class="link text-xs">Forgot password?</RouterLink>
+                </div>
+              </div>
+              <AuthAlert v-if="error">{{ error }}</AuthAlert>
+              <button type="submit" class="btn btn-lg w-full bg-[#159B83] font-semibold text-white hover:bg-[#12866f] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#193B50]" :disabled="busy" :aria-busy="busy">
+                {{ busy ? "Checking…" : "Continue" }}
+              </button>
+            </form>
+          </template>
+
+          <!-- Step: first-time two-factor setup -->
+          <template v-else-if="step === 'setup'">
+            <p class="eyebrow">Step 2 of 3 · Required</p>
+            <h2 class="display mt-1 text-2xl font-semibold">Set up two-factor authentication</h2>
+            <p class="mt-2 text-sm leading-relaxed text-ink-2">
+              Every Admin Portal account is protected by your password <em>and</em> a 6-digit code from an authenticator app on your phone.
+            </p>
+
+            <div class="mt-4 rounded-lg border border-line bg-card px-4 py-3 text-sm leading-relaxed">
+              <p class="font-semibold">What is an authenticator app?</p>
+              <p class="mt-1 text-ink-2">
+                A free phone app that shows a new 6-digit code every 30 seconds. It makes the codes on the phone itself, so it works without SMS,
+                mobile data or Wi-Fi. You'll enter its code each time you sign in here.
+              </p>
+            </div>
+
+            <ol class="mt-6 space-y-6 text-sm">
+              <li class="flex gap-3">
+                <span class="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#193B50] text-xs font-semibold text-white" aria-hidden="true">1</span>
+                <div class="min-w-0 flex-1">
+                  <p class="font-semibold">Install or open an authenticator app</p>
+                  <p class="mt-1 leading-relaxed text-ink-2">
+                    Use <strong class="font-semibold text-ink">Google Authenticator</strong> or <strong class="font-semibold text-ink">Microsoft Authenticator</strong>, free on
+                    the App Store and Google Play. Any app that supports standard time-based codes also works.
+                  </p>
+                </div>
+              </li>
+
+              <li class="flex gap-3">
+                <span class="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#193B50] text-xs font-semibold text-white" aria-hidden="true">2</span>
+                <div class="min-w-0 flex-1">
+                  <p class="font-semibold">Add IsokoHub to the app</p>
+                  <p class="mt-1 leading-relaxed text-ink-2">
+                    In the app, tap <strong class="font-semibold text-ink">+</strong> (add an account), choose <strong class="font-semibold text-ink">Scan a QR code</strong>, and point
+                    your camera at this code.
+                  </p>
+                  <div class="mt-3 flex justify-center rounded-xl border border-line bg-white p-3">
+                    <img
+                      v-if="setup?.qrDataUrl"
+                      data-sensitive
+                      :src="setup.qrDataUrl"
+                      width="220"
+                      height="220"
+                      class="h-[220px] w-[220px]"
+                      alt="QR code to add IsokoHub to your authenticator app. If you can't scan it, use the setup key option below."
+                    />
+                  </div>
+                  <a
+                    v-if="setup?.otpauthUrl"
+                    data-sensitive
+                    :href="setup.otpauthUrl"
+                    class="btn btn-sm mt-3 w-full border border-line-2 sm:hidden"
+                  >
+                    Using this phone? Open in authenticator app
+                  </a>
+
+                  <details class="mt-3 rounded-lg border border-line bg-card">
+                    <summary class="cursor-pointer px-3 py-2.5 font-medium text-ink">Can't scan it? Enter a setup key instead</summary>
+                    <div class="border-t border-line px-3 pb-3 pt-2.5">
+                      <p class="leading-relaxed text-ink-2">
+                        In the app choose <strong class="font-semibold text-ink">Enter a setup key</strong> (Google) or
+                        <strong class="font-semibold text-ink">Enter code manually</strong> (Microsoft), then enter:
+                      </p>
+                      <dl class="mt-3 space-y-2">
+                        <div>
+                          <dt class="text-xs font-semibold uppercase tracking-wider text-muted">Account name</dt>
+                          <dd class="mt-0.5">{{ setup?.issuer }}: {{ setup?.accountLabel }}</dd>
+                        </div>
+                        <div>
+                          <dt class="text-xs font-semibold uppercase tracking-wider text-muted">Key</dt>
+                          <dd class="mt-1 flex items-stretch gap-2">
+                            <span data-sensitive class="num flex-1 select-all break-all rounded-md bg-paper-2 px-3 py-2 text-[0.95rem] tracking-wider">{{ setup?.manualKey }}</span>
+                            <button type="button" class="btn btn-sm shrink-0 border border-line-2" @click="copyKey">{{ keyCopied ? "Copied" : "Copy" }}</button>
+                          </dd>
+                        </div>
+                        <div>
+                          <dt class="text-xs font-semibold uppercase tracking-wider text-muted">Type of key</dt>
+                          <dd class="mt-0.5">Time-based (6 digits, every 30 seconds)</dd>
+                        </div>
+                      </dl>
+                      <p class="mt-3 rounded-md border border-[#F4A340]/50 bg-[#F4A340]/10 px-3 py-2 text-xs leading-relaxed text-ink" role="note">
+                        <strong class="font-semibold">Keep this key private.</strong> Anyone who has it can create your sign-in codes. Don't share it, take a
+                        screenshot of it, or save it in notes or chats.
+                      </p>
+                    </div>
+                  </details>
+                </div>
+              </li>
+
+              <li class="flex gap-3">
+                <span class="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#193B50] text-xs font-semibold text-white" aria-hidden="true">3</span>
+                <form class="min-w-0 flex-1" novalidate @submit.prevent="submitSetup">
+                  <label class="font-semibold" for="setup-code">Enter the 6-digit code from the app</label>
+                  <p id="setup-code-help" class="mt-1 leading-relaxed text-ink-2">The app now shows IsokoHub with a code. If it's about to change, wait for the next one.</p>
+                  <CodeInput id="setup-code" v-model="code" class="mt-2" :disabled="busy" aria-describedby="setup-code-help" @complete="submitSetup" />
+                  <AuthAlert v-if="error" class="mt-3">{{ error }}</AuthAlert>
+                  <button type="submit" class="btn btn-lg mt-3 w-full bg-[#159B83] font-semibold text-white hover:bg-[#12866f]" :disabled="busy" :aria-busy="busy">
+                    <svg v-if="busy" class="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".3" stroke-width="3" />
+                      <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
+                    </svg>
+                    {{ busy ? "Verifying…" : "Verify and turn on two-factor" }}
+                  </button>
+                  <p class="mt-2 text-xs leading-relaxed text-muted">Two-factor is turned on only after this code is verified. Scanning the QR code alone doesn't turn it on.</p>
+                </form>
+              </li>
+            </ol>
+
+            <p class="mt-6 border-t border-line pt-4 text-xs leading-relaxed text-muted">
+              This setup step expires {{ setup?.ticketMinutes || 10 }} minutes after you entered your password. Started before and didn't finish? Delete the old
+              IsokoHub entry from your app: only this QR code works now.
+            </p>
+            <button type="button" class="link mt-3 text-sm" @click="restart">Cancel and start again</button>
+          </template>
+
+          <!-- Step: recovery codes, shown once -->
+          <template v-else-if="step === 'codes'">
+            <div class="flex gap-3 rounded-lg border border-[#159B83]/40 bg-[#159B83]/10 px-4 py-3 text-sm leading-relaxed" role="status">
+              <svg class="mt-0.5 h-5 w-5 shrink-0 text-[#159B83]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M8 12.5l2.5 2.5L16 9.5" />
+              </svg>
+              <p><strong class="font-semibold">Two-factor authentication is on.</strong> From now on you'll sign in with your password and a code from your app.</p>
+            </div>
+            <p class="eyebrow mt-6">Step 3 of 3 · Save these now</p>
+            <h2 class="display mt-1 text-2xl font-semibold">Save your recovery codes</h2>
+            <p class="mt-2 text-sm leading-relaxed text-ink-2">If you lose your phone or can't open your app, a recovery code lets you sign in instead.</p>
+            <RecoveryCodesList v-model:saved="savedCodes" :codes="recoveryCodes" :account="email.trim()" />
+            <button type="button" class="btn btn-lg mt-4 w-full bg-[#159B83] font-semibold text-white hover:bg-[#12866f] disabled:opacity-50" :disabled="!savedCodes" @click="finish">
+              Continue to the portal
+            </button>
+            <p v-if="!savedCodes" class="mt-2 text-center text-xs text-muted">Tick the box above once your codes are saved.</p>
+          </template>
+
+          <!-- Step: two-factor code -->
+          <template v-else-if="step === 'verify'">
+            <p class="eyebrow">Two-factor authentication</p>
+            <h2 class="display mt-1 text-2xl font-semibold">Enter your code</h2>
+            <p class="mt-2 text-sm text-ink-2">Open your authenticator app and enter the current 6-digit code shown for <strong class="font-semibold text-ink">IsokoHub</strong>.</p>
+            <form class="mt-5" novalidate @submit.prevent="submitVerify">
+              <label class="sr-only" for="verify-code">6-digit code</label>
+              <CodeInput id="verify-code" v-model="code" :disabled="busy" @complete="submitVerify" />
+              <AuthAlert v-if="error" class="mt-3">{{ error }}</AuthAlert>
+              <button type="submit" class="btn btn-lg mt-3 w-full bg-[#159B83] font-semibold text-white hover:bg-[#12866f]" :disabled="busy" :aria-busy="busy">
+                {{ busy ? "Checking…" : "Sign in" }}
+              </button>
+            </form>
+            <div class="mt-5 flex flex-wrap justify-between gap-3 text-sm">
+              <button type="button" class="link" @click="step = 'recovery'; error = ''; focus('recovery-code')">Use a recovery code</button>
+              <button type="button" class="link" @click="restart">Start again</button>
+            </div>
+          </template>
+
+          <!-- Step: recovery code -->
+          <template v-else-if="step === 'recovery'">
+            <p class="eyebrow">Two-factor authentication</p>
+            <h2 class="display mt-1 text-2xl font-semibold">Use a recovery code</h2>
+            <p class="mt-2 text-sm text-ink-2">Each recovery code works once. Its use is recorded in the audit log.</p>
+            <form class="mt-5" novalidate @submit.prevent="submitRecovery">
+              <label class="label" for="recovery-code">Recovery code</label>
+              <input id="recovery-code" v-model="recovery" class="field num tracking-wider" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="xxxxx-xxxxx" :disabled="busy" />
+              <AuthAlert v-if="error" class="mt-3">{{ error }}</AuthAlert>
+              <button type="submit" class="btn btn-lg mt-3 w-full bg-[#159B83] font-semibold text-white hover:bg-[#12866f]" :disabled="busy" :aria-busy="busy">
+                {{ busy ? "Checking…" : "Sign in" }}
+              </button>
+            </form>
+            <button type="button" class="link mt-5 text-sm" @click="step = 'verify'; error = ''; focus('verify-code')">Use the authenticator app instead</button>
+          </template>
+
+          <RouterLink v-if="step === 'password'" to="/" class="link mt-8 inline-flex items-center gap-1.5 text-sm">
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+            Back to the IsokoHub marketplace
+          </RouterLink>
+        </div>
+      </div>
+    </main>
+  </div>
+</template>

@@ -71,7 +71,8 @@ export const useAuthStore = defineStore("auth", () => {
   /** Sets the new password and signs in (all other sessions are signed out). */
   async function resetPassword(resetToken, password) {
     const { data } = await api.post("/auth/reset-password", { resetToken, password });
-    setSession(data);
+    // Admin Portal accounts get no shop session: they continue at /admin/login with 2FA.
+    if (data.token) setSession(data);
     return data;
   }
 

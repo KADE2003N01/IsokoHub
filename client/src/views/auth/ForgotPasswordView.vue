@@ -115,14 +115,17 @@ async function savePassword() {
     return focusField("n-pw2", { select: true });
   }
   let user = null;
+  let signIn = "";
   const ok = await attempt(async () => {
-    ({ user } = await auth.resetPassword(resetToken.value, password.value));
+    ({ user, signIn } = await auth.resetPassword(resetToken.value, password.value));
   });
   if (ok === true) {
     password.value = "";
     confirm.value = "";
     resetToken.value = "";
-    router.replace(afterLoginPath(user));
+    // Admin Portal accounts aren't signed in by a reset; two-factor is still required.
+    if (signIn) router.replace({ path: signIn, query: { notice: "password-changed" } });
+    else router.replace(afterLoginPath(user));
   } else if (ok === "RESET_SESSION_EXPIRED") {
     // The 10-minute window closed (or the token was already used): start again.
     resetToken.value = "";
