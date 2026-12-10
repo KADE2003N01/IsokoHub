@@ -20,7 +20,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+  <div class="mx-auto max-w-7xl px-4 py-10 sm:px-6">
     <h1 class="display text-[2.2rem] font-semibold">Saved shops</h1>
     <p class="mt-1 text-ink-2">Your regulars, one tap away.</p>
     <p v-if="error" class="mt-6 rounded-md bg-danger-soft px-4 py-3 text-sm text-danger">{{ error }}</p>

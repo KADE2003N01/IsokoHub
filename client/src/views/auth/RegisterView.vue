@@ -55,7 +55,7 @@ async function submit() {
     const result = isCandidateSignup ? await auth.registerCandidate(payload) : await auth.register(payload);
     form.value = { ...emptyForm(), email: "" }; // clear only once the account exists
     // Vendors continue to shop setup after confirming their email.
-    const redirect = isCandidateSignup ? String(route.query.redirect || "/careers/portal") : role.value === "VENDOR" ? "/vendor/setup" : route.query.redirect;
+    const redirect = isCandidateSignup ? String(route.query.redirect || "/candidate") : role.value === "VENDOR" ? "/vendor/setup" : route.query.redirect;
     router.push({
       name: "verify-email",
       query: { email: result.email, redirect, sent: result.emailVia ? "1" : "failed" },
@@ -124,6 +124,6 @@ async function submit() {
         {{ busy ? "Creating account…" : "Create account" }}
       </button>
     </form>
-    <p class="mt-6 text-sm text-ink-2">Already have an account? <RouterLink :to="{ name: 'login', query: { ...route.query, ...(isCandidateSignup && { redirect: '/careers/portal' }) } }" class="link">Log in</RouterLink></p>
+    <p class="mt-6 text-sm text-ink-2">Already have an account? <RouterLink :to="{ name: 'login', query: { ...route.query, ...(isCandidateSignup && { redirect: route.query.redirect || '/candidate' }) } }" class="link">Log in</RouterLink></p>
   </AuthShell>
 </template>

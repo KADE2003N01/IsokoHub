@@ -82,7 +82,7 @@ const applyPrice = () => setQuery({ min: String(minInput.value || "").replace(/\
 </script>
 
 <template>
-  <div class="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+  <div class="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10">
     <p class="eyebrow">Marketplace</p>
     <h1 class="display mt-1 text-[2.1rem] font-semibold leading-tight sm:text-[2.6rem]">{{ sector ? sector.label : "Products & services" }}</h1>
     <p class="mt-1 max-w-2xl text-ink-2">

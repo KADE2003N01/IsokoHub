@@ -117,7 +117,7 @@ async function place() {
 </script>
 
 <template>
-  <div class="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+  <div class="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10">
     <div v-if="!cart.items.length" class="mx-auto max-w-md py-16 text-center">
       <h1 class="display text-3xl font-semibold">Your cart is empty</h1>
       <p class="mt-2 text-muted">Add a few things from a shop first.</p>

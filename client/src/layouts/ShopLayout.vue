@@ -80,7 +80,7 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
 <template>
   <div class="flex min-h-screen flex-col">
     <header class="sticky top-0 z-40 border-b border-line bg-card">
-      <div class="mx-auto flex h-16 max-w-6xl items-center gap-4 px-4 sm:px-6">
+      <div class="mx-auto flex h-16 max-w-7xl items-center gap-4 px-4 sm:px-6">
         <RouterLink to="/" class="shrink-0" aria-label="IsokoHub home"><Logo /></RouterLink>
 
         <nav class="ml-2 hidden items-center gap-0.5 lg:flex" aria-label="Main">
@@ -115,16 +115,20 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
             <span class="num">{{ cart.itemCount || "Cart" }}</span>
           </button>
 
-          <div v-if="auth.isAuthenticated" class="relative ml-1 hidden sm:block">
+          <div v-if="auth.isAuthenticated" class="relative z-50 ml-1 hidden lg:block">
             <details ref="accountMenu" class="group">
               <summary class="flex h-8 w-8 cursor-pointer list-none items-center justify-center overflow-hidden rounded-full bg-forest text-xs font-semibold text-white" aria-label="Account menu">
-                <img v-if="auth.user.avatar_url" :src="assetUrl(auth.user.avatar_url)" alt="" class="h-full w-full object-cover" />
+                <img v-if="auth.user.avatar_url" :src="assetUrl(auth.user.avatar_url)" alt="" class="h-full w-full object-cover object-center" />
                 <template v-else>{{ auth.firstName.slice(0, 1) }}</template>
               </summary>
-              <div class="absolute right-0 mt-2 w-52 rounded-lg bg-card shadow-[var(--shadow-card)] p-1.5 shadow-lg">
-                <p class="px-3 pb-2 pt-1.5 text-xs text-muted">Signed in as<br /><span class="font-semibold text-ink">{{ auth.user.name }}</span></p>
+              <div class="absolute right-0 z-50 mt-2 w-60 rounded-lg bg-card p-1.5 shadow-lg ring-1 ring-line">
+                <p class="px-3 pb-2 pt-1.5 text-xs text-muted">Signed in as<br /><span class="font-semibold text-ink">{{ auth.user.name }}</span><br /><span class="break-all text-[#159B83]">{{ auth.user.email }}</span></p>
                 <RouterLink v-if="auth.isVendor" to="/vendor" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">Back to my workspace</RouterLink>
-                <RouterLink v-else-if="auth.isCandidate" to="/careers/portal" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">My applications</RouterLink>
+                <template v-else-if="auth.isCandidate">
+                  <RouterLink to="/candidate" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">Candidate Portal</RouterLink>
+                  <RouterLink to="/candidate/applications" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">My applications</RouterLink>
+                  <RouterLink to="/candidate/profile" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">My profile</RouterLink>
+                </template>
                 <template v-else>
                   <RouterLink to="/orders" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">My orders</RouterLink>
                   <RouterLink to="/saved" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">Saved shops</RouterLink>
@@ -132,7 +136,7 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
                   <RouterLink to="/support" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">Help &amp; support</RouterLink>
                 </template>
                 <RouterLink v-if="!auth.isCandidate" to="/business" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">My businesses (staff)</RouterLink>
-                <RouterLink v-if="!auth.isCandidate" to="/careers/portal" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">My job applications</RouterLink>
+                <RouterLink v-if="!auth.isCandidate" to="/candidate/applications" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">My job applications</RouterLink>
                 <button class="block w-full rounded-md px-3 py-2 text-left text-sm text-danger hover:bg-danger-soft" @click="logout">Log out</button>
               </div>
             </details>
@@ -154,6 +158,18 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
 
       <!-- Scrolls on its own so every item is reachable on short screens; the header itself doesn't scroll. -->
       <div v-if="menuOpen" :class="auth.isCandidate ? 'max-h-[calc(100dvh-4rem)]' : 'max-h-[calc(100dvh-8rem)]'" class="overflow-y-auto overscroll-contain border-t border-line bg-paper px-4 pb-4 pt-3 lg:hidden">
+        <!-- Below 1024px the avatar lives here, inside the menu, instead of in the top bar. -->
+        <RouterLink v-if="auth.isAuthenticated" :to="auth.isVendor ? '/vendor' : auth.isCandidate ? '/candidate/profile' : '/account'" class="mb-2 flex items-center gap-3 rounded-lg border border-line bg-card p-3">
+          <span class="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-forest text-sm font-semibold text-white">
+            <img v-if="auth.user.avatar_url" :src="assetUrl(auth.user.avatar_url)" alt="" class="h-full w-full object-cover object-center" />
+            <template v-else>{{ auth.firstName.slice(0, 1) }}</template>
+          </span>
+          <span class="min-w-0">
+            <span class="block truncate font-semibold text-ink">{{ auth.user.name }}</span>
+            <span class="block truncate text-sm text-[#159B83]">{{ auth.user.email }}</span>
+            <span v-if="auth.user.user_ref" class="block text-xs text-muted">User Reference <span class="num">{{ auth.user.user_ref }}</span></span>
+          </span>
+        </RouterLink>
         <nav class="flex flex-col text-[0.95rem]">
           <RouterLink v-for="l in links" :key="l.to" :to="l.to" class="py-2.5 font-medium">{{ l.label }}</RouterLink>
           <template v-if="auth.isCustomer">
@@ -164,9 +180,13 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
           </template>
           <template v-if="auth.isAuthenticated && !auth.isCandidate">
             <RouterLink to="/business" class="py-2.5 font-medium">My businesses (staff)</RouterLink>
-            <RouterLink to="/careers/portal" class="py-2.5 font-medium">My job applications</RouterLink>
+            <RouterLink to="/candidate/applications" class="py-2.5 font-medium">My job applications</RouterLink>
           </template>
-          <RouterLink v-if="auth.isCandidate" to="/careers/portal" class="py-2.5 font-medium">My applications</RouterLink>
+          <template v-if="auth.isCandidate">
+            <RouterLink to="/candidate" class="py-2.5 font-medium">Candidate Portal</RouterLink>
+            <RouterLink to="/candidate/applications" class="py-2.5 font-medium">My applications</RouterLink>
+            <RouterLink to="/candidate/profile" class="py-2.5 font-medium">My profile</RouterLink>
+          </template>
           <button v-if="auth.isAuthenticated" class="py-2.5 text-left font-medium text-danger" @click="logout">Log out</button>
           <div v-else class="mt-2 grid grid-cols-2 gap-2">
             <RouterLink to="/login" class="btn btn-outline">Log in</RouterLink>

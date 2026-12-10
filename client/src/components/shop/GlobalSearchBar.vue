@@ -139,7 +139,9 @@ onBeforeUnmount(() => clearTimeout(timer));
 
 <template>
   <div class="border-b border-[#193B50]/30 bg-[#193B50]">
-    <div ref="root" class="relative mx-auto max-w-6xl px-4 py-2.5 sm:px-6" @focusout="onFocusOut">
+    <div class="mx-auto max-w-7xl px-4 py-2.5 sm:px-6">
+    <!-- Left-aligned and capped in width on every screen size, so it never stretches under the account menu. -->
+    <div ref="root" class="relative w-full max-w-2xl" @focusout="onFocusOut">
       <form role="search" class="flex items-center gap-2" @submit.prevent="submit">
         <label for="global-search" class="sr-only">Search shops, products, services, categories and sectors</label>
         <div class="relative flex-1">
@@ -179,7 +181,7 @@ onBeforeUnmount(() => clearTimeout(timer));
         :id="listId"
         role="listbox"
         aria-label="Search suggestions"
-        class="absolute left-4 right-4 top-full z-50 mt-1 max-h-[min(70vh,28rem)] overflow-y-auto rounded-lg border border-line bg-card p-1.5 text-ink shadow-lg sm:left-6 sm:right-6"
+        class="absolute left-0 right-0 top-full z-40 mt-1 max-h-[min(70vh,28rem)] overflow-y-auto rounded-lg border border-line bg-card p-1.5 text-ink shadow-lg"
       >
         <p v-if="!ready" class="px-3 py-2 text-sm text-muted">Type at least {{ MIN }} characters.</p>
         <template v-else>
@@ -218,6 +220,7 @@ onBeforeUnmount(() => clearTimeout(timer));
           </div>
         </template>
       </div>
+    </div>
     </div>
   </div>
 </template>

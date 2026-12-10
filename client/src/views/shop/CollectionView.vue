@@ -28,7 +28,7 @@ watch(() => route.params.slug, (s) => s && load(), { immediate: true });
 </script>
 
 <template>
-  <div class="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+  <div class="mx-auto max-w-7xl px-4 py-8 sm:px-6">
     <div v-if="loading" aria-busy="true"><div class="skeleton h-48 rounded-2xl" /><div class="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-4"><div v-for="n in 4" :key="n" class="skeleton aspect-square rounded-xl" /></div></div>
     <div v-else-if="error" class="py-16 text-center">
       <p class="display text-3xl font-semibold">{{ error }}</p>

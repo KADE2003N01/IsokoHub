@@ -54,7 +54,7 @@ const STATUS = { INVITED: "Invited", ACTIVE: "Active", SUSPENDED: "Suspended by 
 </script>
 
 <template>
-  <div class="mx-auto max-w-3xl px-4 py-10 sm:px-6">
+  <div class="mx-auto max-w-5xl px-4 py-10 sm:px-6">
     <p class="eyebrow">Business staff</p>
     <h1 class="display mt-1 text-3xl font-semibold">My businesses</h1>
     <p class="mt-1 text-sm text-ink-2">Shops whose owners added you to their team. You can only do what each owner allowed.</p>

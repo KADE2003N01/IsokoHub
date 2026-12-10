@@ -20,7 +20,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+  <div class="mx-auto max-w-7xl px-4 py-10 sm:px-6">
     <h1 class="display text-[2.2rem] font-semibold">Browse categories</h1>
     <p class="mt-1 max-w-2xl text-ink-2">From welders and carpenters to clothing shops, phone accessories and restaurants. Pick a category to see the businesses in it.</p>
 

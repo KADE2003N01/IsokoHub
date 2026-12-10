@@ -108,7 +108,7 @@ const categories = computed(() => market.categories.value.slice(0, 14));
 </script>
 
 <template>
-  <div class="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+  <div class="mx-auto max-w-7xl px-4 py-10 sm:px-6">
     <h1 class="display text-[2.2rem] font-semibold">Find products, services and shops</h1>
     <p class="mt-1 text-ink-2">Search every listed business by name or type, and compare the same item across shops by price, rating and ready time.</p>
 

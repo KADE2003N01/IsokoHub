@@ -132,7 +132,7 @@ watch(() => route.params.id, (id) => id && load(), { immediate: true });
 </script>
 
 <template>
-  <div v-if="loading" class="mx-auto max-w-6xl px-4 pt-6 sm:px-6">
+  <div v-if="loading" class="mx-auto max-w-7xl px-4 pt-6 sm:px-6">
     <div class="skeleton h-64 w-full" />
     <div class="skeleton mt-6 h-8 w-72" />
     <div class="skeleton mt-3 h-4 w-96 max-w-full" />
@@ -145,11 +145,11 @@ watch(() => route.params.id, (id) => id && load(), { immediate: true });
 
   <div v-else-if="vendor">
     <!-- Cover -->
-    <div class="mx-auto max-w-6xl sm:px-6 sm:pt-5">
+    <div class="mx-auto max-w-7xl sm:px-6 sm:pt-5">
       <FoodImage :src="vendor.cover_url" :alt="vendor.shop_name" eager class="h-52 text-6xl sm:h-72" rounded="sm:rounded-xl" />
     </div>
 
-    <div class="mx-auto max-w-6xl px-4 sm:px-6">
+    <div class="mx-auto max-w-7xl px-4 sm:px-6">
       <!-- Header -->
       <header class="flex flex-col gap-5 border-b border-line pb-6 pt-6 md:flex-row md:items-end md:justify-between">
         <div class="min-w-0">

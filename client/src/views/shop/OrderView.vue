@@ -115,7 +115,7 @@ function reviewed(review) {
 </script>
 
 <template>
-  <div class="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
+  <div class="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
     <RouterLink to="/orders" class="text-sm text-muted hover:text-ink">← All orders</RouterLink>
 
     <p v-if="error" class="mt-8 text-center text-lg">{{ error }}</p>

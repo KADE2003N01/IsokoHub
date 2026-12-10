@@ -50,8 +50,33 @@ const routes = [
 
   // ── Careers (public) and the Candidate Portal (signed-in applicants) ──
   { path: "/careers", name: "careers", component: () => import("../views/careers/CareersView.vue"), meta: { title: "Careers" } },
-  { path: "/careers/portal", name: "candidate-portal", component: () => import("../views/careers/CandidatePortalView.vue"), meta: { auth: true, layout: "bare", title: "My applications" } },
+  // The old portal address (links in earlier emails): forwards to the matching new page.
+  {
+    path: "/careers/portal",
+    name: "candidate-portal",
+    redirect: (to) => (to.query.application ? { path: `/candidate/applications/${to.query.application}`, query: {} } : to.query.tab === "profile" ? { path: "/candidate/profile", query: {} } : { path: "/candidate", query: {} }),
+  },
+  { path: "/careers/:id/apply", name: "vacancy-apply", component: () => import("../views/careers/ApplyView.vue"), meta: { auth: true, title: "Apply" } },
   { path: "/careers/:id", name: "vacancy", component: () => import("../views/careers/VacancyView.vue"), meta: { title: "Careers" } },
+
+  // ── Candidate Portal (/candidate/*): candidates, and customers or vendors for their own job
+  // applications. Signed-in only; the server limits every request to the person's own records.
+  {
+    path: "/candidate",
+    component: () => import("../layouts/CandidateLayout.vue"),
+    meta: { auth: true, layout: "bare", candidatePortal: true },
+    children: [
+      { path: "", name: "candidate-dashboard", component: () => import("../views/candidate/DashboardView.vue"), meta: { title: "Dashboard" } },
+      { path: "vacancies", name: "candidate-vacancies", component: () => import("../views/careers/CareersView.vue"), meta: { title: "Available vacancies" } },
+      { path: "vacancies/:id", name: "candidate-vacancy", component: () => import("../views/careers/VacancyView.vue"), meta: { title: "Vacancy" } },
+      { path: "vacancies/:id/apply", name: "candidate-vacancy-apply", component: () => import("../views/careers/ApplyView.vue"), meta: { title: "Apply" } },
+      { path: "applications", name: "candidate-applications", component: () => import("../views/candidate/ApplicationsView.vue"), meta: { title: "My applications" } },
+      { path: "applications/:id", name: "candidate-application", component: () => import("../views/candidate/ApplicationDetailView.vue"), meta: { title: "Application" } },
+      { path: "profile", name: "candidate-profile", component: () => import("../views/candidate/ProfileView.vue"), meta: { title: "My profile" } },
+      { path: "notifications", name: "candidate-notifications", component: () => import("../views/candidate/NotificationsView.vue"), meta: { title: "Notifications" } },
+      { path: "settings", name: "candidate-settings", component: () => import("../views/candidate/SettingsView.vue"), meta: { title: "Account settings" } },
+    ],
+  },
 
   // ── Auth ──
   { path: "/login", name: "login", component: () => import("../views/auth/LoginView.vue"), meta: { footer: true, guest: true, layout: "bare" } },
@@ -134,7 +159,7 @@ router.beforeEach(async (to) => {
   const staffMode = auth.isAuthenticated && !!shop.businessId;
 
   if (to.meta.guest && auth.isAuthenticated) {
-    if (auth.user?.role === "CANDIDATE") return { name: "candidate-portal" };
+    if (auth.user?.role === "CANDIDATE") return { name: "candidate-dashboard" };
     return auth.isVendor ? { name: "vendor-home" } : { name: "home" };
   }
   if (to.meta.auth && !auth.isAuthenticated) {
@@ -145,14 +170,14 @@ router.beforeEach(async (to) => {
     return { name: "vendor-home" };
   }
   if (to.meta.customer && auth.user?.role === "CANDIDATE" && !to.query.preview) {
-    return { name: "candidate-portal" };
+    return { name: "candidate-dashboard" };
   }
   if (to.meta.role && auth.user?.role !== to.meta.role) {
-    if (auth.user?.role === "CANDIDATE") return { name: "candidate-portal" };
+    if (auth.user?.role === "CANDIDATE") return { name: "candidate-dashboard" };
     return auth.isVendor ? { name: "vendor-home" } : { name: "home" };
   }
   if (auth.user?.role === "CANDIDATE" && to.matched.some((r) => r.path.startsWith("/business"))) {
-    return { name: "candidate-portal" };
+    return { name: "candidate-dashboard" };
   }
   // The business workspace: its owner, or staff who picked a business on /business.
   if (to.matched.some((r) => r.meta.workspace) && !auth.isVendor && !staffMode) {

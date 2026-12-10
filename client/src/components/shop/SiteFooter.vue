@@ -101,7 +101,7 @@ const legal = [
 <template>
   <footer class="mt-16 bg-[#193B50] text-[13px] text-white/70" aria-labelledby="footer-title">
     <h2 id="footer-title" class="sr-only">IsokoHub site links</h2>
-    <div class="mx-auto max-w-6xl px-4 pb-5 pt-9 sm:px-6">
+    <div class="mx-auto max-w-7xl px-4 pb-5 pt-9 sm:px-6">
       <div class="grid gap-x-8 gap-y-7 lg:grid-cols-[1.25fr_3fr]">
         <!-- Brand -->
         <div>

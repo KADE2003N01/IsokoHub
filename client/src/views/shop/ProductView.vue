@@ -76,7 +76,7 @@ async function add() {
 </script>
 
 <template>
-  <div class="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+  <div class="mx-auto max-w-7xl px-4 py-8 sm:px-6">
     <div v-if="loading" class="grid gap-8 md:grid-cols-2" aria-busy="true">
       <div class="skeleton aspect-square rounded-2xl" />
       <div><div class="skeleton h-6 w-40" /><div class="skeleton mt-4 h-10 w-3/4" /><div class="skeleton mt-4 h-24 w-full" /></div>

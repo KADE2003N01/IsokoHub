@@ -158,7 +158,7 @@ onMounted(async () => {
         v-for="o in active.slice(0, 2)"
         :key="o.id"
         :to="`/orders/${o.id}`"
-        class="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3 text-sm sm:px-6"
+        class="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3 text-sm sm:px-6"
       >
         <span class="h-2 w-2 shrink-0 animate-pulse rounded-full bg-brand-orange" />
         <span class="min-w-0 flex-1 truncate">
@@ -171,7 +171,7 @@ onMounted(async () => {
     </div>
 
     <!-- 1. Hero -->
-    <section class="mx-auto max-w-6xl px-4 pb-10 pt-10 sm:px-6 sm:pt-14" aria-labelledby="hero-title">
+    <section class="mx-auto max-w-7xl px-4 pb-10 pt-10 sm:px-6 sm:pt-14" aria-labelledby="hero-title">
       <div class="grid items-center gap-10 lg:grid-cols-[1.1fr_1fr]">
         <div>
           <p v-if="greeting" class="text-sm font-semibold text-brand-teal">{{ greeting }}</p>
@@ -216,7 +216,7 @@ onMounted(async () => {
     </section>
 
     <!-- How it works (visitors) -->
-    <section v-if="!auth.isAuthenticated" class="mx-auto max-w-6xl px-4 pb-4 sm:px-6" aria-labelledby="how-title">
+    <section v-if="!auth.isAuthenticated" class="mx-auto max-w-7xl px-4 pb-4 sm:px-6" aria-labelledby="how-title">
       <h2 id="how-title" class="sr-only">How IsokoHub works</h2>
       <ol class="grid gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-3">
         <li v-for="(s, i) in howSteps" :key="i" class="bg-card px-5 py-4">
@@ -228,19 +228,19 @@ onMounted(async () => {
     </section>
 
     <!-- 2. Categories -->
-    <section class="mx-auto max-w-6xl px-4 pt-12 sm:px-6" aria-labelledby="cat-title">
+    <section class="mx-auto max-w-7xl px-4 pt-12 sm:px-6" aria-labelledby="cat-title">
       <SectionHeader id="cat-title" title="Browse the marketplace" subtitle="Every kind of local business, in one place" link-label="All categories" :link-to="{ name: 'categories' }" />
       <div class="mt-6 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4">
         <SectorTile v-for="s in tiles" :key="s.key" :sector="s" :count="market.loaded.value ? market.counts.value[s.key] || 0 : null" />
       </div>
     </section>
 
-    <p v-if="market.error.value" class="mx-auto mt-8 max-w-6xl px-4 sm:px-6" role="alert">
+    <p v-if="market.error.value" class="mx-auto mt-8 max-w-7xl px-4 sm:px-6" role="alert">
       <span class="block rounded-md bg-danger-soft px-4 py-3 text-sm text-danger">{{ market.error.value }} <button class="link ml-1" @click="market.load(true)">Try again</button></span>
     </p>
 
     <!-- 3. Featured products: one recent listing per business -->
-    <section class="mx-auto max-w-6xl px-4 pt-14 sm:px-6" aria-labelledby="featured-title">
+    <section class="mx-auto max-w-7xl px-4 pt-14 sm:px-6" aria-labelledby="featured-title">
       <SectionHeader id="featured-title" title="Featured products" subtitle="Recently listed, one from each business" link-label="All products & services" :link-to="{ name: 'products' }" />
       <div v-if="!productsLoaded" class="mt-6 grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-4" aria-busy="true" aria-label="Loading products">
         <div v-for="i in 4" :key="i"><div class="skeleton aspect-square rounded-xl" /><div class="skeleton mt-3 h-4 w-3/4" /></div>
@@ -253,7 +253,7 @@ onMounted(async () => {
     </section>
 
     <!-- 4. Featured businesses -->
-    <section class="mx-auto max-w-6xl px-4 pt-14 sm:px-6" aria-labelledby="discover-title">
+    <section class="mx-auto max-w-7xl px-4 pt-14 sm:px-6" aria-labelledby="discover-title">
       <SectionHeader id="discover-title" title="Featured local businesses" subtitle="Open and well-reviewed businesses first, from across the marketplace" :link-label="market.vendors.value.length ? `See all ${market.vendors.value.length}` : ''" :link-to="{ name: 'shops' }" />
       <div v-if="market.loading.value && !market.loaded.value" class="mt-6 grid gap-x-6 gap-y-9 sm:grid-cols-2 lg:grid-cols-4">
         <div v-for="i in 4" :key="i"><div class="skeleton aspect-[16/10]" /><div class="skeleton mt-3 h-4 w-2/3" /><div class="skeleton mt-2 h-3 w-1/2" /></div>
@@ -265,7 +265,7 @@ onMounted(async () => {
     </section>
 
     <!-- 5. Collections the Owner published for the homepage -->
-    <section v-for="c in collections" :key="c.id" class="mx-auto max-w-6xl px-4 pt-14 sm:px-6" :aria-labelledby="`col-${c.id}`">
+    <section v-for="c in collections" :key="c.id" class="mx-auto max-w-7xl px-4 pt-14 sm:px-6" :aria-labelledby="`col-${c.id}`">
       <SectionHeader :id="`col-${c.id}`" :title="c.title" :subtitle="c.description || 'A collection chosen by IsokoHub'" :link-label="`See all ${c.item_count}`" :link-to="{ name: 'collection', params: { slug: c.slug } }" />
       <div class="mt-6 grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-4">
         <ProductCard v-for="i in c.items.slice(0, 4)" :key="i.id" :item="i" />
@@ -273,7 +273,7 @@ onMounted(async () => {
     </section>
 
     <!-- 6. New arrivals -->
-    <section v-if="arrivals.length" class="mx-auto max-w-6xl px-4 pt-14 sm:px-6" aria-labelledby="arrivals-title">
+    <section v-if="arrivals.length" class="mx-auto max-w-7xl px-4 pt-14 sm:px-6" aria-labelledby="arrivals-title">
       <SectionHeader id="arrivals-title" title="New arrivals" subtitle="The latest listings on IsokoHub" link-label="See newest" :link-to="{ name: 'products' }" />
       <div class="no-scrollbar -mx-4 mt-6 flex snap-x gap-4 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6">
         <ProductCard v-for="i in arrivals" :key="i.id" :item="i" class="w-40 shrink-0 snap-start sm:w-48" />
@@ -282,7 +282,7 @@ onMounted(async () => {
 
     <!-- 7. Most ordered: real orders only; hidden when there are none -->
     <section v-if="popular.length" class="mt-14 border-y border-line bg-paper-2/60 py-10" aria-labelledby="popular-title">
-      <div class="mx-auto max-w-6xl px-4 sm:px-6">
+      <div class="mx-auto max-w-7xl px-4 sm:px-6">
         <SectionHeader id="popular-title" title="Most ordered" subtitle="Ranked by units ordered on IsokoHub in the last 30 days" link-label="See the ranking" :link-to="{ name: 'products', query: { sort: 'popular' } }" />
         <div class="no-scrollbar -mx-4 mt-5 flex snap-x gap-4 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6">
           <ProductCard v-for="i in popular" :key="i.id" :item="i" show-sales class="w-40 shrink-0 snap-start sm:w-48" />
@@ -291,7 +291,7 @@ onMounted(async () => {
     </section>
 
     <!-- 8–12. Category rows (only categories with real listings) -->
-    <section v-for="r in filledRows" :key="r.key" class="mx-auto max-w-6xl px-4 pt-14 sm:px-6" :aria-labelledby="`row-${r.key}`">
+    <section v-for="r in filledRows" :key="r.key" class="mx-auto max-w-7xl px-4 pt-14 sm:px-6" :aria-labelledby="`row-${r.key}`">
       <SectionHeader :id="`row-${r.key}`" :title="r.title" :link-label="`More ${sectorByKey(r.sectors[0]).short.toLowerCase()}`" :link-to="{ name: 'products', query: { sector: r.sectors[0] } }" />
       <div class="mt-6 grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-4">
         <ProductCard v-for="i in r.items" :key="i.id" :item="i" />
@@ -299,7 +299,7 @@ onMounted(async () => {
     </section>
 
     <!-- Categories with nothing listed yet: one invitation, no placeholder products -->
-    <section v-if="emptyRows.length" class="mx-auto max-w-6xl px-4 pt-14 sm:px-6" aria-labelledby="open-title">
+    <section v-if="emptyRows.length" class="mx-auto max-w-7xl px-4 pt-14 sm:px-6" aria-labelledby="open-title">
       <div class="rounded-2xl bg-brand-navy p-7 text-white sm:p-9">
         <div class="grid gap-6 md:grid-cols-[1.3fr_1fr] md:items-center">
           <div>
@@ -317,7 +317,7 @@ onMounted(async () => {
     </section>
 
     <!-- 13. Newly added businesses -->
-    <section v-if="rows.newest.length" class="mx-auto max-w-6xl px-4 pt-14 sm:px-6" aria-labelledby="new-title">
+    <section v-if="rows.newest.length" class="mx-auto max-w-7xl px-4 pt-14 sm:px-6" aria-labelledby="new-title">
       <SectionHeader id="new-title" title="Newly added businesses" subtitle="The businesses that joined IsokoHub most recently" link-label="See newest" :link-to="{ name: 'shops', query: { sort: 'new' } }" />
       <div class="mt-6 grid gap-x-6 gap-y-9 sm:grid-cols-2 lg:grid-cols-4">
         <ShopCard v-for="v in rows.newest" :key="v.id" :vendor="v" />
@@ -325,7 +325,7 @@ onMounted(async () => {
     </section>
 
     <!-- 14. Selling on IsokoHub (visitors) -->
-    <section v-if="!auth.isAuthenticated" id="sell" class="mx-auto mt-20 max-w-6xl px-4 sm:px-6" aria-labelledby="sell-title">
+    <section v-if="!auth.isAuthenticated" id="sell" class="mx-auto mt-20 max-w-7xl px-4 sm:px-6" aria-labelledby="sell-title">
       <div class="grid overflow-hidden rounded-2xl bg-brand-navy text-white md:grid-cols-[1.15fr_1fr]">
         <div class="p-8 sm:p-10">
           <p class="eyebrow text-brand-orange">For business owners</p>

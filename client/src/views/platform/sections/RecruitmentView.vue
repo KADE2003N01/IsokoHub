@@ -18,6 +18,7 @@ import LoadState from "../../../components/platform/LoadState.vue";
 import Drawer from "../../../components/platform/Drawer.vue";
 import Facts from "../../../components/platform/Facts.vue";
 import Tabs from "../../../components/platform/Tabs.vue";
+import { readStoredFile, downloadStoredFile } from "../../../composables/useStoredFile.js";
 
 const platform = usePlatformStore();
 const toast = useToast();
@@ -204,14 +205,19 @@ async function removeDoc(a, replacing = false) {
   });
   if (res?.vacancy) (docs.value = res.vacancy), toast.success("Document removed."), loadVacancies();
 }
+const vacancyDocPath = (a) => `/recruitment/vacancies/${docs.value.id}/attachments/${a.id}`;
 async function downloadDoc(a) {
   try {
-    const r = await platformApi.get(`/recruitment/vacancies/${docs.value.id}/attachments/${a.id}`, { responseType: "blob" });
-    const url = URL.createObjectURL(r.data);
-    Object.assign(document.createElement("a"), { href: url, download: a.original_name }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    await downloadStoredFile(platformApi, vacancyDocPath(a), a.original_name);
   } catch (e) {
-    toast.error(platformError(e, "The document couldn't be downloaded."));
+    toast.error(e.message || "The document couldn't be downloaded.");
+  }
+}
+async function readDoc(a) {
+  try {
+    await readStoredFile(platformApi, vacancyDocPath(a));
+  } catch (e) {
+    toast.error(e.message || "The document couldn't be opened.");
   }
 }
 function startReplace(a) {
@@ -295,14 +301,19 @@ async function interviewDone(i, status) {
   const res = await runAction({ title: status === "COMPLETED" ? "Mark interview completed" : "Cancel interview", reason: false, confirmLabel: "Confirm", request: () => platformApi.patch(`/recruitment/applications/${a.value.id}/interviews/${i.id}`, { status }) });
   if (res) show(a.value.id);
 }
+const appDocPath = (d) => `/recruitment/applications/${a.value.id}/documents/${d.id}`;
 async function download(d) {
   try {
-    const r = await platformApi.get(`/recruitment/applications/${a.value.id}/documents/${d.id}`, { responseType: "blob" });
-    const url = URL.createObjectURL(r.data);
-    Object.assign(document.createElement("a"), { href: url, download: d.original_name }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    await downloadStoredFile(platformApi, appDocPath(d), d.original_name);
   } catch (e) {
-    toast.error(platformError(e, "The document couldn't be downloaded."));
+    toast.error(e.message || "The document couldn't be downloaded.");
+  }
+}
+async function read(d) {
+  try {
+    await readStoredFile(platformApi, appDocPath(d));
+  } catch (e) {
+    toast.error(e.message || "The document couldn't be opened.");
   }
 }
 const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", "ASSESSMENT"];
@@ -380,6 +391,7 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
               <Badge :tone="d.is_public ? 'good' : 'muted'">{{ d.is_public ? "Public" : "Private" }}</Badge>
             </div>
             <div class="flex flex-wrap gap-1.5">
+              <button class="btn btn-sm btn-ghost" @click="readDoc(d)">Read</button>
               <button class="btn btn-sm btn-ghost" @click="downloadDoc(d)">Download</button>
               <template v-if="!docs.archived_at">
                 <button class="btn btn-sm btn-ghost" :disabled="docsBusy" @click="toggleDocPublic(d)">{{ d.is_public ? "Make private" : "Make public" }}</button>
@@ -408,10 +420,10 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
       <template v-if="a">
         <div class="mb-4 flex flex-wrap gap-2"><Badge :value="a.status" /><Badge v-if="a.identity_verified_at" tone="good">Identity checked</Badge><Badge v-if="a.references_checked_at" tone="good">References checked</Badge></div>
         <h3 class="text-sm font-semibold">Applicant and account identity</h3>
-        <Facts :rows="[['Legal name (applicant-declared)', a.application_data?.legalName || unavailable], ['Account identity at submission', accountAtSubmission(a)], ['User Reference', a.candidate?.user?.user_ref || unavailable], ['Country', a.application_data?.country || unavailable], ['City or location', a.application_data?.city || unavailable], ['Legacy location (not separated)', !a.application_data?.country && a.application_data?.location || unavailable], ['Phone', a.application_data?.phone || unavailable], ['Alternative phone', a.application_data?.alternativePhone || unavailable], ['Employment status', a.application_data?.employmentStatus || unavailable], ['Employment status explanation', a.application_data?.employmentStatusOther || unavailable], ['Declaration', a.application_data?.declaration === true ? 'Confirmed' : a.application_data?.declaration === false ? 'Not confirmed' : unavailable], ['Submitted', when(a.submitted_at)]]" />
+        <Facts :rows="[['Legal name (applicant-declared)', a.application_data?.legalName || unavailable], ['National ID or passport number', a.application_data?.idNumber || 'Not collected (applied before this field existed)'], ['Account identity at submission', accountAtSubmission(a)], ['User Reference', a.candidate?.user?.user_ref || unavailable], ['Country', a.application_data?.country || unavailable], ['City or location', a.application_data?.city || unavailable], ['Legacy location (not separated)', !a.application_data?.country && a.application_data?.location || unavailable], ['Phone', a.application_data?.phone || unavailable], ['Alternative phone', a.application_data?.alternativePhone || unavailable], ['Contact first by', a.application_data?.contactChannels?.map((c) => (c === 'PHONE' ? 'Phone' : 'Email')).join(' and ') || unavailable], ['Employment status', a.application_data?.employmentStatus || unavailable], ['Employment status explanation', a.application_data?.employmentStatusOther || unavailable], ['Declaration', a.application_data?.declaration === true ? 'Confirmed' : a.application_data?.declaration === false ? 'Not confirmed' : unavailable], ['Submitted', when(a.submitted_at)]]" />
         <h3 class="mt-5 text-sm font-semibold">Education and experience</h3>
         <Facts :rows="[['Highest qualification', a.application_data?.education?.level || unavailable], ['Institution', a.application_data?.education?.institution || unavailable], ['Field of study', a.application_data?.education?.fieldOfStudy || unavailable], ['Graduation year', a.application_data?.education?.graduationYear || unavailable], ['Relevant experience', a.application_data?.experience?.years != null ? `${a.application_data.experience.years} years` : unavailable], ['Availability', availabilityAtSubmission(a.application_data)]]" />
-        <p v-if="a.application_data?.experience?.summary" class="mt-2 whitespace-pre-line text-sm text-ink-2">{{ a.application_data.experience.summary }}</p>
+        <p v-if="a.application_data?.experience?.summary" class="mt-2 whitespace-pre-line [overflow-wrap:anywhere] text-sm text-ink-2">{{ a.application_data.experience.summary }}</p>
         <h3 class="mt-5 text-sm font-semibold">Skills and strengths</h3>
         <p class="mt-1 text-sm text-ink-2"><strong>Professional / technical:</strong> {{ a.application_data?.skills?.join(", ") || unavailable }}</p>
         <p class="mt-1 text-sm text-ink-2"><strong>Personal strengths:</strong> {{ a.application_data?.softSkills?.join(", ") || unavailable }}</p>
@@ -422,7 +434,7 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
         </ul>
         <p v-if="a.vacancy.required_documents?.length" class="mt-2 text-xs text-muted">Required supporting documents: {{ a.vacancy.required_documents.join(", ") }}</p>
         <h3 class="mt-5 text-sm font-semibold">Full application statement</h3>
-        <p class="mt-1 whitespace-pre-line text-sm text-ink-2">{{ a.cover_letter || unavailable }}</p>
+        <p class="mt-1 whitespace-pre-line [overflow-wrap:anywhere] text-sm text-ink-2">{{ a.cover_letter || unavailable }}</p>
 
         <h3 class="mt-5 text-sm font-semibold">Information requests</h3>
         <ul class="mt-2 space-y-2 text-sm">
@@ -441,6 +453,7 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
             <strong v-else-if="d.category">{{ d.category.replaceAll('_', ' ').toLowerCase() }}: </strong>
             <strong v-else-if="d.kind === 'SUPPORTING'" class="text-muted">Unmatched historical document: </strong>
             <button class="link" @click="download(d)">{{ d.original_name }}</button>
+            <button class="text-xs font-semibold text-[#159B83] hover:underline" :aria-label="`Read ${d.original_name}`" @click="read(d)">Read</button>
             <span class="text-xs text-muted">{{ Math.ceil(d.size / 1024) }} KB</span>
           </li>
           <li v-if="!a.documents.length" class="text-muted">{{ unavailable }}</li>
@@ -450,7 +463,7 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
           <li v-for="i in a.interviews" :key="i.id" class="rounded-lg border border-line p-3">
             <p><strong>{{ i.kind.toLowerCase() }}</strong> · {{ when(i.scheduled_at) }} · {{ i.duration_minutes }} min <Badge :value="i.status" /></p>
             <p v-if="i.location" class="text-xs text-muted">{{ i.location }}</p>
-            <p v-if="i.submission" class="mt-1 whitespace-pre-line text-ink-2">Submission: {{ i.submission }}</p>
+            <p v-if="i.submission" class="mt-1 whitespace-pre-line [overflow-wrap:anywhere] text-ink-2">Submission: {{ i.submission }}</p>
             <div v-if="canAssist && i.status === 'SCHEDULED'" class="mt-2 flex gap-2">
               <button class="btn btn-sm btn-outline" @click="interviewDone(i, 'COMPLETED')">Completed</button>
               <button class="btn btn-sm btn-ghost" @click="interviewDone(i, 'CANCELLED')">Cancel</button>
@@ -460,12 +473,12 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
         </ul>
         <h3 class="mt-5 text-sm font-semibold">Offers</h3>
         <ul class="mt-2 space-y-2 text-sm">
-          <li v-for="o in a.offers" :key="o.id" class="rounded-lg border border-line p-3"><p><strong>{{ o.title }}</strong> · {{ o.employment_type.toLowerCase() }} <Badge :value="o.status" /></p><p class="mt-1 whitespace-pre-line text-ink-2">{{ o.terms }}</p></li>
+          <li v-for="o in a.offers" :key="o.id" class="rounded-lg border border-line p-3"><p><strong>{{ o.title }}</strong> · {{ o.employment_type.toLowerCase() }} <Badge :value="o.status" /></p><p class="mt-1 whitespace-pre-line [overflow-wrap:anywhere] text-ink-2">{{ o.terms }}</p></li>
           <li v-if="!a.offers.length" class="text-muted">None.</li>
         </ul>
         <h3 v-if="isOwner" class="mt-5 text-sm font-semibold">Owner-private assessment notes</h3>
         <ul v-if="isOwner" class="mt-2 space-y-2 text-sm">
-          <li v-for="n in a.notes || []" :key="n.id" class="rounded-lg bg-paper-2 p-3"><p class="whitespace-pre-line">{{ n.body }}</p><p class="mt-1 text-xs text-muted">{{ n.author?.name }} · {{ when(n.created_at) }}</p></li>
+          <li v-for="n in a.notes || []" :key="n.id" class="rounded-lg bg-paper-2 p-3"><p class="whitespace-pre-line [overflow-wrap:anywhere]">{{ n.body }}</p><p class="mt-1 text-xs text-muted">{{ n.author?.name }} · {{ when(n.created_at) }}</p></li>
           <li v-if="!a.notes?.length" class="text-muted">None.</li>
         </ul>
         <h3 class="mt-5 text-sm font-semibold">Application status history (candidate-visible events)</h3>

@@ -66,7 +66,7 @@ watch(sector, (s) => (document.title = `${s ? s.label : "Shops & businesses"} ·
     <section v-if="sector" class="relative overflow-hidden bg-brand-navy text-white">
       <img v-if="sector.image" :src="sector.image" alt="" class="absolute inset-0 h-full w-full object-cover opacity-35" />
       <div class="absolute inset-0 bg-gradient-to-r from-brand-navy via-brand-navy/85 to-brand-navy/30" aria-hidden="true" />
-      <div class="relative mx-auto max-w-6xl px-4 py-10 sm:px-6 sm:py-14">
+      <div class="relative mx-auto max-w-7xl px-4 py-10 sm:px-6 sm:py-14">
         <RouterLink :to="{ name: 'categories' }" class="text-sm text-white/75 underline-offset-4 hover:text-white hover:underline">← All categories</RouterLink>
         <h1 class="display mt-3 text-[2.3rem] font-semibold leading-tight sm:text-[2.9rem]">{{ sector.label }}</h1>
         <p class="mt-2 max-w-xl text-white/80">{{ sector.blurb }}.</p>
@@ -77,7 +77,7 @@ watch(sector, (s) => (document.title = `${s ? s.label : "Shops & businesses"} ·
       </div>
     </section>
 
-    <div class="mx-auto max-w-6xl px-4 sm:px-6" :class="sector ? 'pt-8' : 'pt-10'">
+    <div class="mx-auto max-w-7xl px-4 sm:px-6" :class="sector ? 'pt-8' : 'pt-10'">
       <template v-if="!sector">
         <h1 class="display text-[2.2rem] font-semibold">Shops &amp; businesses</h1>
         <p class="mt-1 max-w-2xl text-ink-2">Every business listed here was reviewed and approved by IsokoHub before appearing in the marketplace.</p>
