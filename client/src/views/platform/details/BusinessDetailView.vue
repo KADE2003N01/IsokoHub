@@ -190,6 +190,7 @@ const kindLabel = (k) => ({ PRODUCT: "Product", SERVICE: "Service" })[k] || "Not
               <p class="text-xs font-semibold uppercase tracking-wide text-muted">Owner (authorised representative)</p>
               <p class="mt-2 font-semibold">{{ b.owner.name }}</p>
               <p class="text-ink-2">{{ b.owner.email }}</p>
+              <p><span v-if="b.owner.userRef" class="font-mono text-xs text-muted">User Reference: <span class="font-semibold text-ink">{{ b.owner.userRef }}</span></span></p>
               <p class="mt-1 text-xs text-muted">{{ b.owner.emailVerified ? "Email confirmed" : "Email not confirmed" }} · account {{ b.owner.accountSuspended ? "suspended" : "active" }}</p>
             </div>
           </div>

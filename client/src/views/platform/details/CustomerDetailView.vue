@@ -92,7 +92,7 @@ async function act(kind) {
               <span v-else class="flex h-full w-full items-center justify-center text-lg font-semibold">{{ initials(c.name) }}</span>
             </div>
             <div class="min-w-0 flex-1">
-              <p class="font-mono text-xs font-semibold text-[#159B83]">Customer #{{ c.id }}</p>
+              <p class="font-mono text-xs font-semibold text-[#159B83]">Customer #{{ c.id }}<template v-if="c.userRef"> · User Reference: {{ c.userRef }}</template></p>
               <h1 class="display text-2xl font-semibold">{{ c.name }}</h1>
               <p class="text-sm text-ink-2">{{ c.email }} · joined {{ new Date(c.createdAt).toLocaleDateString() }}</p>
               <div class="mt-2 flex flex-wrap gap-1.5"><Badge :value="c.status" /><Badge v-if="c.candidate" tone="info">Also a job candidate</Badge></div>
@@ -112,7 +112,7 @@ async function act(kind) {
           <div class="rounded-xl border border-line bg-card p-5">
             <Facts
               :rows="[
-                ['Customer ID', `#${c.id}`], ['Name', c.name], ['Email', c.email], ['Phone', c.phone], ['Address', c.address],
+                ['Customer ID', `#${c.id}`], ['User Reference', c.userRef], ['Name', c.name], ['Email', c.email], ['Phone', c.phone], ['Address', c.address],
                 ['Registered', when(c.createdAt)], ['Status', c.status.toLowerCase()], ['Suspension reason', c.suspendedReason],
                 ['Completed order value', rwf(c.completedOrderValue)], ['Reviews written', c.reviews], ['Saved shops', c.favorites],
                 ['Job applications', c.candidate ? c.candidate.applications : 'None'],

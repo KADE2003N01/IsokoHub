@@ -119,7 +119,7 @@ async function place() {
 <template>
   <div class="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
     <div v-if="!cart.items.length" class="mx-auto max-w-md py-16 text-center">
-      <h1 class="display text-3xl font-semibold">Your basket is empty</h1>
+      <h1 class="display text-3xl font-semibold">Your cart is empty</h1>
       <p class="mt-2 text-muted">Add a few things from a shop first.</p>
       <RouterLink to="/" class="btn btn-primary mt-6">Browse shops</RouterLink>
     </div>
@@ -131,14 +131,14 @@ async function place() {
       <div class="mt-6 grid gap-8 lg:grid-cols-[1fr_380px]">
         <div class="space-y-6">
           <div v-if="vendor && !live" class="rounded-md bg-danger-soft px-4 py-3 text-sm text-danger">
-            {{ vendor.shop_name }} stopped taking orders. Your basket is saved, so try again when they reopen.
+            {{ vendor.shop_name }} stopped taking orders. Your cart is saved, so try again when they reopen.
           </div>
           <div v-if="problems.length" class="rounded-md bg-danger-soft px-4 py-3 text-sm text-danger">
-            <p class="font-semibold">Fix your basket before ordering:</p>
+            <p class="font-semibold">Fix your cart before ordering:</p>
             <ul class="mt-1 list-disc pl-5">
               <li v-for="p in problems" :key="p">{{ p }}</li>
             </ul>
-            <button class="mt-2 underline" @click="cart.open = true">Edit basket</button>
+            <button class="mt-2 underline" @click="cart.open = true">Edit cart</button>
           </div>
 
           <section class="card p-5 sm:p-6">

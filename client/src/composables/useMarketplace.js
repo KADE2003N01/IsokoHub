@@ -38,6 +38,19 @@ async function load(force = false) {
   return inflight;
 }
 
+// Public item categories (GET /menu/categories), fetched once per page load.
+const categories = ref([]);
+let categoriesInflight = null;
+function loadCategories() {
+  if (categories.value.length) return Promise.resolve(categories.value);
+  categoriesInflight ||= api
+    .get("/menu/categories")
+    .then(({ data }) => (categories.value = data.categories))
+    .catch(() => categories.value)
+    .finally(() => (categoriesInflight = null));
+  return categoriesInflight;
+}
+
 const groups = computed(() => groupBySector(vendors.value));
 const counts = computed(() => Object.fromEntries([...groups.value].map(([k, list]) => [k, list.length])));
 /** Sectors with businesses first (most first), then the empty ones, in their defined order. */
@@ -51,5 +64,5 @@ export function useMarketplace() {
     const auth = useAuthStore();
     watch(() => auth.user?.id, () => loaded.value && load(true));
   }
-  return { vendors, loading, loaded, error, load, groups, counts, sectorsByCount };
+  return { vendors, loading, loaded, error, load, groups, counts, sectorsByCount, categories, loadCategories };
 }

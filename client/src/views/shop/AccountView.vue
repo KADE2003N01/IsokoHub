@@ -8,6 +8,7 @@ import PasswordInput from "../../components/auth/PasswordInput.vue";
 import CodeInput from "../../components/auth/CodeInput.vue";
 import { assetUrl } from "../../lib/urls.js";
 import { initials } from "../../lib/format.js";
+import UserRef from "../../components/ui/UserRef.vue";
 
 const auth = useAuthStore();
 const toast = useToast();
@@ -136,6 +137,7 @@ async function signOutEverywhere() {
   <div class="mx-auto max-w-2xl px-4 py-10 sm:px-6">
     <h1 class="display text-[2.2rem] font-semibold">Account</h1>
     <p class="mt-1 text-sm text-muted">{{ auth.user.email }} · member since {{ new Date(auth.user.created_at).toLocaleDateString("en-GB", { month: "long", year: "numeric" }) }}</p>
+    <p v-if="auth.user.user_ref" class="mt-1"><UserRef :value="auth.user.user_ref" copy /> <span class="text-xs text-muted">· quote it when you contact support</span></p>
 
     <form class="card mt-8 space-y-4 p-6" @submit.prevent="save">
       <h2 class="display text-lg font-semibold">Profile</h2>

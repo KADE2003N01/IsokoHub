@@ -22,7 +22,7 @@ const workflow = [
 const decisions = [
   {
     need: "Customers are busy and want to order quickly.",
-    built: "Ordering takes three steps: pick a shop, add items, choose a time. The basket remembers itself if you get interrupted.",
+    built: "Ordering takes three steps: pick a shop, add items, choose a time. The cart remembers itself if you get interrupted.",
   },
   {
     need: "Prices are hard to find before you get to a shop.",

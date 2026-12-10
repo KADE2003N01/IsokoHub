@@ -10,7 +10,7 @@ import { rwf } from "../../lib/format.js";
 import FoodImage from "../../components/ui/FoodImage.vue";
 import ShopCard from "../../components/shop/ShopCard.vue";
 import { useMarketplace } from "../../composables/useMarketplace.js";
-import { sectorOf } from "../../lib/marketplace.js";
+import { matchVendors } from "../../lib/marketplace.js";
 
 const route = useRoute();
 const router = useRouter();
@@ -24,20 +24,13 @@ const maxPrice = ref(Number(route.query.max) || 0);
 const sort = ref("price");
 const openOnly = ref(false);
 const items = ref([]);
-const categories = ref([]);
 const loading = ref(false);
 const searched = ref(false);
 const error = ref("");
 const market = useMarketplace();
 
 // Businesses whose name, type, area or description match the words typed (from the public list).
-const matchingShops = computed(() => {
-  const term = (route.query.q || "").trim().toLowerCase();
-  if (!term) return [];
-  return market.vendors.value.filter((v) =>
-    [v.shop_name, v.cuisine, v.location, v.description, sectorOf(v).label].filter(Boolean).join(" ").toLowerCase().includes(term),
-  );
-});
+const matchingShops = computed(() => matchVendors(market.vendors.value, route.query.q));
 const shopsShown = computed(() => matchingShops.value.slice(0, 6));
 
 const results = computed(() => {
@@ -92,15 +85,15 @@ async function add(item) {
     const { data } = await api.get(`/vendors/${item.vendor.id}`);
     if (!cart.canAdd(data.vendor)) {
       const ok = await confirmDialog({
-        title: "Start a new basket?",
-        body: `Your basket has ${cart.itemCount} item${cart.itemCount > 1 ? "s" : ""} from ${cart.vendor.shop_name}. Each order goes to one shop, so adding ${item.name} from ${data.vendor.shop_name} will clear it.`,
-        confirmLabel: "Start new basket",
-        cancelLabel: "Keep my basket",
+        title: "Start a new cart?",
+        body: `Your cart has ${cart.itemCount} item${cart.itemCount > 1 ? "s" : ""} from ${cart.vendor.shop_name}. Each order goes to one shop, so adding ${item.name} from ${data.vendor.shop_name} will clear it.`,
+        confirmLabel: "Start new cart",
+        cancelLabel: "Keep my cart",
       });
       if (!ok) return;
     }
     cart.addItem(item, data.vendor);
-    toast.success(`${item.name} is in your basket.`, "Added to basket");
+    toast.success(`${item.name} is in your cart.`, "Added to cart");
   } catch (e) {
     toast.error(errMsg(e));
   }
@@ -109,12 +102,9 @@ async function add(item) {
 onMounted(async () => {
   run();
   market.load();
-  try {
-    categories.value = (await api.get("/menu/categories")).data.categories.slice(0, 14);
-  } catch {
-    /* optional */
-  }
+  market.loadCategories();
 });
+const categories = computed(() => market.categories.value.slice(0, 14));
 </script>
 
 <template>

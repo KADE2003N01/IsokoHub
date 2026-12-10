@@ -25,7 +25,7 @@ onMounted(() => list.load(1));
   <div>
     <PageHeader eyebrow="Accounts" title="Customers" description="Customer accounts on the marketplace. Emails and phone numbers are shown only to accounts allowed to see customers." />
     <div class="mb-4 flex flex-wrap gap-2">
-      <input v-model="q" type="search" class="field max-w-sm" placeholder="Search name, email, phone or #id" aria-label="Search customers" />
+      <input v-model="q" type="search" class="field max-w-sm" placeholder="Search name, email, phone, #id or User Reference" aria-label="Search customers" />
       <select v-model="status" class="field w-auto" aria-label="Status filter">
         <option value="">All statuses</option>
         <option value="active">Active</option>
@@ -41,7 +41,7 @@ onMounted(() => list.load(1));
           </thead>
           <tbody>
             <tr v-for="c in list.items" :key="c.id" class="border-b border-line last:border-0 hover:bg-paper-2/40">
-              <td class="px-4 py-3"><p class="font-medium">{{ c.name }} <span class="text-xs text-muted">#{{ c.id }}</span></p><p class="text-xs text-muted">{{ c.email }}</p></td>
+              <td class="px-4 py-3"><p class="font-medium">{{ c.name }} <span class="text-xs text-muted">#{{ c.id }}</span></p><p class="text-xs text-muted">{{ c.email }}</p><p><span v-if="c.userRef" class="font-mono text-xs text-muted">User Reference: <span class="font-semibold text-ink">{{ c.userRef }}</span></span></p></td>
               <td class="px-4 py-3"><Badge :value="c.status" /></td>
               <td class="px-4 py-3 num">{{ c.orders }}</td>
               <td class="px-4 py-3 text-ink-2">{{ new Date(c.createdAt).toLocaleDateString() }}</td>

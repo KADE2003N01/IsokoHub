@@ -7,6 +7,7 @@ import Logo from "../components/ui/Logo.vue";
 import CartDrawer from "../components/shop/CartDrawer.vue";
 import SiteFooter from "../components/shop/SiteFooter.vue";
 import VacancyNotice from "../components/shop/VacancyNotice.vue";
+import GlobalSearchBar from "../components/shop/GlobalSearchBar.vue";
 import { assetUrl } from "../lib/urls.js";
 import ThemeToggle from "../components/ui/ThemeToggle.vue";
 import { onMounted, onBeforeUnmount } from "vue";
@@ -47,7 +48,6 @@ const route = useRoute();
 const router = useRouter();
 const menuOpen = ref(false);
 const accountMenu = ref(null); // the <details> account dropdown
-const q = ref(route.query.q || "");
 
 // The header stays on screen (sticky), so close its menus after every navigation.
 watch(
@@ -57,13 +57,6 @@ watch(
     if (accountMenu.value) accountMenu.value.open = false;
   },
 );
-watch(() => route.query.q, (v) => (q.value = v || ""));
-
-function search() {
-  const term = q.value.trim();
-  if (term) router.push({ name: "search", query: { q: term } });
-}
-
 function logout() {
   auth.logout();
   cart.clear();
@@ -103,12 +96,7 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
           </RouterLink>
         </nav>
 
-        <form v-if="!auth.isCandidate" class="relative ml-auto hidden w-64 xl:block" @submit.prevent="search">
-          <svg class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
-          <input v-model="q" class="field h-9 pl-9 text-sm" placeholder="Search products, services or shops" aria-label="Search products, services or shops" />
-        </form>
-
-        <div class="ml-auto flex items-center gap-1 xl:ml-0">
+        <div class="ml-auto flex items-center gap-1">
           <template v-if="auth.isCustomer">
             <RouterLink to="/orders" class="btn btn-ghost btn-sm hidden sm:inline-flex">Orders</RouterLink>
             <RouterLink to="/saved" class="btn btn-ghost btn-sm hidden sm:inline-flex">Saved</RouterLink>
@@ -120,11 +108,11 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
             v-if="!auth.isVendor && !auth.isCandidate"
             class="btn btn-sm relative ml-1"
             :class="cart.itemCount ? 'btn-dark' : 'btn-outline'"
-            aria-label="Open basket"
+            :aria-label="cart.itemCount ? `Open cart, ${cart.itemCount} ${cart.itemCount === 1 ? 'item' : 'items'}` : 'Open cart'"
             @click="cart.open = true"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 8h14l-1.2 11.1a2 2 0 0 1-2 1.9H8.2a2 2 0 0 1-2-1.9z" /><path d="M9 8V6a3 3 0 0 1 6 0v2" /></svg>
-            <span class="num">{{ cart.itemCount || "Basket" }}</span>
+            <span class="num">{{ cart.itemCount || "Cart" }}</span>
           </button>
 
           <div v-if="auth.isAuthenticated" class="relative ml-1 hidden sm:block">
@@ -160,9 +148,12 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
         </div>
       </div>
 
+      <!-- Global search: part of the sticky header, so it sits right under the navigation and
+           takes its own space (it never covers page content). Hidden for candidate accounts. -->
+      <GlobalSearchBar v-if="!auth.isCandidate" />
+
       <!-- Scrolls on its own so every item is reachable on short screens; the header itself doesn't scroll. -->
-      <div v-if="menuOpen" class="max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-t border-line bg-paper px-4 pb-4 pt-3 lg:hidden">
-        <form v-if="!auth.isCandidate" class="mb-3" @submit.prevent="search"><input v-model="q" class="field" placeholder="Search products, services or shops" aria-label="Search products, services or shops" /></form>
+      <div v-if="menuOpen" :class="auth.isCandidate ? 'max-h-[calc(100dvh-4rem)]' : 'max-h-[calc(100dvh-8rem)]'" class="overflow-y-auto overscroll-contain border-t border-line bg-paper px-4 pb-4 pt-3 lg:hidden">
         <nav class="flex flex-col text-[0.95rem]">
           <RouterLink v-for="l in links" :key="l.to" :to="l.to" class="py-2.5 font-medium">{{ l.label }}</RouterLink>
           <template v-if="auth.isCustomer">

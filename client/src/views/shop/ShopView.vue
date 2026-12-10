@@ -249,7 +249,7 @@ watch(() => route.params.id, (id) => id && load(), { immediate: true });
             </template>
             <p v-else class="mt-2 text-sm text-muted">
               {{ canOrder ? "Tap Add on anything you fancy." : "Ordering opens when the shop does." }}
-              <template v-if="cart.items.length && !inBasketHere"><br /><br />Your basket has items from <strong class="text-ink-2">{{ cart.vendor.shop_name }}</strong>.</template>
+              <template v-if="cart.items.length && !inBasketHere"><br /><br />Your cart has items from <strong class="text-ink-2">{{ cart.vendor.shop_name }}</strong>.</template>
             </p>
           </div>
         </aside>
@@ -324,7 +324,7 @@ watch(() => route.params.id, (id) => id && load(), { immediate: true });
     <div v-if="inBasketHere && cart.items.length" class="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-card p-3 lg:hidden">
       <button class="btn btn-hot btn-lg w-full justify-between" @click="cart.open = true">
         <span class="num">{{ cart.itemCount }} item{{ cart.itemCount > 1 ? "s" : "" }}</span>
-        <span>View basket</span>
+        <span>View cart</span>
         <span class="num">{{ rwf(cart.subtotal) }}</span>
       </button>
     </div>
@@ -332,10 +332,10 @@ watch(() => route.params.id, (id) => id && load(), { immediate: true });
     <Lightbox :photos="lightbox.photos" :index="lightbox.index" @close="lightbox.index = null" @update:index="(i) => (lightbox.index = i)" />
     <ConfirmDialog
       :open="!!conflict"
-      title="Start a new basket?"
-      :body="`Your basket has ${cart.itemCount} item${cart.itemCount > 1 ? 's' : ''} from ${cart.vendor?.shop_name}. Each order goes to one shop, so adding ${conflict?.name} will clear it.`"
-      confirm-label="Start new basket"
-      cancel-label="Keep my basket"
+      title="Start a new cart?"
+      :body="`Your cart has ${cart.itemCount} item${cart.itemCount > 1 ? 's' : ''} from ${cart.vendor?.shop_name}. Each order goes to one shop, so adding ${conflict?.name} will clear it.`"
+      confirm-label="Start new cart"
+      cancel-label="Keep my cart"
       @close="conflict = null"
       @confirm="replaceBasket"
     />

@@ -8,6 +8,7 @@ import { errMsg } from "../../composables/useApi.js";
 import ShopForm from "../../components/vendor/ShopForm.vue";
 import FoodImage from "../../components/ui/FoodImage.vue";
 import PasswordInput from "../../components/auth/PasswordInput.vue";
+import UserRef from "../../components/ui/UserRef.vue";
 
 const shop = useShopStore();
 const auth = useAuthStore();
@@ -129,7 +130,7 @@ async function changePassword() {
 
       <section id="account" class="card p-5 sm:p-6">
         <h2 class="display text-xl font-semibold">Your account</h2>
-        <p class="mb-5 text-sm text-muted">Signed in as {{ auth.user?.email }}</p>
+        <p class="mb-5 text-sm text-muted">Signed in as {{ auth.user?.email }}<span v-if="auth.user?.user_ref"> · <UserRef :value="auth.user.user_ref" copy /></span></p>
         <form class="grid gap-4 sm:grid-cols-2" @submit.prevent="saveAccount">
           <div>
             <label class="label" for="ac-name">Your name</label>

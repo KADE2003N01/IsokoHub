@@ -30,7 +30,7 @@ onMounted(() => list.load(1));
     <PageHeader eyebrow="Marketplace partners" title="Businesses & vendors" description="Applications wait here for review. Approved businesses appear in the marketplace; suspended, pending or rejected ones never do." />
     <Tabs v-model="view" :tabs="[{ key: 'applications', label: 'Applications' }, { key: 'rejected', label: 'Rejected' }, { key: 'all', label: 'All businesses' }]" />
     <div class="mb-4 flex flex-wrap gap-2">
-      <input v-model="q" type="search" class="field max-w-sm" placeholder="Search shop, owner, location, SHOP-000123 or #id" aria-label="Search businesses" />
+      <input v-model="q" type="search" class="field max-w-sm" placeholder="Search shop, owner, location, SHOP-000123, #id or owner User Reference" aria-label="Search businesses" />
       <select v-if="view === 'all'" v-model="filter" class="field w-auto" aria-label="Filter">
         <option value="">All</option>
         <option value="APPROVED">Approved</option>
@@ -48,7 +48,7 @@ onMounted(() => list.load(1));
           </thead>
           <tbody>
             <tr v-for="v in list.items" :key="v.id" class="border-b border-line last:border-0 hover:bg-paper-2/40">
-              <td class="px-4 py-3"><p class="font-medium">{{ v.shopName }} <span class="font-mono text-xs text-muted">{{ v.businessCode }}</span></p><p class="text-xs text-muted">{{ v.owner.name }} · {{ v.location }}</p></td>
+              <td class="px-4 py-3"><p class="font-medium">{{ v.shopName }} <span class="font-mono text-xs text-muted">{{ v.businessCode }}</span></p><p class="text-xs text-muted">{{ v.owner.name }} · {{ v.location }}</p><p><span v-if="v.owner.userRef" class="font-mono text-xs text-muted">User Reference: <span class="font-semibold text-ink">{{ v.owner.userRef }}</span></span></p></td>
               <td class="px-4 py-3"><Badge :value="v.approvalStatus" /></td>
               <td class="px-4 py-3 text-xs">{{ v.verification }}</td>
               <td class="px-4 py-3"><Badge :value="String(v.visible)">{{ v.visible ? "Yes" : "No" }}</Badge></td>

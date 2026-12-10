@@ -175,3 +175,17 @@ export function listLabel(sector) {
   if (sector.kind === "services") return "Services & prices";
   return "Products";
 }
+
+/** Public businesses whose name, type, area, description or sector contain `term` (any case). */
+export function matchVendors(vendors, term) {
+  const t = (term || "").trim().toLowerCase();
+  if (!t) return [];
+  return vendors.filter((v) => [v.shop_name, v.cuisine, v.location, v.description, sectorOf(v).label].filter(Boolean).join(" ").toLowerCase().includes(t));
+}
+
+/** Sectors whose name or short name contain `term`. */
+export function matchSectors(term) {
+  const t = (term || "").trim().toLowerCase();
+  if (!t) return [];
+  return SECTORS.filter((s) => `${s.label} ${s.short}`.toLowerCase().includes(t));
+}

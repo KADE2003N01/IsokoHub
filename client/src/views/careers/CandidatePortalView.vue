@@ -8,7 +8,10 @@ import api, { errMsg } from "../../composables/useApi.js";
 import { useToast } from "../../composables/useToast.js";
 import { confirmDialog } from "../../composables/useConfirm.js";
 import { when } from "../../lib/format.js";
+import UserRef from "../../components/ui/UserRef.vue";
+import { useAuthStore } from "../../stores/auth.js";
 
+const auth = useAuthStore();
 const route = useRoute();
 const router = useRouter();
 const toast = useToast();
@@ -138,6 +141,7 @@ const availabilityAtSubmission = (data) => {
     <p class="eyebrow">Candidate Portal</p>
     <h1 class="display mt-1 text-3xl font-semibold">My applications</h1>
     <p class="mt-2 text-sm text-ink-2">Only you can see your applications here. <RouterLink to="/careers" class="link">Open positions</RouterLink></p>
+    <p v-if="auth.user?.user_ref" class="mt-1"><UserRef :value="auth.user.user_ref" copy /></p>
     <div class="mt-5 flex gap-1 border-b border-line">
       <button v-for="t in [{ k: 'applications', l: 'Applications' }, { k: 'profile', l: 'Candidate profile' }]" :key="t.k" class="-mb-px border-b-2 px-3 py-2 text-sm font-medium" :class="tab === t.k ? 'border-forest text-ink' : 'border-transparent text-ink-2'" @click="tab = t.k">{{ t.l }}</button>
     </div>

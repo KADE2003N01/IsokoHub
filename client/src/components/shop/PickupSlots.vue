@@ -59,7 +59,7 @@ const inTime = (iso) => {
       </button>
     </fieldset>
     <p v-else class="rounded-md border border-line bg-paper-2 px-4 py-3 text-sm text-ink">
-      No pickup times left today. {{ vendor?.shop_name }} closes at {{ vendor?.closes_at }}. Your basket is saved for later.
+      No pickup times left today. {{ vendor?.shop_name }} closes at {{ vendor?.closes_at }}. Your cart is saved for later.
     </p>
     <p v-if="slots.length" class="hint">Each 10-minute slot takes a limited number of orders so the shop isn't overwhelmed.</p>
   </div>

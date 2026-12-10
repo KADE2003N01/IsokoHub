@@ -163,6 +163,7 @@ async function removeResp(r) {
             <div class="min-w-0">
               <p class="truncate font-semibold">{{ a.name }}</p>
               <p class="truncate text-xs text-muted">{{ a.email }}</p>
+              <p><span v-if="a.userRef" class="font-mono text-xs text-muted">User Reference: <span class="font-semibold text-ink">{{ a.userRef }}</span></span></p>
             </div>
             <Badge :value="a.status" />
           </div>
@@ -204,7 +205,7 @@ async function removeResp(r) {
 
     <Drawer :open="!!open" :title="open?.name" @close="open = null">
       <template v-if="open">
-        <div class="mb-4 flex flex-wrap items-center gap-2"><Badge :value="open.status" /><span class="text-sm text-muted">{{ open.email }}</span></div>
+        <div class="mb-4 flex flex-wrap items-center gap-2"><Badge :value="open.status" /><span class="text-sm text-muted">{{ open.email }}</span><span v-if="open.userRef" class="font-mono text-xs text-muted">User Reference: <span class="font-semibold text-ink">{{ open.userRef }}</span></span></div>
         <Tabs :model-value="tab" :tabs="[{ key: 'profile', label: 'Profile' }, { key: 'permissions', label: 'Permissions', count: open.permissions.length }, { key: 'history', label: 'History' }]" @update:model-value="(v) => (v === 'history' ? loadHistory() : (tab = v))" />
         <template v-if="tab === 'profile'">
           <div v-if="open.status === 'PENDING_ONBOARDING'" class="mb-5 rounded-lg border border-[#F4A340]/50 bg-[#F4A340]/10 p-4 text-sm">

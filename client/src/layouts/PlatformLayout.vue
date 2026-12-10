@@ -110,6 +110,7 @@ async function signOut() {
             <div class="px-3 py-2">
               <p class="truncate font-semibold">{{ platform.me?.user?.name }}</p>
               <p class="truncate text-xs text-muted">{{ platform.me?.user?.email }}</p>
+              <p v-if="platform.me?.user?.userRef" class="mt-0.5 text-xs text-muted">User Reference: <span class="num font-semibold text-ink">{{ platform.me.user.userRef }}</span></p>
               <p class="mt-1 text-xs" :class="platform.isOwner ? 'text-[#c27716]' : 'text-[#159B83]'">{{ roleLabel }}</p>
             </div>
             <button class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-danger hover:bg-paper-2" :disabled="signingOut" @click="signOut">

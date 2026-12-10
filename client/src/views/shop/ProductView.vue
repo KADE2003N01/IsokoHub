@@ -57,16 +57,16 @@ async function add() {
     const { data } = await api.get(`/vendors/${vendor.value.id}`);
     if (!cart.canAdd(data.vendor)) {
       const ok = await confirmDialog({
-        title: "Start a new basket?",
-        body: `Your basket has ${cart.itemCount} item${cart.itemCount > 1 ? "s" : ""} from ${cart.vendor.shop_name}. Each order goes to one shop, so adding ${item.value.name} will clear it.`,
-        confirmLabel: "Start new basket",
-        cancelLabel: "Keep my basket",
+        title: "Start a new cart?",
+        body: `Your cart has ${cart.itemCount} item${cart.itemCount > 1 ? "s" : ""} from ${cart.vendor.shop_name}. Each order goes to one shop, so adding ${item.value.name} will clear it.`,
+        confirmLabel: "Start new cart",
+        cancelLabel: "Keep my cart",
       });
       if (!ok) return;
       cart.clear();
     }
     cart.addItem(item.value, data.vendor);
-    toast.success(`${item.value.name} is in your basket.`, "Added to basket");
+    toast.success(`${item.value.name} is in your cart.`, "Added to cart");
   } catch (e) {
     toast.error(errMsg(e));
   } finally {
@@ -114,7 +114,7 @@ async function add() {
 
           <div class="mt-6 flex flex-wrap gap-2">
             <button v-if="!auth.isVendor && !auth.isCandidate" class="btn btn-brand btn-lg" :disabled="!canOrder || adding" @click="add">
-              {{ adding ? "Adding…" : inBasket ? `Add another (${inBasket} in basket)` : "Add to basket" }}
+              {{ adding ? "Adding…" : inBasket ? `Add another (${inBasket} in cart)` : "Add to cart" }}
             </button>
             <a v-if="vendor.phone" :href="`tel:${vendor.phone}`" class="btn btn-outline btn-lg">{{ item.kind === "SERVICE" ? "Call about this service" : "Call the business" }}</a>
           </div>
