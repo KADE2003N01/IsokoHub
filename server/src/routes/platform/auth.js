@@ -7,6 +7,9 @@ import * as platformAuth from "../../platform/auth/authService.js";
 import { requirePlatform, requireStepUp } from "../../platform/guard.js";
 import * as admins from "../../platform/admins/adminService.js";
 import * as webauthn from "../../platform/auth/webauthn.js";
+import * as profile from "../../platform/auth/profile.js";
+import { upload, fileUrl, validateImageFiles } from "../../middleware/upload.js";
+import { AppError } from "../../utils/errors.js";
 import { PgStore } from "../../utils/pgRateLimit.js";
 
 const router = Router();
@@ -46,6 +49,18 @@ router.post("/auth/2fa/verify", codesPerIp, handle((req) => platformAuth.verify(
 router.post("/auth/recovery", codesPerIp, handle((req) => platformAuth.useRecoveryCode(req.body, req)));
 
 router.get("/auth/me", requirePlatform, handle((req) => platformAuth.me(req.platform)));
+
+// ── My profile (the signed-in platform account's OWN details) ──
+router.get("/me/profile", requirePlatform, handle((req) => profile.myProfile(req.platform)));
+router.patch("/me/profile", requirePlatform, handle((req) => profile.updateMyProfile(req.platform, req.body, req)));
+router.post("/me/avatar", requirePlatform, upload.single("avatar"), handle(async (req) => {
+  if (!req.file) throw new AppError("Choose a photo (JPG, PNG or WebP, up to 4 MB).", 400, "VALIDATION");
+  await validateImageFiles([req.file]);
+  return profile.setMyAvatar(req.platform, fileUrl(req.file), req);
+}));
+router.delete("/me/avatar", requirePlatform, handle((req) => profile.setMyAvatar(req.platform, null, req)));
+// Current password + fresh two-factor; ends every session of the account.
+router.post("/me/password", codesPerIp, requirePlatform, requireStepUp(10), handle((req) => profile.changeMyPassword(req.platform, req.body, req)));
 router.post("/auth/logout", requirePlatform, handle((req) => platformAuth.logout(req.platform, req)));
 router.post("/auth/step-up", codesPerIp, requirePlatform, handle((req) => platformAuth.stepUp(req.platform, req.body, req)));
 // New recovery codes: signed-in session + a current authenticator code in the request.
