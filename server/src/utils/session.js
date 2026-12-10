@@ -30,6 +30,7 @@ export function readSessionToken(token) {
 export function publicUser(user) {
   return {
     id: user.id,
+    user_ref: user.user_ref ?? null,
     name: user.name,
     email: user.email,
     phone: user.phone,

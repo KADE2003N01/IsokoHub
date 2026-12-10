@@ -101,6 +101,31 @@ test("migrations 5–11 on a populated database preserve every existing row", as
   const cats = await populated.query(`SELECT name, slug FROM "Category" ORDER BY name`);
   await check(t, cats.map((c) => c.name).join() === "Breakfast,Drinks,Lunch,Snacks" && cats.every((c) => /^[a-z0-9-]+$/.test(c.slug)), "categories filled from menus already in use (MenuItem unchanged)", cats);
 
+  // User Reference numbers (migration h): every existing account backfilled, unique, 8 digits.
+  const refs = await populated.query(`SELECT id, user_ref FROM "User" ORDER BY id`);
+  await check(t, refs.length === 39 && refs.every((r) => /^[1-9][0-9]{7}$/.test(r.user_ref)), "every existing account got an eight-digit User Reference", refs.slice(0, 3));
+  await check(t, new Set(refs.map((r) => r.user_ref)).size === refs.length, "…all different (one scope for customers, vendors, admins and the owner)");
+  const steps = refs.slice(1).map((r, i) => Number(r.user_ref) - Number(refs[i].user_ref));
+  await check(t, !steps.every((s) => s === steps[0]), "…not a sequence (no fixed step between consecutive accounts)", steps.slice(0, 5));
+  await populated.exec(`INSERT INTO "User" (name, email, role) SELECT 'Burst ' || g, 'burst' || g || '@example.test', 'CUSTOMER' FROM generate_series(1, 40) g`);
+  await Promise.all(Array.from({ length: 25 }, (_, i) => populated.exec(`INSERT INTO "User" (name, email, role) VALUES ('Parallel ${i}', 'parallel${i}@example.test', 'CUSTOMER')`)));
+  const fresh = await populated.query(`SELECT user_ref FROM "User" WHERE email LIKE 'burst%' OR email LIKE 'parallel%'`);
+  const allRefs = await populated.query(`SELECT count(*)::int n, count(DISTINCT user_ref)::int d FROM "User"`);
+  await check(t, fresh.length === 65 && fresh.every((r) => /^[1-9][0-9]{7}$/.test(r.user_ref)) && allRefs[0].n === allRefs[0].d, "new accounts (one multi-row insert and 25 parallel inserts) get valid, unique references automatically", allRefs[0]);
+  const [first] = refs;
+  const changed = await populated.exec(`UPDATE "User" SET user_ref = '12345678' WHERE id = ${first.id}`).then(() => "accepted", (e) => String(e.message));
+  await check(t, /cannot be changed/i.test(changed), "changing a reference is refused (trigger)", changed);
+  const [still] = await populated.query(`SELECT user_ref FROM "User" WHERE id = ${first.id}`);
+  await check(t, still.user_ref === first.user_ref, "…and the stored reference is unchanged");
+  const other = await populated.exec(`UPDATE "User" SET name = 'Renamed' WHERE id = ${first.id}`).then(() => "accepted", (e) => String(e.message));
+  await check(t, other === "accepted", "other profile edits still work", other);
+  const dup = await populated.exec(`INSERT INTO "User" (name, email, role, user_ref) VALUES ('Dup', 'dup@example.test', 'CUSTOMER', '${refs[1].user_ref}')`).then(() => "accepted", (e) => String(e.message));
+  await check(t, /User_user_ref_key|unique|23505/i.test(dup), "a duplicate reference is refused (unique index)", dup);
+  for (const bad of ["01234567", "1234567", "123456789", "1234567a"]) {
+    const r = await populated.exec(`INSERT INTO "User" (name, email, role, user_ref) VALUES ('Bad', 'bad${bad}@example.test', 'CUSTOMER', '${bad}')`).then(() => "accepted", (e) => String(e.message));
+    await check(t, /User_user_ref_format|check/i.test(r), `a malformed reference "${bad}" is refused (check constraint)`, r);
+  }
+
   // New rows after the migration: new shops start PENDING.
   await populated.exec(`INSERT INTO "User" (name, email, role) VALUES ('New Vendor', 'new.vendor@example.test', 'VENDOR')`);
   await populated.exec(`INSERT INTO "Vendor" (user_id, shop_name, location, phone) SELECT id, 'New Shop', 'Campus', '0780000000' FROM "User" WHERE email = 'new.vendor@example.test'`);

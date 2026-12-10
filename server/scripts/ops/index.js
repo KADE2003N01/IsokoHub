@@ -26,6 +26,8 @@ export function readOnlyUrl(raw) {
   u.searchParams.set("options", "-c default_transaction_read_only=on");
   return u.toString();
 }
+// The normal (writable) connection, kept for the reveal helper (scripts/ops/reveal.js) only.
+const writableUrl = process.env.DATABASE_URL;
 if (kind === READ) {
   const base = process.env.DIRECT_URL || process.env.DATABASE_URL;
   if (base) process.env.DATABASE_URL = readOnlyUrl(base);
@@ -47,6 +49,7 @@ const svc = {
   settings: await import("../../src/platform/settings.js"),
   twoFactor: await import("../../src/platform/auth/temporaryTwoFactor.js"),
   staff: await import("../../src/platform/businessStaffManagement.js"),
+  reports: await import("../../src/platform/reports/directory.js"),
 };
 
 function question(q, { hidden = false } = {}) {
@@ -64,6 +67,7 @@ function question(q, { hidden = false } = {}) {
 
 const io = {
   isTTY: !!(process.stdin.isTTY && process.stdout.isTTY),
+  columns: process.stdout.isTTY ? process.stdout.columns : undefined,
   print: (s) => console.log(s),
   progress: (s) => console.error(s),
   error: (s) => console.error(`\n${s}\n`),
@@ -80,6 +84,22 @@ const deps = {
   verifyReadOnly: async () => {
     const [r] = await prisma.$queryRawUnsafe("SHOW default_transaction_read_only");
     return r?.default_transaction_read_only === "on";
+  },
+  // Owner code check + audit record on the normal connection, in a separate process (this one
+  // is read-only for read commands). The request goes over stdin, never the command line.
+  authorizeReveal: (request) => {
+    const r = spawnSync(process.execPath, [path.join(here, "reveal.js")], {
+      input: JSON.stringify(request),
+      env: { ...process.env, DATABASE_URL: writableUrl },
+      stdio: ["pipe", "pipe", "inherit"],
+      encoding: "utf8",
+      timeout: 60000,
+    });
+    let out = null;
+    try {
+      out = JSON.parse(String(r.stdout || "").trim().split("\n").pop());
+    } catch {}
+    if (!out?.ok) throw Object.assign(new Error(out?.message || "Couldn't authorize the reveal. Nothing was shown."), { statusCode: 403 });
   },
   runExternal: (script, args) => spawnSync(process.execPath, [path.join(here, "../..", script), ...args], { stdio: "inherit" }).status ?? 1,
 };

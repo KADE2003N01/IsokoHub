@@ -16,6 +16,7 @@ import { auditFor } from "../auditQuery.js";
 import { sendPasswordReset } from "../customers/service.js";
 import { isVendorVisible, businessCode, parseBusinessCode } from "../../utils/marketplace.js";
 import { sectorOfType } from "../../utils/sectors.js";
+import { userRefClauses } from "../userRef.js";
 
 const KIND = "Business";
 
@@ -39,7 +40,8 @@ function searchWhere(q) {
     { user: { email: { contains: s, mode: "insensitive" } } },
     { user: { name: { contains: s, mode: "insensitive" } } },
   ];
-  if (/^\d+$/.test(s)) or.push({ id: Number(s) }, { user_id: Number(s) });
+  if (/^\d+$/.test(s) && s.length < 10) or.push({ id: Number(s) }, { user_id: Number(s) });
+  or.push(...userRefClauses(s, (ref) => ({ user: { user_ref: ref } })));
   const code = parseBusinessCode(s);
   if (code) or.push({ id: code });
   return { OR: or };
@@ -49,7 +51,7 @@ const LIST_SELECT = {
   id: true, shop_name: true, location: true, cuisine: true, phone: true, is_open: true, created_at: true, rating_avg: true, rating_count: true,
   approval_status: true, approval_basis: true, submitted_at: true, reviewed_at: true, rejection_reason: true, identity_verified_at: true, ownership_verified_at: true,
   suspended_at: true, suspended_reason: true,
-  user: { select: { id: true, name: true, email: true, phone: true, suspended_at: true, email_verified_at: true } },
+  user: { select: { id: true, user_ref: true, name: true, email: true, phone: true, suspended_at: true, email_verified_at: true } },
   _count: { select: { menu_items: true, orders: true, members: true } },
 };
 
@@ -68,7 +70,7 @@ const row = (v) => ({
   ownershipVerifiedAt: v.ownership_verified_at,
   businessSuspended: !!v.suspended_at,
   visible: isVendorVisible(v),
-  owner: { id: v.user.id, name: v.user.name, email: v.user.email, accountSuspended: !!v.user.suspended_at, emailVerified: !!v.user.email_verified_at },
+  owner: { id: v.user.id, userRef: v.user.user_ref, name: v.user.name, email: v.user.email, accountSuspended: !!v.user.suspended_at, emailVerified: !!v.user.email_verified_at },
   counts: { menuItems: v._count.menu_items, orders: v._count.orders, staff: v._count.members },
   rating: { average: v.rating_avg, count: v.rating_count },
   submittedAt: v.submitted_at,

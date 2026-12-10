@@ -12,6 +12,7 @@ import * as email from "../../services/email/emailService.js";
 import { AppError } from "../../utils/errors.js";
 import { authorize, can, auditActor, auditDetails, parseId, parseReason, paging, pageResult, NOT_FOUND, CONFLICT } from "../actors.js";
 import { auditFor } from "../auditQuery.js";
+import { userRefClauses } from "../userRef.js";
 
 const KIND = "Customer";
 
@@ -19,7 +20,8 @@ function searchWhere(q) {
   const s = typeof q === "string" ? q.trim() : "";
   if (!s) return {};
   const or = [{ name: { contains: s, mode: "insensitive" } }, { email: { contains: s, mode: "insensitive" } }, { phone: { contains: s } }];
-  if (/^\d+$/.test(s)) or.push({ id: Number(s) });
+  if (/^\d+$/.test(s) && s.length < 10) or.push({ id: Number(s) });
+  or.push(...userRefClauses(s));
   return { OR: or };
 }
 
@@ -29,10 +31,11 @@ export function statusOf(u) {
   return "ACTIVE";
 }
 
-const LIST_SELECT = { id: true, name: true, email: true, phone: true, email_verified_at: true, google_id: true, suspended_at: true, created_at: true, _count: { select: { orders: true } } };
+const LIST_SELECT = { id: true, user_ref: true, name: true, email: true, phone: true, email_verified_at: true, google_id: true, suspended_at: true, created_at: true, _count: { select: { orders: true } } };
 
 const row = (u) => ({
   id: u.id,
+  userRef: u.user_ref,
   name: u.name,
   email: u.email,
   phone: u.phone,

@@ -9,6 +9,7 @@ import prisma from "../../utils/prisma.js";
 import * as audit from "../audit.js";
 import { AppError } from "../../utils/errors.js";
 import { authorize, auditActor, auditDetails, parseId, parseReason, cleanText, paging, pageResult, NOT_FOUND, CONFLICT } from "../actors.js";
+import { userRefClauses } from "../userRef.js";
 
 export const CATEGORIES = {
   question: "General question",
@@ -108,9 +109,9 @@ export async function list(actor, query = {}) {
   else if (query.status === "active") where.status = { in: OPEN_STATES };
   if (CATEGORIES[query.category]) where.category = query.category;
   if (query.mine === "1" && actor.kind === "platform") where.assigned_to_id = actor.id;
-  if (query.q) where.OR = [{ reference: { contains: String(query.q), mode: "insensitive" } }, { subject: { contains: String(query.q), mode: "insensitive" } }];
+  if (query.q) where.OR = [{ reference: { contains: String(query.q), mode: "insensitive" } }, { subject: { contains: String(query.q), mode: "insensitive" } }, ...userRefClauses(String(query.q), (ref) => ({ opened_by: { user_ref: ref } }))];
   const [items, total] = await Promise.all([
-    prisma.supportCase.findMany({ where, orderBy: [{ updated_at: "desc" }], take: p.take, skip: p.skip, select: { id: true, reference: true, subject: true, category: true, status: true, priority: true, opener_role: true, created_at: true, updated_at: true, opened_by: { select: { id: true, name: true } }, assigned_to: { select: { id: true, name: true } }, vendor: { select: { id: true, shop_name: true } }, order: { select: { id: true, code: true } }, _count: { select: { messages: true, notes: true } } } }),
+    prisma.supportCase.findMany({ where, orderBy: [{ updated_at: "desc" }], take: p.take, skip: p.skip, select: { id: true, reference: true, subject: true, category: true, status: true, priority: true, opener_role: true, created_at: true, updated_at: true, opened_by: { select: { id: true, user_ref: true, name: true } }, assigned_to: { select: { id: true, name: true } }, vendor: { select: { id: true, shop_name: true } }, order: { select: { id: true, code: true } }, _count: { select: { messages: true, notes: true } } } }),
     prisma.supportCase.count({ where }),
   ]);
   return { ...pageResult(items, total, p), categories: CATEGORIES };
@@ -122,7 +123,7 @@ export async function get(actor, rawId) {
   const c = await prisma.supportCase.findUnique({
     where: { id },
     include: {
-      opened_by: { select: { id: true, name: true, email: true, role: true } },
+      opened_by: { select: { id: true, user_ref: true, name: true, email: true, role: true } },
       assigned_to: { select: { id: true, name: true } },
       vendor: { select: { id: true, shop_name: true } },
       order: { select: { id: true, code: true, status: true, total_amount: true, payment_status: true } },

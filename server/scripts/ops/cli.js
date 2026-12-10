@@ -13,10 +13,14 @@
 //      code (D2); ordinary access removal stays fast
 //   6. the services write the audit record (actor_label "terminal: <operator>")
 //
-// Emails and phone numbers are masked unless --show-email. Passwords, PINs, TOTP secrets and
-// recovery codes are never logged; the few that must be shown (a 2FA-reset PIN, new recovery
-// codes) are printed once to the terminal only.
-import { authorize, maskEmail, maskPhone, terminalActor } from "../../src/platform/actors.js";
+// Personal data (emails, phones, addresses, pending emails, IPs) is masked. The platform owner
+// may reveal it on a READ command with --show-private (--show-email is the older spelling):
+// the owner's current authenticator code is checked and the reveal is audited (categories and
+// record ids, never the values) BEFORE anything is printed. Passwords, PINs, TOTP secrets and
+// recovery codes are never shown that way; the few that must be shown (a 2FA-reset PIN, new
+// recovery codes) are printed once to the terminal only, by the command that issues them.
+import { authorize, maskEmail, terminalActor } from "../../src/platform/actors.js";
+import { PRIVATE_KEYS, maskValue, revealScope } from "../../src/platform/privacy.js";
 
 export const READ = "read";
 export const REMOVE = "remove";
@@ -57,31 +61,92 @@ const businessIdArg = (opts) => {
 export class CliError extends Error {}
 
 // ── Output ──
-const SENSITIVE_KEYS = new Set(["email", "platform_email", "sentTo", "phone", "payment_phone"]);
-const ALWAYS_REDACT = /password|jwt|token|ticket|secret|totp|manual.?key|recovery.?codes?|code_hash|public.?key/i;
+// Personal data (emails, phones, addresses, pending emails, IPs) is masked unless the owner
+// reveals it (--show-private, see run()). Secrets are ALWAYS replaced, revealed or not.
+const ALWAYS_REDACT = /password|jwt|token|ticket|secret|totp|manual.?key|recovery.?codes?|code_hash|public.?key|credential.?id|challenge/i;
+// A yes/no flag or a count is never a secret, even when its name mentions one
+// ("recoveryCodesLeft: 3", "hasPassword: true").
+const harmless = (k, v) => typeof v === "boolean" || v === null || (typeof v === "number" && /(left|count|keys)$/i.test(k));
 export function masked(value, show, redactEnrollmentPin = false) {
   if (Array.isArray(value)) return value.map((v) => masked(v, show, redactEnrollmentPin));
   if (value && typeof value === "object" && !(value instanceof Date)) {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => {
-      if (ALWAYS_REDACT.test(k) || (redactEnrollmentPin && /enrollment.?pin|^pin$/i.test(k))) {
-        return [k, "[redacted]"];
-      }
-      if (SENSITIVE_KEYS.has(k) && typeof v === "string") {
-        return [k, show ? v : k.includes("phone") ? maskPhone(v) : maskEmail(v)];
-      }
+      if (redactEnrollmentPin && /enrollment.?pin|^pin$/i.test(k) && typeof v !== "boolean") return [k, "[redacted]"];
+      if (ALWAYS_REDACT.test(k) && !harmless(k, v)) return [k, "[redacted]"];
+      if (PRIVATE_KEYS[k] && typeof v === "string") return [k, show ? v : maskValue(k, v)];
       return [k, masked(v, show, redactEnrollmentPin)];
     }));
   }
   return value;
 }
 
+/**
+ * A bordered table: every row and column has visible lines.
+ *   ┌────┬──────────┐
+ *   │ ID │ Name     │
+ *   ├────┼──────────┤
+ *   │  7 │ Jane Doe │
+ *   └────┴──────────┘
+ * Cells longer than 40 characters end in "…". Number-only columns are right-aligned.
+ */
+const MAX_CELL = 40;
 export function table(rows, cols) {
   if (!rows.length) return "  (none)";
-  const cells = rows.map((r) => cols.map(([, f]) => String(f(r) ?? "")));
-  const widths = cols.map(([h], i) => Math.min(40, Math.max(h.length, ...cells.map((c) => c[i].length))));
-  const line = (vals) => "  " + vals.map((v, i) => v.slice(0, widths[i]).padEnd(widths[i])).join("  ");
-  return [line(cols.map(([h]) => h)), line(widths.map((w) => "-".repeat(w))), ...cells.map(line)].join("\n");
+  const clean = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
+  const cells = rows.map((r) => cols.map(([, f]) => clean(f(r))));
+  const widths = cols.map(([h], i) => Math.min(MAX_CELL, Math.max(h.length, ...cells.map((c) => c[i].length))));
+  const numeric = cols.map((_, i) => cells.every((c) => c[i] === "" || /^-?\d+(\.\d+)?$/.test(c[i])));
+  const fit = (v, i) => {
+    const text = v.length > widths[i] ? `${v.slice(0, widths[i] - 1)}…` : v;
+    return numeric[i] ? text.padStart(widths[i]) : text.padEnd(widths[i]);
+  };
+  const row = (vals) => `  │ ${vals.map(fit).join(" │ ")} │`;
+  const rule = (left, mid, right) => `  ${left}${widths.map((w) => "─".repeat(w + 2)).join(mid)}${right}`;
+  const header = `  │ ${cols.map(([h], i) => h.padEnd(widths[i])).join(" │ ")} │`;
+  const body = cells.map(row);
+  // A line between rows keeps long tables easy to follow across the screen.
+  const between = rule("├", "┼", "┤");
+  return [rule("┌", "┬", "┐"), header, rule("╞", "╪", "╡").replace(/─/g, "═"), body.join(`\n${between}\n`), rule("└", "┴", "┘")].join("\n");
 }
+
+/**
+ * The same records as boxed cards, one per record, every field on its own line and nothing cut
+ * off. Used when a table would be wider than the terminal (or with --layout cards).
+ */
+export function cards(rows, cols, title = (r, i) => `Record ${i + 1}`) {
+  if (!rows.length) return "  (none)";
+  const label = Math.max(...cols.map(([h]) => h.length));
+  return rows
+    .map((r, i) => {
+      const head = `  ┌─ ${title(r, i)} `;
+      const lines = cols.map(([h, f]) => `  │ ${h.padEnd(label)}  ${String(f(r) ?? "").replace(/\s+/g, " ").trim()}`);
+      return [head + "─".repeat(Math.max(4, 60 - head.length)), ...lines, `  └${"─".repeat(58)}`].join("\n");
+    })
+    .join("\n");
+}
+
+/**
+ * Table or cards: --layout table|cards, or by default a table when it fits the terminal and
+ * cards when it doesn't (a wrapped table is unreadable). Output to a file or pipe: a table.
+ */
+export function grid(rows, cols, ctx = {}, { title } = {}) {
+  const wanted = String(ctx.opts?.layout || "auto").toLowerCase();
+  if (!["auto", "table", "cards"].includes(wanted)) throw new CliError('--layout must be "table", "cards" or "auto".');
+  const t = table(rows, cols);
+  const width = t.split("\n")[0].length;
+  if (wanted === "table" || (wanted === "auto" && (!ctx.width || width <= ctx.width))) return t;
+  const why = wanted === "auto" ? `\n  (Shown as cards: the table is ${width} characters wide, this terminal ${ctx.width}. Use --layout table to force a table, e.g. in a maximised window.)` : "";
+  return `${cards(rows, cols, title)}${why}`;
+}
+
+// Cell helpers. "—" = empty / doesn't apply; "Not recorded" = IsokoHub doesn't store it.
+const NONE = "—";
+const dash = (v) => (v === null || v === undefined || v === "" ? NONE : v);
+const yes = (b) => (b === null || b === undefined ? NONE : b ? "Yes" : "No");
+const at = (d) => (d ? when(d) : NONE);
+const money = (n) => (n === null || n === undefined ? NONE : `${Number(n).toLocaleString("en-US")} RWF`);
+const since = (d, reason) => (d ? `${when(d)}${reason ? ` (${reason})` : ""}` : NONE);
+const LEGEND = "  — = empty or not applicable · Not recorded = IsokoHub doesn't store this · times in UTC";
 
 const pageTable = (data, cols) => `${table(data.items, cols)}\n  Page ${data.page}/${data.pages}, ${data.total} total`;
 const when = (d) => (d ? new Date(d).toISOString().slice(0, 16).replace("T", " ") : "");
@@ -102,8 +167,18 @@ const def = (name, spec) => (COMMANDS[name] = { name, ...spec });
 const pageQuery = (o) => ({ q: o.q ?? o.search, status: o.status, page: o.page, pageSize: o["page-size"], approval: o.approval });
 
 // Customers
-def("customer:list", { area: "Customers", kind: READ, summary: "List customers (--status active|suspended|unverified, --page)", run: (c) => c.svc.customers.list(c.reader, pageQuery(c.opts)), show: (d) => `${table(d.items, [["ID", (r) => r.id], ["Name", (r) => r.name], ["Email", (r) => r.email], ["Status", (r) => r.status], ["Orders", (r) => r.orders], ["Joined", (r) => when(r.createdAt)]])}\n  Page ${d.page}/${d.pages}, ${d.total} total` });
-def("customer:search", { area: "Customers", kind: READ, summary: "Search customers by name, email, phone or id (--q <text>)", run: (c) => { if (!c.opts.q && !c.opts._[0]) throw new CliError("Give --q <text>"); return c.svc.customers.list(c.reader, { ...pageQuery(c.opts), q: c.opts.q ?? c.opts._[0] }); }, show: (d, c) => COMMANDS["customer:list"].show(d, c) });
+const CUSTOMER_COLUMNS = [
+  ["ID", (r) => r.id], ["User Reference", (r) => dash(r.userRef)], ["Name", (r) => r.name], ["Email", (r) => r.email], ["Phone", (r) => dash(r.phone)], ["Address", (r) => dash(r.address)],
+  ["Pending email", (r) => dash(r.pendingEmail)], ["Status", (r) => r.status], ["Email verified", (r) => (r.emailVerifiedAt ? at(r.emailVerifiedAt) : "No")],
+  ["Sign-in", (r) => r.signInMethods], ["Orders", (r) => r.orders], ["Spent (completed)", (r) => money(r.totalSpent)], ["Last order", (r) => at(r.lastOrderAt)],
+  ["Reviews", (r) => r.reviews], ["Favourites", (r) => r.favorites],
+  ["Business", (r) => [r.relationships.ownsBusiness && "owner", r.relationships.businessMemberships && `staff in ${r.relationships.businessMemberships}`].filter(Boolean).join(", ") || NONE],
+  ["Admin appointment", (r) => (r.relationships.adminAppointments ? "Yes" : "No")], ["Applications", (r) => r.relationships.applications],
+  ["Joined", (r) => at(r.createdAt)], ["Suspended", (r) => since(r.suspendedAt, r.suspendedReason)], ["Last sign-in", () => "Not recorded"],
+];
+const customerPage = (d, c) => `${grid(d.items, CUSTOMER_COLUMNS, c, { title: (r) => `Customer #${r.id} · ${r.name}` })}\n  Page ${d.page}/${d.pages}, ${d.total} total\n${LEGEND}`;
+def("customer:list", { area: "Customers", kind: READ, summary: "List customers with every recorded detail (--status active|suspended|unverified, --page, --layout)", run: async (c) => c.svc.reports.enrichCustomers(c.reader, await c.svc.customers.list(c.reader, pageQuery(c.opts))), show: customerPage });
+def("customer:search", { area: "Customers", kind: READ, summary: "Search customers by name, email, phone, id or 8-digit User Reference (--q <text>)", run: async (c) => { if (!c.opts.q && !c.opts._[0]) throw new CliError("Give --q <text>"); return c.svc.reports.enrichCustomers(c.reader, await c.svc.customers.list(c.reader, { ...pageQuery(c.opts), q: c.opts.q ?? c.opts._[0] })); }, show: customerPage });
 def("customer:show", { area: "Customers", kind: READ, summary: "Customer profile, verification, registration and order summary (--id)", run: (c) => c.svc.customers.get(c.reader, idArg(c.opts)) });
 def("customer:orders", { area: "Customers", kind: READ, summary: "A customer's orders (--id, --page)", run: (c) => c.svc.customers.orders(c.reader, idArg(c.opts), pageQuery(c.opts)), show: (d) => table(d.items, [["Order", (r) => r.code], ["Shop", (r) => r.vendor.shop_name], ["Status", (r) => r.status], ["Total", (r) => r.total_amount], ["Payment", (r) => `${r.payment_method}/${r.payment_status}`], ["Placed", (r) => when(r.created_at)]]) });
 def("customer:audit", { area: "Customers", kind: READ, summary: "Audit history of a customer account (--id)", run: (c) => c.svc.customers.auditHistory(c.reader, idArg(c.opts), pageQuery(c.opts)), show: (d) => auditTable(d) });
@@ -113,8 +188,22 @@ def("customer:sessions:revoke", { area: "Customers", kind: REMOVE, reason: true,
 def("customer:password-reset", { area: "Customers", kind: REMOVE, reason: true, summary: "Email the customer a password-reset code (to their own address) (--id)", preview: (c) => describeCustomer(c), run: (c) => c.svc.customers.sendPasswordReset(c.actor, idArg(c.opts), c.reason) });
 
 // Vendors / businesses
-def("vendor:list", { area: "Vendors and businesses", kind: READ, summary: "List businesses (--approval PENDING|APPROVED|REJECTED, --status suspended|legacy)", run: (c) => c.svc.vendors.list(c.reader, pageQuery(c.opts)), show: (d) => `${table(d.items, [["ID", (r) => r.id], ["Shop", (r) => r.shopName], ["Owner", (r) => r.owner.email], ["Approval", (r) => r.approvalStatus], ["Verification", (r) => r.verification], ["Business", (r) => (r.businessSuspended ? "SUSPENDED" : "ok")], ["Account", (r) => (r.owner.accountSuspended ? "SUSPENDED" : "ok")]])}\n  Page ${d.page}/${d.pages}, ${d.total} total` });
-def("vendor:search", { area: "Vendors and businesses", kind: READ, summary: "Search businesses by shop, owner, location or id (--q)", run: (c) => { if (!c.opts.q && !c.opts._[0]) throw new CliError("Give --q <text>"); return c.svc.vendors.list(c.reader, { ...pageQuery(c.opts), q: c.opts.q ?? c.opts._[0] }); }, show: (d, c) => COMMANDS["vendor:list"].show(d, c) });
+const VENDOR_COLUMNS = [
+  ["ID", (r) => r.id], ["Code", (r) => dash(r.businessCode)], ["Shop", (r) => r.shopName], ["Business type", (r) => dash(r.businessType)], ["Sector", (r) => dash(r.sector)],
+  ["Cuisine", (r) => dash(r.cuisineIfFood)], ["Owner", (r) => r.owner.name], ["Owner User Reference", (r) => dash(r.owner.userRef)], ["Owner email", (r) => r.owner.email], ["Owner phone", (r) => dash(r.owner.phone)],
+  ["Shop phone", (r) => dash(r.shopPhone)], ["Location", (r) => dash(r.location)], ["Hours", (r) => dash(r.hours)], ["Accepting orders", (r) => yes(r.acceptingOrders)],
+  ["Open now", (r) => yes(r.openNow)], ["Prep (min)", (r) => dash(r.prepMinutes)], ["Pickup slot capacity", (r) => dash(r.slotCapacity)],
+  ["Items (active/all)", (r) => `${r.activeItems}/${r.counts.menuItems}`], ["Staff", (r) => r.counts.staff], ["Orders", (r) => r.counts.orders],
+  ["Revenue (completed)", (r) => money(r.revenueCompleted)], ["Rating", (r) => (r.rating.count ? `${Number(r.rating.average).toFixed(1)} (${r.rating.count})` : "no reviews")],
+  ["Approval", (r) => r.approvalStatus], ["Basis", (r) => dash(r.approvalBasis)], ["Verification", (r) => r.verification], ["Submitted", (r) => at(r.submittedAt)],
+  ["Reviewed", (r) => at(r.reviewedAt)], ["Reviewed by", (r) => dash(r.reviewedBy)], ["Rejection reason", (r) => dash(r.rejectionReason)],
+  ["Identity verified", (r) => at(r.identityVerifiedAt)], ["Ownership verified", (r) => at(r.ownershipVerifiedAt)],
+  ["Business suspended", (r) => since(r.suspendedAt, r.suspendedReason)], ["Owner account", (r) => (r.owner.accountSuspended ? "SUSPENDED" : "active")],
+  ["Joined", (r) => at(r.createdAt)], ["Last sign-in", () => "Not recorded"],
+];
+const vendorPage = (d, c) => `${grid(d.items, VENDOR_COLUMNS, c, { title: (r) => `Business #${r.id} · ${r.shopName}` })}\n  Page ${d.page}/${d.pages}, ${d.total} total\n${LEGEND}`;
+def("vendor:list", { area: "Vendors and businesses", kind: READ, summary: "List businesses with every recorded detail (--approval PENDING|APPROVED|REJECTED, --status suspended|legacy, --layout)", run: async (c) => c.svc.reports.enrichVendors(c.reader, await c.svc.vendors.list(c.reader, pageQuery(c.opts))), show: vendorPage });
+def("vendor:search", { area: "Vendors and businesses", kind: READ, summary: "Search businesses by shop, owner, location, id or the owner's 8-digit User Reference (--q)", run: async (c) => { if (!c.opts.q && !c.opts._[0]) throw new CliError("Give --q <text>"); return c.svc.reports.enrichVendors(c.reader, await c.svc.vendors.list(c.reader, { ...pageQuery(c.opts), q: c.opts.q ?? c.opts._[0] })); }, show: vendorPage });
 def("vendor:show", { area: "Vendors and businesses", kind: READ, summary: "Business profile, owner/representatives, staff, approval and verification (--id = business id)", run: (c) => c.svc.vendors.get(c.reader, idArg(c.opts)) });
 def("vendor:audit", { area: "Vendors and businesses", kind: READ, summary: "Audit history of a business and its owner account (--id)", run: (c) => c.svc.vendors.auditHistory(c.reader, idArg(c.opts), pageQuery(c.opts)), show: (d) => auditTable(d) });
 def("vendor:applications", { area: "Vendors and businesses", kind: READ, summary: "Pending business applications, oldest first (--status REJECTED for rejected)", run: (c) => c.svc.vendors.applications(c.reader, { ...pageQuery(c.opts), status: c.opts.status }), show: (d, c) => COMMANDS["vendor:list"].show(d, c) });
@@ -136,11 +225,46 @@ def("vendor:sessions:revoke", { area: "Vendors and businesses", kind: REMOVE, re
 def("vendor:password-reset", { area: "Vendors and businesses", kind: REMOVE, reason: true, summary: "Email the business owner a password-reset code (--id)", preview: (c) => describeBusiness(c), run: (c) => c.svc.vendors.passwordReset(c.actor, idArg(c.opts), c.reason) });
 
 // Platform administrators
-const adminRows = (d) => table(d.admins, [["ID", (r) => r.id], ["Name", (r) => r.name], ["Email", (r) => r.email], ["Status", (r) => r.status], ["Invitation", (r) => r.invitation?.status], ["Email status", (r) => r.invitation?.emailStatus], ["Responsibilities", (r) => r.responsibilities.map((x) => x.key).join(",")], ["2FA", (r) => (r.security.twoFactorEnabled ? "on" : "off")], ["Source", (r) => r.appointment.source]]);
-const adminPageRows = (d) => `${adminRows(d)}\n  Page ${d.page}/${d.pages}, ${d.total} total`;
+const ADMIN_COLUMNS = [
+  ["ID", (r) => r.id], ["User Reference", (r) => dash(r.userRef)], ["Name", (r) => r.name], ["Email", (r) => r.email], ["Phone", (r) => dash(r.phone)], ["Status", (r) => r.status],
+  ["Title", (r) => dash(r.employment?.title)], ["Employment", (r) => dash(r.employment?.type)], ["Start date", (r) => (r.employment?.startDate ? String(r.employment.startDate).slice(0, 10) : NONE)],
+  ["Linked account", (r) => (r.appointment.linkedAccount ? `#${r.appointment.linkedAccount.id} ${r.appointment.linkedAccount.role} ${r.appointment.linkedAccount.email}` : NONE)],
+  ["Application", (r) => (r.appointment.applicationId ? `#${r.appointment.applicationId}` : NONE)], ["Source", (r) => r.appointment.source],
+  ["Appointed by", (r) => dash(r.appointment.appointedBy?.name)], ["Appointed", (r) => at(r.appointment.appointedAt)], ["Appointment reason", (r) => dash(r.appointment.reason)],
+  ["Invitation", (r) => dash(r.invitation?.status)], ["Invitation email", (r) => dash(r.invitation?.emailStatus)], ["Invitation accepted", (r) => at(r.onboardingDates?.invitationAcceptedAt)],
+  ["Recovery codes confirmed", (r) => at(r.onboardingDates?.recoveryCodesAcknowledgedAt)], ["Activated", (r) => at(r.onboarding.activatedAt)],
+  ["Activated by", (r) => dash(r.onboarding.activatedBy?.name)], ["Responsibilities", (r) => r.responsibilities.map((x) => x.key).join(", ") || NONE],
+  ["Permissions", (r) => r.effectivePermissionCount], ["Permission list", (r) => r.permissions.join(", ") || NONE],
+  ["2FA", (r) => (r.securityState?.twoFactorEnabled ? `on since ${at(r.securityState.twoFactorSince)}` : "not set up")],
+  ["Recovery codes left", (r) => dash(r.securityState?.recoveryCodesLeft)], ["Security keys", (r) => dash(r.securityState?.securityKeys)],
+  ["Locked until", (r) => at(r.securityState?.lockedUntil)], ["2FA suspended until", (r) => at(r.securityState?.twoFactorSuspendedUntil)],
+  ["Account suspended", (r) => at(r.accountSuspendedAt)], ["Last sign-in", (r) => (r.lastSignIn ? at(r.lastSignIn) : "never")],
+];
+const adminRows = (d, c) => grid(d.admins, ADMIN_COLUMNS, c, { title: (r) => `Administrator #${r.id} · ${r.name}` });
+const adminPageRows = (d, c) => `${adminRows(d, c)}\n  Page ${d.page}/${d.pages}, ${d.total} total\n${LEGEND}`;
 const invitationRows = (d) => table(d.invitations, [["Email", (r) => r.email], ["Admin", (r) => r.adminName], ["Appointment", (r) => r.adminStatus], ["Invitation", (r) => r.status], ["Email status", (r) => r.emailStatus], ["Expires", (r) => when(r.expiresAt)], ["Provider ID", (r) => r.providerMessageId], ["Error", (r) => r.emailErrorCode]]);
-def("admin:list", { area: "Platform administrators", kind: READ, summary: "List administrators (--status PENDING_ONBOARDING|ACTIVE|SUSPENDED|REVOKED, --page, --page-size)", run: (c) => c.svc.admins.list(c.reader, { ...pageQuery(c.opts), status: c.opts.status }), show: adminPageRows });
-def("admin:search", { area: "Platform administrators", kind: READ, summary: "Search administrators by name, email or id (--q, --page, --page-size)", run: (c) => c.svc.admins.list(c.reader, { ...pageQuery(c.opts), q: c.opts.q ?? c.opts._[0] }), show: adminPageRows });
+def("admin:list", { area: "Platform administrators", kind: READ, summary: "List administrators with every recorded detail (--status PENDING_ONBOARDING|ACTIVE|SUSPENDED|REVOKED, --page, --page-size, --layout)", run: async (c) => c.svc.reports.enrichAdmins(c.reader, await c.svc.admins.list(c.reader, { ...pageQuery(c.opts), status: c.opts.status })), show: adminPageRows });
+def("admin:search", { area: "Platform administrators", kind: READ, summary: "Search administrators by name, email, id or 8-digit User Reference (--q, --page, --page-size)", run: async (c) => c.svc.reports.enrichAdmins(c.reader, await c.svc.admins.list(c.reader, { ...pageQuery(c.opts), q: c.opts.q ?? c.opts._[0] })), show: adminPageRows });
+def("admin:journey", {
+  area: "Platform administrators",
+  kind: READ,
+  summary: "Step-by-step recruitment and onboarding journey, 17 steps, read-only (--application <id> or --id <admin id>)",
+  run: (c) => {
+    const app = c.opts.application;
+    const id = c.opts.id ?? c.opts._[0];
+    if ((app === undefined || app === true) && (id === undefined || id === true)) throw new CliError("Give --application <application id> or --id <administrator id>.");
+    return c.svc.reports.journey(c.reader, { applicationId: app === true ? null : app ?? null, adminId: app ? null : id });
+  },
+  show: (d, c) => {
+    const who = [
+      d.candidate && `  Candidate:     ${d.candidate.name} <${d.candidate.email}> (account #${d.candidate.id}, User Reference: ${dash(d.candidate.userRef)})`,
+      d.application && `  Application:   #${d.application.id} for "${d.application.vacancy}", status ${d.application.status}`,
+      d.administrator ? `  Administrator: #${d.administrator.id} ${d.administrator.name} <${d.administrator.email}> (User Reference: ${dash(d.administrator.userRef)}), status ${d.administrator.status} (${d.administrator.source.toLowerCase()} appointment)` : "  Administrator: not appointed yet",
+    ].filter(Boolean);
+    const steps = grid(d.steps, [["#", (s) => s.step], ["Step", (s) => s.name], ["Result", (s) => s.status], ["Date (UTC)", (s) => at(s.at)], ["By", (s) => dash(s.by)], ["Waiting on", (s) => dash(s.waitingOn)], ["Note", (s) => dash(s.note)]], c, { title: (s) => `Step ${s.step} · ${s.name}` });
+    return [...who, "", steps, "", `  Next action: ${d.nextAction}`, "  DONE = recorded as completed · WAITING = someone must act · NOT STARTED · FAILED = refused, expired or rejected · UNKNOWN = no record proves the result · N/A = not part of this path"].join("\n");
+  },
+});
 def("admin:show", { area: "Platform administrators", kind: READ, summary: "Profile, responsibilities, effective permissions, employment, security (--id)", run: (c) => c.svc.admins.get(c.reader, idArg(c.opts)) });
 def("admin:audit", { area: "Platform administrators", kind: READ, summary: "Audit history of an administrator and their actions (--id)", run: (c) => c.svc.admins.auditHistory(c.reader, idArg(c.opts), pageQuery(c.opts)) });
 def("admin:responsibilities", { area: "Platform administrators", kind: READ, summary: "Responsibility presets and their permissions", run: (c) => c.svc.admins.responsibilities(c.reader), show: (d) => table(d.responsibilities, [["Key", (r) => r.key], ["Name", (r) => r.name], ["Permissions", (r) => r.permissions.join(", ")], ["Assigned", (r) => r.assigned]]) });
@@ -184,6 +308,30 @@ def("admin:responsibility:remove", { area: "Platform administrators", kind: REMO
 
 // Owner
 def("owner:status", { area: "Platform owner", kind: READ, summary: "Owner account and security state", run: (c) => c.svc.owner.status(c.reader) });
+const PEOPLE_COLUMNS = [
+  ["Role", (r) => r.role], ["ID", (r) => r.id], ["User Reference", (r) => dash(r.userRef)], ["Name", (r) => r.name], ["Email", (r) => r.email], ["Phone", (r) => dash(r.phone)],
+  ["Email verified", (r) => (r.emailVerifiedAt ? at(r.emailVerifiedAt) : "No")], ["Status", (r) => r.status], ["Account", (r) => (r.accountSuspended ? "SUSPENDED" : "active")],
+  ["Created", (r) => at(r.createdAt)], ["2FA", (r) => (r.securityState?.twoFactorEnabled ? `on since ${at(r.securityState.twoFactorSince)}` : "not set up")],
+  ["Recovery codes left", (r) => dash(r.securityState?.recoveryCodesLeft)], ["Security keys", (r) => dash(r.securityState?.securityKeys)],
+  ["2FA suspended until", (r) => at(r.securityState?.twoFactorSuspendedUntil)], ["Locked until", (r) => at(r.securityState?.lockedUntil)],
+  ["Last sign-in", (r) => (r.lastSignIn ? at(r.lastSignIn) : "never")], ["Responsibilities", (r) => r.responsibilities.join(", ") || NONE],
+  ["Permissions", (r) => `${r.permissionCount}: ${r.permissions || NONE}`],
+];
+def("user:find", {
+  area: "Platform owner",
+  kind: READ,
+  summary: "Find any account (customer, vendor, candidate, administrator, owner) by its 8-digit User Reference (--ref)",
+  run: (c) => c.svc.reports.findByUserRef(c.reader, c.opts.ref ?? c.opts._[0]),
+  show: (d) => [
+    `  User Reference: ${d.userRef}`,
+    `  Account:        #${d.id} ${d.name} <${d.email}>`,
+    `  Role:           ${d.role}${d.business ? ` (business #${d.business.id} ${d.business.shopName})` : ""}`,
+    `  Status:         ${d.status}`,
+    `  Created:        ${at(d.createdAt)}`,
+    `  Details:        ${d.next}`,
+  ].join("\n"),
+});
+def("owner:list", { area: "Platform owner", kind: READ, summary: "The owner and every administrator, clearly marked, with security state (--layout)", run: (c) => c.svc.reports.platformPeople(c.reader), show: (d, c) => `${grid(d.people, PEOPLE_COLUMNS, c, { title: (r) => `${r.role} #${r.id} · ${r.name}` })}\n${LEGEND}` });
 def("owner:security-status", { area: "Platform owner", kind: READ, summary: "Platform security: migrations, keys, 2FA coverage, lock-outs, last 7 days", run: (c) => c.svc.owner.securityStatus(c.reader) });
 def("owner:sessions", { area: "Platform owner", kind: READ, summary: "Owner session length and recent sign-in history", run: async (c) => (await c.svc.owner.status(c.reader)).sessions });
 def("owner:audit", { area: "Platform owner", kind: READ, summary: "Owner actions and owner security events", run: (c) => c.svc.audit.list(c.reader, { category: "owner", ...pageQuery(c.opts) }), show: (d) => auditTable(d) });
@@ -263,6 +411,22 @@ def("platform:audit:list", { area: "Platform", kind: READ, summary: "Audit log (
 def("platform:security-status", { area: "Platform", kind: READ, summary: "Same as owner:security-status", run: (c) => c.svc.owner.securityStatus(c.reader) });
 def("platform:overview", { area: "Platform", kind: READ, summary: "Counts: customers, businesses, orders, recorded payments, support, recruitment, admins", run: (c) => c.svc.insights.overview(c.reader) });
 def("recruitment:applications", { area: "Platform", kind: READ, summary: "Recruitment applications (--status active|<STATUS>, --vacancy-id)", run: (c) => c.svc.recruitment.applications(c.reader, { status: c.opts.status, vacancyId: c.opts["vacancy-id"], page: c.opts.page }), show: (d) => table(d.items, [["ID", (r) => r.id], ["Vacancy", (r) => r.vacancy.title], ["Candidate", (r) => r.candidate.user.name], ["Status", (r) => r.status], ["Submitted", (r) => when(r.submitted_at)]]) });
+const stepCell = (s) => (!s ? NONE : s.status === "DONE" ? `✓ ${s.at ? when(s.at).slice(0, 10) : "done"}` : s.status === "WAITING" ? "… waiting" : s.status === "FAILED" ? "✗ failed" : s.status === "UNKNOWN" ? "? unknown" : s.status === "N/A" ? "n/a" : "not started");
+def("recruitment:pipeline", {
+  area: "Recruitment",
+  kind: READ,
+  summary: "Every candidate and how far they got, one row each (--vacancy-id, --status, --stage review|interview|decision|offer|onboarding|appointed|closed, --from/--to YYYY-MM-DD, --page)",
+  run: (c) => c.svc.reports.pipeline(c.reader, { vacancyId: c.opts["vacancy-id"], status: c.opts.status, stage: c.opts.stage, from: c.opts.from, to: c.opts.to, page: c.opts.page, pageSize: c.opts["page-size"] }),
+  show: (d, c) => `${grid(d.items, [
+    ["App", (r) => r.applicationId], ["User Reference", (r) => dash(r.userRef)], ["Applicant", (r) => r.name], ["Email", (r) => r.email], ["Position", (r) => r.vacancy], ["Applied", (r) => at(r.submittedAt)],
+    ["Shortlisted", (r) => stepCell(r.shortlisted)], ["Interview", (r) => stepCell(r.interview)], ["Assessment", (r) => stepCell(r.assessment)],
+    ["Identity", (r) => stepCell(r.identity)], ["References", (r) => stepCell(r.references)],
+    ["Decision", (r) => (r.decision.status === "DONE" ? "✓ approved" : r.decision.status === "FAILED" ? `✗ ${/withdrawn/i.test(r.decision.note || "") ? "withdrawn" : "rejected"}` : stepCell(r.decision))],
+    ["Offer", (r) => (r.offer.step === 11 ? (r.offer.status === "DONE" ? "✓ accepted" : r.offer.status === "FAILED" ? "✗ declined/withdrawn/expired" : stepCell(r.offer)) : r.offer.status === "DONE" ? "issued" : stepCell(r.offer))],
+    ["Onboarding", (r) => (r.onboarding.started ? `${r.onboarding.done}/${r.onboarding.of} steps` : NONE)], ["Admin status", (r) => dash(r.adminStatus)],
+    ["Application status", (r) => r.applicationStatus], ["Next action", (r) => r.nextAction],
+  ], c, { title: (r) => `Application #${r.applicationId} · ${r.name}` })}\n  Page ${d.page}/${d.pages}, ${d.total} total. Full detail: npm run admin:journey -- --application <id>\n${LEGEND}`,
+});
 def("support:cases", { area: "Platform", kind: READ, summary: "Support cases (--status active|OPEN|ESCALATED|…)", run: (c) => c.svc.support.list(c.reader, { status: c.opts.status, page: c.opts.page }), show: (d) => pageTable(d, [["Ref", (r) => r.reference], ["Subject", (r) => r.subject], ["Category", (r) => r.category], ["Status", (r) => r.status], ["Priority", (r) => r.priority], ["Assignee", (r) => r.assigned_to?.name], ["Updated", (r) => when(r.updated_at)]]) });
 
 // Additional management commands use the same domain services and authorization as the API.
@@ -358,7 +522,10 @@ export function helpText(areaFilter = "") {
     "Read commands run on a read-only database connection. Write commands need an interactive",
     "terminal, show the target, ask for typed confirmation, your name and a reason, and are audited.",
     "[Owner code] = the platform owner's current authenticator code is also required.",
-    "Emails and phone numbers are masked; add --show-email to see them. --json selects JSON output.",
+    "Personal data (emails, phones, addresses, IPs) is masked. The platform owner can add --show-private to a",
+    "read command to see it: needs the owner's current authenticator code; every reveal is audited.",
+    "Secrets (passwords, tokens, 2FA secrets, recovery codes, keys) are never shown. --json selects JSON output;",
+    "--layout table|cards chooses the layout (default: a table when it fits the terminal, cards otherwise).",
     "",
     ...visible.flatMap(([area, cmds]) => [`${area}:`, ...cmds.map((c) => {
       const ownerCodeRequired = c.kind === GRANT || c.ownerAuthorization;
@@ -366,6 +533,28 @@ export function helpText(areaFilter = "") {
       return `  ${c.name.padEnd(32)} ${tag(c.kind)}  ${summary}`;
     }), ""]),
   ].join("\n");
+}
+
+/**
+ * Reveal of personal data in one read result. Refused (nothing shown) without an interactive
+ * terminal, a ready owner and the owner's CURRENT authenticator code. The audit record (command,
+ * categories, record ids; never values) is written by deps.authorizeReveal before returning.
+ */
+async function authorizeReveal(data, { name, io, deps, status }) {
+  const scope = revealScope(data);
+  if (!scope.categories.length) {
+    status("No personal data in this result: nothing to reveal.");
+    return;
+  }
+  if (!deps.authorizeReveal) throw new CliError("Revealing personal data isn't available here. Nothing was shown.");
+  if (!io.isTTY) throw new CliError("Revealing personal data needs an interactive terminal and the platform owner's current authenticator code. Nothing was shown.");
+  await deps.assertOwnerReady();
+  status(`\nReveal ${scope.categories.join(", ")} for ${scope.recordCount} record(s). Only the platform owner may do this; it is recorded in the audit log (which records and categories, never the values).\n`);
+  const operator = (await io.ask("Your full name (recorded in the audit log): ")).trim();
+  if (operator.length < 3) throw new CliError("A name is required. Nothing was shown.");
+  const ownerCode = (await io.askHidden("Platform owner's current authenticator code: ")).trim();
+  await deps.authorizeReveal({ operator, ownerCode, host: deps.hostLabel(), command: name, scope });
+  status("✓ Reveal authorized by the platform owner and recorded in the audit log.\n");
 }
 
 /**
@@ -390,7 +579,8 @@ export async function run(argv, io, deps) {
     return 1;
   }
   const kind = typeof cmd.kind === "function" ? cmd.kind(opts) : cmd.kind;
-  const show = opts["show-email"] === true;
+  // --show-private (or the older --show-email): reveal personal data, read commands only.
+  const reveal = opts["show-private"] === true || opts["show-email"] === true;
   const status = (message) => {
     if (opts.json) io.progress?.(message);
     else io.print(message);
@@ -401,18 +591,22 @@ export async function run(argv, io, deps) {
     const needsOwnerAuthorization = kind === GRANT || !!cmd.ownerAuthorization;
     await deps.preflight({ needKeys: !!cmd.needKeys || needsOwnerAuthorization });
     const reader = terminalActor("read-only", { host: deps.hostLabel() });
-    const ctx = { opts, io, svc: deps.svc, reader, show, command: name };
+    // Previews of write commands always mask: their target is shown before any check.
+    const ctx = { opts, io, svc: deps.svc, reader, show: false, command: name, width: io.columns };
 
     if (kind === READ) {
       // 3. Read-only connection, proven before running.
       if (!(await deps.verifyReadOnly())) throw new CliError("Couldn't open a read-only database connection. Nothing was run.");
       status("Connection: read-only");
       const data = await cmd.run(ctx);
-      const safe = masked(data, show, !!opts.json);
+      // 3b. Reveal: the owner's code and an audit record BEFORE anything unmasked is printed.
+      if (reveal) await authorizeReveal(data, { name, io, deps, status, opts });
+      const safe = masked(data, reveal, !!opts.json);
       io.print(opts.json || !cmd.show ? JSON.stringify(safe, null, 2) : cmd.show(safe, ctx));
       return 0;
     }
 
+    if (reveal) throw new CliError("--show-private works with read commands only (for example customer:show). This command was not run.");
     // 4. Owner-code commands: the owner must be ready (D2) — checked before the terminal
     //    requirement and before any prompt, so nobody types a reason for a doomed command.
     if (needsOwnerAuthorization) await deps.assertOwnerReady();
@@ -436,7 +630,7 @@ export async function run(argv, io, deps) {
     }
     const data = await cmd.run(ctx);
     status("\n✓ Done.");
-    const safe = cmd.oneTimeSecret ? data : masked(data, show, !!opts.json);
+    const safe = cmd.oneTimeSecret ? data : masked(data, false, !!opts.json);
     io.print(opts.json || !cmd.show ? JSON.stringify(safe, null, 2) : cmd.show(safe, ctx));
     return 0;
   } catch (err) {

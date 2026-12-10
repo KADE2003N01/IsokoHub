@@ -213,7 +213,7 @@ export async function applications(actor, query = {}) {
   if (query.status === "active") where.status = { notIn: FINAL };
   else if (APPLICATION_STATUSES.includes(query.status)) where.status = query.status;
   const [items, total] = await Promise.all([
-    prisma.application.findMany({ where, orderBy: { id: "desc" }, take: p.take, skip: p.skip, select: { id: true, status: true, invited: true, submitted_at: true, updated_at: true, vacancy: { select: { id: true, title: true, employment_type: true } }, candidate: { select: { id: true, headline: true, user: { select: { id: true, name: true, role: true } } } } } }),
+    prisma.application.findMany({ where, orderBy: { id: "desc" }, take: p.take, skip: p.skip, select: { id: true, status: true, invited: true, submitted_at: true, updated_at: true, vacancy: { select: { id: true, title: true, employment_type: true } }, candidate: { select: { id: true, headline: true, user: { select: { id: true, user_ref: true, name: true, role: true } } } } } }),
     prisma.application.count({ where }),
   ]);
   return pageResult(items, total, p);
@@ -226,7 +226,7 @@ export async function application(actor, rawId, req = null, { auditSensitive = t
     where: { id: parseId(rawId, "Application") },
     include: {
       vacancy: true,
-      candidate: { include: { user: { select: { id: true, name: true, email: true, role: true, email_verified_at: true, suspended_at: true, created_at: true } } } },
+      candidate: { include: { user: { select: { id: true, user_ref: true, name: true, email: true, role: true, email_verified_at: true, suspended_at: true, created_at: true } } } },
       requests: { orderBy: { id: "asc" }, include: { documents: { select: { id: true, original_name: true, mime: true, size: true, uploaded_at: true } } } },
       documents: {
         orderBy: { id: "asc" },

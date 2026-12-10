@@ -34,6 +34,7 @@ import { resolvePermissions, effectivePermissions, OWNER_ONLY } from "../permiss
 import { authorize, auditActor, auditDetails, parseReason, cleanText, paging } from "../actors.js";
 import { auditFor } from "../auditQuery.js";
 import { sendPasswordReset } from "../customers/service.js";
+import { userRefClauses } from "../userRef.js";
 
 const NOT_FOUND = () => new AppError("Administrator not found.", 404, "ADMIN_NOT_FOUND");
 const CONFLICT = (msg) => new AppError(msg, 409, "ADMIN_STATE_CONFLICT");
@@ -51,6 +52,7 @@ const ownerOnly = (actor, kind) => authorize(actor, { ownerOnly: true, kind });
 
 const SELECT = {
   id: true,
+  user_ref: true,
   name: true,
   email: true,
   role: true,
@@ -138,6 +140,7 @@ async function view(u, invitation = undefined) {
   }
   return {
     id: u.id,
+    userRef: u.user_ref,
     name: u.name,
     email: u.email,
     status: a.status,
@@ -190,7 +193,7 @@ export async function list(actor, query = {}) {
   const p = paging(query);
   const where = { ...ADMIN_WHERE };
   const s = typeof query.q === "string" ? query.q.trim() : "";
-  if (s) where.OR = [{ name: { contains: s, mode: "insensitive" } }, { email: { contains: s, mode: "insensitive" } }, ...(/^\d+$/.test(s) ? [{ id: Number(s) }] : [])];
+  if (s) where.OR = [{ name: { contains: s, mode: "insensitive" } }, { email: { contains: s, mode: "insensitive" } }, ...(/^\d+$/.test(s) && s.length < 10 ? [{ id: Number(s) }] : []), ...userRefClauses(s)];
   if (["PENDING_ONBOARDING", "ACTIVE", "SUSPENDED", "REVOKED"].includes(query.status)) where.platform_admin = { status: query.status };
   const [rows, total] = await Promise.all([
     prisma.user.findMany({ where, select: SELECT, orderBy: { id: "asc" }, take: p.take, skip: p.skip }),

@@ -289,7 +289,7 @@ export async function me(platform) {
   const left = await prisma.recoveryCode.count({ where: { user_id: platform.id, used_at: null } });
   const u = platform.user;
   return {
-    user: { id: u.id, name: u.name, email: u.email, role: u.role },
+    user: { id: u.id, userRef: u.user_ref, name: u.name, email: u.email, role: u.role },
     isOwner: platform.isOwner,
     permissions: platform.permissions,
     twoFactorEnabledAt: u.totp_enabled_at,

@@ -31,8 +31,12 @@ export const PERMISSIONS = {
   "recruitment.assist": "Shortlist, request information, schedule interviews, add notes",
 };
 
-/** Owner-only powers. Never stored as grants and never assignable. */
-export const OWNER_ONLY = ["admins.manage", "recruitment.decide", "settings.manage", "audit.admin_activity"];
+/**
+ * Owner-only powers. Never stored as grants and never assignable.
+ * personal_data.reveal: show unmasked personal data (emails, phones, addresses, IPs) in the
+ * terminal. Each use needs the owner's current authenticator code and is audited.
+ */
+export const OWNER_ONLY = ["admins.manage", "recruitment.decide", "settings.manage", "audit.admin_activity", "personal_data.reveal"];
 
 /**
  * Starting sets used by the terminal's --preset (legacy admin:add). The same bundles exist as

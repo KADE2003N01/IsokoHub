@@ -264,6 +264,35 @@ test("careers, candidate portal and owner recruitment", async (t) => {
   r = await call("POST", `/platform/recruitment/applications/${appId}/onboarding`, O, { platformEmail: mail("rc-alice-staff-2"), reason: "Again" });
   await check(t, r.status === 409, "onboarding can't start twice", r.status);
   {
+    // Terminal reports (read-only): the 17-step journey and the pipeline, from recorded data only.
+    const reports = await import("../../src/platform/reports/directory.js");
+    const { terminalActor } = await import("../../src/platform/actors.js");
+    const reader = terminalActor("read-only");
+    const j = await reports.journey(reader, { applicationId: String(appId) });
+    const s = (n) => j.steps[n - 1];
+    const app = await prisma.application.findUnique({ where: { id: appId } });
+    await check(t, j.steps.length === 17 && j.steps.every((x, i) => x.step === i + 1), "the journey has 17 numbered steps", j.steps.map((x) => x.step));
+    await check(t, s(1).status === "DONE" && s(2).status === "DONE" && s(3).status === "DONE" && s(4).status === "DONE", "email, submission, shortlisting and the answered request are DONE", j.steps.slice(0, 4));
+    await check(t, s(5).status === "WAITING" && /no outcome field/.test(s(5).note || "") === false && s(6).status === "NOT STARTED", "a scheduled (not completed) interview is WAITING, never assumed done; no assessment → NOT STARTED", [s(5), s(6)]);
+    await check(t, s(7).status === (app.identity_verified_at ? "DONE" : "NOT STARTED") && s(8).status === (app.references_checked_at ? "DONE" : "NOT STARTED"), "identity and references follow the recorded dates only", [s(7), s(8)]);
+    await check(t, s(9).status === "DONE" && /Interview went well/.test(s(9).note) && s(9).by, "owner approval: DONE with reason and actor", s(9));
+    await check(t, s(10).status === "DONE" && s(10).note === "Support Agent" && s(11).status === "DONE" && s(12).status === "DONE", "offer issued, accepted, platform account created", [s(10), s(11), s(12)]);
+    await check(t, s(13).status === "FAILED" && /console mode/.test(s(13).note), "console-mode invitation is not reported as sent", s(13));
+    await check(t, s(14).status === "WAITING" && s(14).waitingOn === "New administrator" && ["NOT STARTED"].includes(s(15).status) && s(17).status === "NOT STARTED", "onboarding waits for the new administrator", j.steps.slice(13));
+    await check(t, /New administrator must complete step 14/.test(j.nextAction) && /Still open: step 5/.test(j.nextAction), "next action points at the new administrator and mentions the open interview", j.nextAction);
+    const jb = await reports.journey(reader, { applicationId: String(bobApp) });
+    await check(t, jb.steps[8].status === "FAILED" && /Not enough experience/.test(jb.steps[8].note) && jb.steps[9].status === "NOT STARTED", "a rejection is FAILED with its internal reason; nothing after it is inferred", jb.steps.slice(8, 12));
+    const all = await reports.pipeline(reader, { vacancyId: String(vid) });
+    const row = all.items.find((x) => x.applicationId === appId);
+    await check(t, row && row.decision.status === "DONE" && row.onboarding.started && row.adminStatus === "PENDING_ONBOARDING" && all.items.some((x) => x.applicationId === bobApp), "pipeline lists every candidate of the vacancy with stage results", all.items.map((x) => [x.applicationId, x.applicationStatus]));
+    const closed = await reports.pipeline(reader, { vacancyId: String(vid), stage: "closed" });
+    await check(t, closed.items.length >= 1 && closed.items.every((x) => ["REJECTED", "WITHDRAWN", "DECLINED"].includes(x.applicationStatus)) && closed.items.some((x) => x.applicationId === bobApp), "the stage filter keeps only closed applications", closed.items.map((x) => x.applicationStatus));
+    const onboarding = await reports.pipeline(reader, { vacancyId: String(vid), stage: "onboarding", from: "2000-01-01", to: new Date().toISOString().slice(0, 10) });
+    await check(t, onboarding.items.length === 1 && onboarding.items[0].applicationId === appId, "stage + date-range filters", onboarding.items.map((x) => x.applicationId));
+    const none = await reports.pipeline(reader, { vacancyId: String(vid), from: "2999-01-01" });
+    await check(t, none.total === 0, "a future date range → nothing", none.total);
+  }
+  {
     const rows = await prisma.auditLog.findMany({ where: { target_type: "Application", target_id: String(appId) } });
     const actions = new Set(rows.map((x) => x.action));
     await check(t, ["recruitment.application_submitted", "recruitment.shortlisted", "recruitment.approved", "recruitment.offer_issued"].every((a) => actions.has(a)), "every step is audited", [...actions]);

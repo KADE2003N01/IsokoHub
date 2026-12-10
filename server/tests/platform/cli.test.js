@@ -26,7 +26,9 @@ const svc = {
   settings: await import("../../src/platform/settings.js"),
   twoFactor: await import("../../src/platform/auth/temporaryTwoFactor.js"),
   staff: await import("../../src/platform/businessStaffManagement.js"),
+  reports: await import("../../src/platform/reports/directory.js"),
 };
+const { authorizeTerminalReveal, REVEAL_ACTION } = await import("../../src/platform/privacy.js");
 
 after(() => cleanup());
 
@@ -36,6 +38,8 @@ const deps = {
   preflight: (o) => provisioning.assertPreflight(o),
   assertOwnerReady: () => provisioning.assertOwnerReady(),
   ownerTerminalActor: (o) => provisioning.ownerTerminalActor(o),
+  // In-process here; in the real CLI the same function runs in scripts/ops/reveal.js (tested below).
+  authorizeReveal: (request) => authorizeTerminalReveal(request, { ownerTerminalActor: (o) => provisioning.ownerTerminalActor(o), db: prisma }),
   verifyReadOnly: async () => true, // the real check is proven by the child-process test below
   runExternal: () => 0,
 };
@@ -70,12 +74,81 @@ test("terminal CLI", async (t) => {
   io = term();
   let code = await ops(["customer:show", "--id", String(cust.id), "--json"], io);
   await check(t, code === 0 && !io.out.includes(cust.email) && io.out.includes("pl***@ex***.test"), "read output masks emails", io.out.slice(0, 300));
-  io = term();
+  // ── Reveal: owner code + audit record first; secrets never ──
+  const reveals = () => prisma.auditLog.count({ where: { action: REVEAL_ACTION, actor_id: owner.id } });
+  let revealsBefore = await reveals();
+  io = term({ answers: ["Test Operator"], hidden: ["000000"] });
+  code = await ops(["customer:show", "--id", String(cust.id), "--json", "--show-private"], io);
+  await check(t, code === 1 && !io.out.includes(cust.email) && (await reveals()) === revealsBefore, "--show-private with a wrong owner code → nothing shown, nothing recorded", io.err);
+  io = term({ isTTY: false });
+  code = await ops(["customer:show", "--id", String(cust.id), "--json", "--show-private"], io);
+  await check(t, code === 1 && !io.out.includes(cust.email) && io.asked.length === 0, "--show-private without a terminal → refused before any prompt", io.err);
+  io = term({ answers: ["Test Operator"], hidden: [await fresh(owner.id, ownerKey)] });
+  code = await ops(["customer:show", "--id", String(cust.id), "--json", "--show-private"], io);
+  await check(t, code === 0 && io.out.includes(cust.email) && !/\$2[aby]\$|password_hash"\s*:\s*"\$/.test(io.out), "--show-private with the owner's code shows personal data, never secrets", io.err);
+  {
+    const row = await prisma.auditLog.findFirst({ where: { action: REVEAL_ACTION, actor_id: owner.id }, orderBy: { id: "desc" } });
+    await check(t, (await reveals()) === revealsBefore + 1 && row.actor_role === "PLATFORM_OWNER" && /terminal: Test Operator/.test(row.actor_label) && row.details.command === "customer:show" && row.details.categories.includes("email") && row.details.records.includes(String(cust.id)), "the reveal is audited: owner, operator, command, categories, record", row?.details);
+    await check(t, !JSON.stringify(row).includes(cust.email), "the audit record holds no revealed value", null);
+  }
+  io = term({ answers: ["Test Operator"], hidden: [await fresh(owner.id, ownerKey)] });
   await ops(["customer:show", "--id", String(cust.id), "--json", "--show-email"], io);
-  await check(t, io.out.includes(cust.email), "--show-email shows them");
+  await check(t, io.out.includes(cust.email), "--show-email (older spelling) goes through the same owner check");
+  io = term();
+  code = await ops(["customer:suspend", "--id", String(cust.id), "--show-private"], io);
+  await check(t, code === 1 && /read commands only/.test(io.err) && io.asked.length === 0, "--show-private on a write command → refused, nothing asked", io.err);
+  {
+    // The real helper process (scripts/ops/reveal.js) on the normal connection.
+    revealsBefore = await reveals();
+    const scope = { categories: ["email"], records: [String(cust.id)], recordCount: 1 };
+    const helper = (ownerCode) => spawnSync(process.execPath, [path.join(SERVER_DIR, "scripts/ops/reveal.js")], { cwd: SERVER_DIR, env: { ...process.env, DATABASE_URL: TEST_URL, DIRECT_URL: TEST_URL }, input: JSON.stringify({ operator: "Helper Test", ownerCode, host: "test-branch", command: "customer:list", scope }), encoding: "utf8", timeout: 120000 });
+    let h = helper("000000");
+    await check(t, h.status === 1 && JSON.parse(h.stdout.trim().split("\n").pop()).ok === false && (await reveals()) === revealsBefore, "reveal helper: wrong code → refused, no record", h.stdout + h.stderr.slice(-300));
+    h = helper(await fresh(owner.id, ownerKey));
+    await check(t, h.status === 0 && JSON.parse(h.stdout.trim().split("\n").pop()).ok === true && (await reveals()) === revealsBefore + 1, "reveal helper: owner code → recorded", h.stdout + h.stderr.slice(-300));
+  }
+  // ── Enriched lists (read): extra columns, no secrets ──
+  io = term();
+  code = await ops(["customer:list", "--json"], io);
+  {
+    const data = JSON.parse(io.out);
+    const mine = data.items.find((x) => x.id === cust.id);
+    await check(t, code === 0 && mine && "totalSpent" in mine && "signInMethods" in mine && mine.relationships && mine.lastSignIn === null && data.notRecorded?.lastSignIn, "customer:list adds activity, sign-in methods, relationships; last sign-in is 'not recorded'", mine);
+    await check(t, !io.out.includes(cust.email), "customer:list JSON is masked by default", null);
+  }
+  io = term();
+  code = await ops(["owner:list"], io);
+  await check(t, code === 0 && /OWNER/.test(io.out) && !io.out.includes(owner.email), "owner:list marks the owner, masked by default", io.err);
   io = term();
   code = await ops(["customer:show", "--id", "abc"], io);
   await check(t, code === 1 && /id/i.test(io.err), "a bad id → clear error, exit 1", io.err);
+
+  // ── User Reference: generated by the database, searchable, shown to the owner ──
+  await check(t, /^[1-9][0-9]{7}$/.test(cust.user_ref) && /^[1-9][0-9]{7}$/.test(owner.user_ref) && cust.user_ref !== owner.user_ref, "accounts created through Prisma get an eight-digit User Reference automatically", { cust: cust.user_ref });
+  io = term();
+  code = await ops(["customer:search", "--q", cust.user_ref, "--json"], io);
+  {
+    const data = JSON.parse(io.out);
+    await check(t, code === 0 && data.items.length === 1 && data.items[0].id === cust.id && data.items[0].userRef === cust.user_ref, "customer:search finds a customer by User Reference", data.items.map((x) => x.id));
+  }
+  io = term();
+  code = await ops(["customer:list"], io);
+  await check(t, code === 0 && io.out.includes("User Reference") && io.out.includes(cust.user_ref), "customer:list shows the User Reference column", io.err);
+  io = term();
+  code = await ops(["user:find", "--ref", cust.user_ref], io);
+  await check(t, code === 0 && io.out.includes(`User Reference: ${cust.user_ref}`) && /CUSTOMER/.test(io.out) && io.out.includes(`customer:show --id ${cust.id}`) && !io.out.includes(cust.email), "user:find shows the account behind a reference (email masked)", io.out + io.err);
+  io = term();
+  code = await ops(["user:find", "--ref", "1234"], io);
+  await check(t, code === 1 && /eight-digit/.test(io.err), "user:find with a malformed reference → clear error", io.err);
+  io = term();
+  code = await ops(["user:find", "--ref", cust.user_ref === "99999999" ? "99999998" : "99999999"], io);
+  await check(t, code === 1 && /No account/.test(io.err), "user:find with an unused reference → not found", io.err);
+  {
+    const { publicUser } = await import("../../src/utils/session.js");
+    await check(t, publicUser(cust).user_ref === cust.user_ref, "the account holder's own profile (publicUser) includes the User Reference");
+  }
+  const refChange = await prisma.user.update({ where: { id: cust.id }, data: { user_ref: "12345678" } }).then(() => "accepted", (e) => String(e.message));
+  await check(t, /cannot be changed/i.test(refChange) && (await prisma.user.findUnique({ where: { id: cust.id } })).user_ref === cust.user_ref, "a reference cannot be changed through the app either", refChange.slice(-200));
 
   // ── Write: refused without a terminal, before any prompt ──
   io = term({ isTTY: false, answers: ["SUSPEND", "Test Operator", "should never be read"] });

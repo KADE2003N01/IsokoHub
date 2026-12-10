@@ -106,6 +106,25 @@ test("direct appointment → onboarding → activation", async (t) => {
   await check(t, r.status === 200 && r.data.permissions.includes("support.manage") && r.data.permissions.includes("orders.view") && !r.data.permissions.includes("customers.suspend"), "the new admin signs in with responsibility and individually assigned permissions only", r.data?.permissions);
   r = await api.call("POST", `${A}/activate`, { token: ownerSession, body: { reason: "Twice" } });
   await check(t, r.status === 409, "activating twice → 409", r.status);
+  {
+    // Terminal reports (read-only) for a direct appointment.
+    const reports = await import("../../src/platform/reports/directory.js");
+    const { terminalActor } = await import("../../src/platform/actors.js");
+    const reader = terminalActor("read-only");
+    const j = await reports.journey(reader, { adminId: String(staffId) });
+    await check(t, j.steps.slice(0, 11).every((x) => x.status === "N/A") && j.application === null, "direct appointment: recruitment steps are N/A, not invented", j.steps.slice(0, 11).map((x) => x.status));
+    await check(t, j.steps[11].status === "DONE" && j.steps[13].status === "DONE" && j.steps[14].status === "DONE" && j.steps[15].status === "DONE" && j.steps[16].status === "DONE" && j.steps[16].by, "account, invitation, 2FA, recovery codes and activation are DONE with actor", j.steps.slice(11));
+    await check(t, j.steps[12].status === "FAILED" && /console mode/.test(j.steps[12].note), "Brevo acceptance is separate from the applicant accepting the invitation", j.steps[12]);
+    await check(t, /^Complete/.test(j.nextAction), "next action: complete", j.nextAction);
+
+    const page = await reports.enrichAdmins(reader, { admins: [(await (await import("../../src/platform/admins/adminService.js")).get(reader, String(staffId))).admin] });
+    const a = page.admins[0];
+    await check(t, a.securityState.twoFactorEnabled && a.securityState.recoveryCodesLeft === 10 && a.lastSignIn && a.onboardingDates.invitationAcceptedAt && a.onboardingDates.recoveryCodesAcknowledgedAt && a.effectivePermissionCount === a.permissions.length, "admin list: security counts, last sign-in and onboarding dates", { ...a.securityState, lastSignIn: a.lastSignIn });
+    const text = JSON.stringify(page);
+    await check(t, !/totp_secret|code_hash|password_hash|\$2[aby]\$/.test(text), "the admin report carries no secret or hash", null);
+    const people = await reports.platformPeople(reader);
+    await check(t, people.people.some((p) => p.id === owner.id && p.role === "OWNER" && /ALL/.test(p.permissions)) && people.people.some((p) => p.id === staffId && p.role === "ADMIN" && p.status === "ACTIVE"), "owner:list marks the owner and the administrators", people.people.map((p) => [p.id, p.role, p.status]));
+  }
 
   // Responsibilities: add (owner), remove keeps permissions another source still grants.
   await prisma.platformAdmin.update({ where: { user_id: staffId }, data: { permissions: ["orders.view"] } });
