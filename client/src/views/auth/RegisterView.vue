@@ -8,12 +8,16 @@ import AuthShell from "./AuthShell.vue";
 import AuthAlert from "../../components/auth/AuthAlert.vue";
 import GoogleButton from "../../components/auth/GoogleButton.vue";
 import PasswordInput from "../../components/auth/PasswordInput.vue";
+// The owner's own photos (src/assets/marketplace, web-sized copies of src/assets/brand).
+import sellerPhoto from "../../assets/marketplace/general-store.jpg";
+import shopperPhoto from "../../assets/marketplace/fashion-boutique.jpg";
 
 const auth = useAuthStore();
 const router = useRouter();
 const route = useRoute();
 
-const role = ref(route.query.as === "vendor" ? "VENDOR" : "CUSTOMER");
+const isCandidateSignup = route.name === "candidate-register" || route.query.as === "candidate";
+const role = ref(isCandidateSignup ? "CANDIDATE" : route.query.as === "vendor" ? "VENDOR" : "CUSTOMER");
 const emptyForm = () => ({ name: "", email: String(route.query.email || ""), phone: "", password: "" });
 const form = ref(emptyForm());
 const error = ref("");
@@ -47,10 +51,11 @@ async function submit() {
 
   busy.value = true;
   try {
-    const result = await auth.register({ ...form.value, phone: form.value.phone.trim() || undefined, role: role.value });
+    const payload = { ...form.value, phone: form.value.phone.trim() || undefined, role: role.value };
+    const result = isCandidateSignup ? await auth.registerCandidate(payload) : await auth.register(payload);
     form.value = { ...emptyForm(), email: "" }; // clear only once the account exists
     // Vendors continue to shop setup after confirming their email.
-    const redirect = role.value === "VENDOR" ? "/vendor/setup" : route.query.redirect;
+    const redirect = isCandidateSignup ? String(route.query.redirect || "/careers/portal") : role.value === "VENDOR" ? "/vendor/setup" : route.query.redirect;
     router.push({
       name: "verify-email",
       query: { email: result.email, redirect, sent: result.emailVia ? "1" : "failed" },
@@ -68,16 +73,16 @@ async function submit() {
 
 <template>
   <AuthShell
-    :image="role === 'VENDOR' ? 'https://images.unsplash.com/photo-1517433670267-08bbd4be890f?w=1400&q=72&auto=format&fit=crop' : 'https://images.unsplash.com/photo-1601050690597-df0568f70950?w=1400&q=72&auto=format&fit=crop'"
+    :image="role === 'VENDOR' ? sellerPhoto : shopperPhoto"
   >
-    <h1 class="display text-[2.1rem] font-semibold">Create your account</h1>
+    <h1 class="display text-[2.1rem] font-semibold">{{ isCandidateSignup ? "Create your candidate account" : "Create your account" }}</h1>
 
-    <div class="mt-6 grid grid-cols-2 rounded-lg border border-line-2 p-1 text-sm" role="radiogroup">
+    <div v-if="!isCandidateSignup" class="mt-6 grid grid-cols-2 rounded-lg border border-line-2 p-1 text-sm" role="radiogroup">
       <button type="button" class="rounded-md py-2 font-semibold transition" :class="role === 'CUSTOMER' ? 'bg-ink text-paper' : 'text-ink-2'" @click="role = 'CUSTOMER'">I want to shop</button>
       <button type="button" class="rounded-md py-2 font-semibold transition" :class="role === 'VENDOR' ? 'bg-ink text-paper' : 'text-ink-2'" @click="role = 'VENDOR'">I want to sell</button>
     </div>
 
-    <div class="mt-6">
+    <div v-if="!isCandidateSignup" class="mt-6">
       <GoogleButton
         :role="role"
         :redirect="role === 'VENDOR' ? '/vendor/setup' : String(route.query.redirect || '')"
@@ -104,7 +109,8 @@ async function submit() {
         <p class="hint">At least {{ PASSWORD_MIN }} characters. We'll email you a code to confirm your address.</p>
       </div>
       <p class="rounded-md bg-paper-2 px-3 py-2.5 text-xs leading-relaxed text-ink-2">
-        We only collect what's needed to process orders. Vendors see your name and number only while an order is in progress, and reviews show your first name and initial.
+        <template v-if="isCandidateSignup">This account is for careers applications only. It does not create a customer, vendor, staff or platform-administrator account. Confirm your email before applying.</template>
+        <template v-else>We only collect what's needed to process orders. Vendors see your name and number only while an order is in progress, and reviews show your first name and initial.</template>
       </p>
       <AuthAlert v-if="error">
         {{ error }}
@@ -118,6 +124,6 @@ async function submit() {
         {{ busy ? "Creating account…" : "Create account" }}
       </button>
     </form>
-    <p class="mt-6 text-sm text-ink-2">Already have an account? <RouterLink :to="{ name: 'login', query: route.query }" class="link">Log in</RouterLink></p>
+    <p class="mt-6 text-sm text-ink-2">Already have an account? <RouterLink :to="{ name: 'login', query: { ...route.query, ...(isCandidateSignup && { redirect: '/careers/portal' }) } }" class="link">Log in</RouterLink></p>
   </AuthShell>
 </template>

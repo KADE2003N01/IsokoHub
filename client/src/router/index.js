@@ -7,18 +7,35 @@ import { SECTIONS } from "../lib/platformNav.js";
 
 // Admin Portal sections: the same pages under /owner and /admin. The server decides what
 // each account may actually see or do; these routes only decide which page to show.
-const platformChildren = (prefix) =>
-  SECTIONS.map((s) => ({
+const platformChildren = (prefix) => [
+  ...SECTIONS.map((s) => ({
     path: s.path,
     name: `${prefix}-${s.key}`,
     component: s.key === "overview" ? () => import("../views/platform/PlatformOverviewView.vue") : () => import("../views/platform/PlatformSectionView.vue"),
     meta: { section: s.key, title: s.label },
-  }));
+  })),
+  // Full-page records inside a section (same access rule as the section; `detail` picks the page).
+  ...[
+    ["businesses/:id", "business", "businesses", "Business"],
+    ["customers/:id", "customer", "customers", "Customer"],
+    ["collections/:id", "collection", "collections", "Collection"],
+  ].map(([path, detail, section, title]) => ({
+    path,
+    name: `${prefix}-${detail}`,
+    component: () => import("../views/platform/PlatformSectionView.vue"),
+    meta: { section, detail, title },
+  })),
+];
 
 const routes = [
   // ── Customer storefront ──
   { path: "/", name: "home", component: HomeView, meta: { customer: true } },
   { path: "/search", name: "search", component: () => import("../views/shop/SearchView.vue"), meta: { customer: true } },
+  { path: "/shops", name: "shops", component: () => import("../views/shop/ShopsView.vue"), meta: { customer: true, title: "Shops" } },
+  { path: "/products", name: "products", component: () => import("../views/shop/ProductsView.vue"), meta: { customer: true, title: "Products & services" } },
+  { path: "/products/:id", name: "product", component: () => import("../views/shop/ProductView.vue"), meta: { customer: true } },
+  { path: "/collections/:slug", name: "collection", component: () => import("../views/shop/CollectionView.vue"), meta: { customer: true } },
+  { path: "/categories", name: "categories", component: () => import("../views/shop/CategoriesView.vue"), meta: { customer: true, title: "Categories" } },
   { path: "/shops/:id", name: "shop", component: () => import("../views/shop/ShopView.vue"), meta: { customer: true } },
   { path: "/checkout", name: "checkout", component: () => import("../views/shop/CheckoutView.vue"), meta: { auth: true, role: "CUSTOMER" } },
   { path: "/orders", name: "orders", component: () => import("../views/shop/OrdersView.vue"), meta: { auth: true, role: "CUSTOMER" } },
@@ -33,12 +50,13 @@ const routes = [
 
   // ── Careers (public) and the Candidate Portal (signed-in applicants) ──
   { path: "/careers", name: "careers", component: () => import("../views/careers/CareersView.vue"), meta: { title: "Careers" } },
-  { path: "/careers/portal", name: "candidate-portal", component: () => import("../views/careers/CandidatePortalView.vue"), meta: { auth: true, title: "My applications" } },
+  { path: "/careers/portal", name: "candidate-portal", component: () => import("../views/careers/CandidatePortalView.vue"), meta: { auth: true, layout: "bare", title: "My applications" } },
   { path: "/careers/:id", name: "vacancy", component: () => import("../views/careers/VacancyView.vue"), meta: { title: "Careers" } },
 
   // ── Auth ──
   { path: "/login", name: "login", component: () => import("../views/auth/LoginView.vue"), meta: { footer: true, guest: true, layout: "bare" } },
   { path: "/register", name: "register", component: () => import("../views/auth/RegisterView.vue"), meta: { footer: true, guest: true, layout: "bare" } },
+  { path: "/careers/register", name: "candidate-register", component: () => import("../views/auth/RegisterView.vue"), meta: { footer: true, guest: true, layout: "bare", title: "Candidate registration" } },
   { path: "/verify-email", name: "verify-email", component: () => import("../views/auth/VerifyEmailView.vue"), meta: { footer: true, guest: true, layout: "bare", title: "Confirm your email" } },
   // Not guest-only: signed-in Google users come here to add a password.
   { path: "/forgot-password", name: "forgot-password", component: () => import("../views/auth/ForgotPasswordView.vue"), meta: { footer: true, layout: "bare", title: "Forgot password" } },
@@ -116,6 +134,7 @@ router.beforeEach(async (to) => {
   const staffMode = auth.isAuthenticated && !!shop.businessId;
 
   if (to.meta.guest && auth.isAuthenticated) {
+    if (auth.user?.role === "CANDIDATE") return { name: "candidate-portal" };
     return auth.isVendor ? { name: "vendor-home" } : { name: "home" };
   }
   if (to.meta.auth && !auth.isAuthenticated) {
@@ -125,8 +144,15 @@ router.beforeEach(async (to) => {
   if (to.meta.customer && auth.isVendor && !to.query.preview) {
     return { name: "vendor-home" };
   }
+  if (to.meta.customer && auth.user?.role === "CANDIDATE" && !to.query.preview) {
+    return { name: "candidate-portal" };
+  }
   if (to.meta.role && auth.user?.role !== to.meta.role) {
+    if (auth.user?.role === "CANDIDATE") return { name: "candidate-portal" };
     return auth.isVendor ? { name: "vendor-home" } : { name: "home" };
+  }
+  if (auth.user?.role === "CANDIDATE" && to.matched.some((r) => r.path.startsWith("/business"))) {
+    return { name: "candidate-portal" };
   }
   // The business workspace: its owner, or staff who picked a business on /business.
   if (to.matched.some((r) => r.meta.workspace) && !auth.isVendor && !staffMode) {

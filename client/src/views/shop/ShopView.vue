@@ -13,6 +13,7 @@ import Stars from "../../components/ui/Stars.vue";
 import Lightbox from "../../components/ui/Lightbox.vue";
 import ConfirmDialog from "../../components/ui/ConfirmDialog.vue";
 import FoodImage from "../../components/ui/FoodImage.vue";
+import { sectorOf, listLabel } from "../../lib/marketplace.js";
 
 const route = useRoute();
 const cart = useCartStore();
@@ -37,6 +38,11 @@ const conflict = ref(null); // pending item when basket holds another shop
 
 const live = computed(() => vendor.value && vendor.value.is_open && withinHours(vendor.value));
 const canOrder = computed(() => live.value && !auth.isVendor);
+// The category is derived from the business type the vendor entered; a restaurant keeps its "Menu".
+const sector = computed(() => sectorOf(vendor.value));
+const listName = computed(() => listLabel(sector.value));
+const isServices = computed(() => sector.value.kind === "services");
+const phoneListed = computed(() => vendor.value?.phone && vendor.value.phone !== "Not publicly listed");
 
 const grouped = computed(() => {
   const term = menuQ.value.trim().toLowerCase();
@@ -134,7 +140,7 @@ watch(() => route.params.id, (id) => id && load(), { immediate: true });
 
   <div v-else-if="error" class="mx-auto max-w-xl px-4 py-24 text-center">
     <p class="display text-3xl font-semibold">{{ error }}</p>
-    <RouterLink to="/" class="btn btn-outline mt-6">See all shops</RouterLink>
+    <RouterLink :to="{ name: 'shops' }" class="btn btn-outline mt-6">See all shops</RouterLink>
   </div>
 
   <div v-else-if="vendor">
@@ -147,7 +153,10 @@ watch(() => route.params.id, (id) => id && load(), { immediate: true });
       <!-- Header -->
       <header class="flex flex-col gap-5 border-b border-line pb-6 pt-6 md:flex-row md:items-end md:justify-between">
         <div class="min-w-0">
-          <p class="eyebrow">{{ vendor.cuisine }}</p>
+          <p class="eyebrow">
+            <RouterLink :to="{ name: 'shops', query: { sector: sector.key } }" class="hover:underline">{{ sector.label }}</RouterLink>
+            <template v-if="vendor.cuisine && vendor.cuisine.toLowerCase() !== sector.label.toLowerCase()"> · {{ vendor.cuisine }}</template>
+          </p>
           <h1 class="display mt-1 text-[2.2rem] font-semibold leading-tight sm:text-[2.7rem]">{{ vendor.shop_name }}</h1>
           <p v-if="vendor.description" class="mt-2 max-w-2xl leading-relaxed text-ink-2">{{ vendor.description }}</p>
           <dl class="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-sm">
@@ -161,20 +170,26 @@ watch(() => route.params.id, (id) => id && load(), { immediate: true });
               <span v-else-if="!vendor.is_open">Not taking orders right now</span>
               <span v-else>Closed · opens {{ vendor.opens_at }}</span>
             </div>
-            <div class="text-ink-2">Ready in {{ vendor.prep_minutes }}–{{ vendor.prep_minutes + 10 }} min</div>
-            <div class="text-ink-2">{{ vendor.location }}</div>
-            <a v-if="vendor.phone && vendor.phone !== 'Not publicly listed'" :href="`tel:${vendor.phone}`" class="num text-ink-2 underline-offset-4 hover:underline">{{ vendor.phone }}</a>
+            <div v-if="vendor.opens_at && vendor.closes_at" class="num text-ink-2">Hours {{ vendor.opens_at }}–{{ vendor.closes_at }}</div>
+            <div v-if="vendor.prep_minutes" class="text-ink-2">Ready for pickup in {{ vendor.prep_minutes }}–{{ vendor.prep_minutes + 10 }} min</div>
+            <div v-if="vendor.location" class="text-ink-2">{{ vendor.location }}</div>
+            <a v-if="phoneListed" :href="`tel:${vendor.phone}`" class="num text-ink-2 underline-offset-4 hover:underline">{{ vendor.phone }}</a>
             <span v-else class="text-ink-2">Contact details not listed</span>
           </dl>
         </div>
-        <FavButton v-if="!auth.isVendor" :vendor-id="vendor.id" :value="vendor.is_favorite" class="shrink-0 self-start md:self-end" />
+        <div class="flex shrink-0 flex-wrap items-center gap-2 self-start md:self-end">
+          <a v-if="phoneListed" :href="`tel:${vendor.phone}`" class="btn btn-brand btn-sm">
+            {{ isServices ? "Call about a job or quote" : "Call the shop" }}
+          </a>
+          <FavButton v-if="!auth.isVendor" :vendor-id="vendor.id" :value="vendor.is_favorite" />
+        </div>
       </header>
 
       <!-- Tabs -->
       <div class="sticky top-16 z-30 -mx-4 border-b border-line bg-paper px-4 sm:-mx-6 sm:px-6">
         <div class="flex items-center gap-6">
           <button class="relative py-3.5 text-sm font-semibold" :class="tab === 'menu' ? 'text-ink' : 'text-muted hover:text-ink'" @click="tab = 'menu'">
-            Items <span class="font-normal text-muted">{{ items.length }}</span>
+            {{ listName }} <span class="font-normal text-muted">{{ items.length }}</span>
             <span v-if="tab === 'menu'" class="absolute inset-x-0 -bottom-px h-0.5 bg-ink" />
           </button>
           <button class="relative py-3.5 text-sm font-semibold" :class="tab === 'reviews' ? 'text-ink' : 'text-muted hover:text-ink'" @click="tab = 'reviews'">
@@ -194,7 +209,7 @@ watch(() => route.params.id, (id) => id && load(), { immediate: true });
       <!-- MENU -->
       <div v-show="tab === 'menu'" class="grid gap-10 pt-4 lg:grid-cols-[1fr_320px]">
         <div class="min-w-0">
-          <input v-model="menuQ" class="field mt-2 max-w-sm" placeholder="Search this shop's items" aria-label="Search this shop's items" />
+          <input v-model="menuQ" class="field mt-2 max-w-sm" :placeholder="`Search ${vendor.shop_name}`" :aria-label="`Search ${vendor.shop_name}`" />
           <section v-for="[cat, list] in grouped" :id="`cat-${cat}`" :key="cat" class="scroll-mt-32 pt-8">
             <h2 class="display text-xl font-semibold">{{ cat }}</h2>
             <div class="divide-y divide-line">

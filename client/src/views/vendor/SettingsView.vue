@@ -122,6 +122,7 @@ async function changePassword() {
 
       <section id="details" class="card p-5 sm:p-6">
         <h2 class="display text-xl font-semibold">Shop details</h2>
+        <p v-if="shop.profile?.business_code" class="mt-2 text-sm text-ink-2">IsokoHub business ID: <span class="font-mono font-semibold text-ink">{{ shop.profile.business_code }}</span> <span class="text-xs text-muted">· permanent, quote it when you contact support</span></p>
         <p class="mb-5 text-sm text-muted">What customers see on your shop page.</p>
         <ShopForm :initial="shop.profile" :busy="savingShop" submit-label="Save details" @submit="saveShop" />
       </section>

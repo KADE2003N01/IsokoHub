@@ -8,6 +8,7 @@ import { useRoute, useRouter } from "vue-router";
 import {
   LayoutDashboard, Users, Store, ShieldCheck, ShoppingBag, ReceiptText, LifeBuoy, BarChart3, Settings, ScrollText, BriefcaseBusiness,
   Bell, LogOut, Menu as MenuIcon, X,
+  LibraryBig,
 } from "lucide-vue-next";
 import Logo from "../components/ui/Logo.vue";
 import PlatformActionHost from "../components/platform/PlatformActionHost.vue";
@@ -18,7 +19,7 @@ const platform = usePlatformStore();
 const route = useRoute();
 const router = useRouter();
 
-const ICONS = { overview: LayoutDashboard, customers: Users, businesses: Store, admins: ShieldCheck, marketplace: ShoppingBag, orders: ReceiptText, support: LifeBuoy, analytics: BarChart3, settings: Settings, security: ScrollText, recruitment: BriefcaseBusiness };
+const ICONS = { overview: LayoutDashboard, customers: Users, businesses: Store, admins: ShieldCheck, marketplace: ShoppingBag, orders: ReceiptText, support: LifeBuoy, analytics: BarChart3, settings: Settings, security: ScrollText, recruitment: BriefcaseBusiness, collections: LibraryBig };
 
 const base = computed(() => (platform.isOwner ? "/owner" : "/admin"));
 const sections = computed(() => visibleSections(platform.me));

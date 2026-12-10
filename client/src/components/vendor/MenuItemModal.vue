@@ -10,7 +10,7 @@ const props = defineProps({ open: Boolean, item: Object, categories: Array });
 const emit = defineEmits(["close", "saved"]);
 const toast = useToast();
 
-const form = reactive({ name: "", description: "", category: "", price: "" });
+const form = reactive({ name: "", description: "", category: "", price: "", kind: "" });
 const file = ref(null);
 const preview = ref(null);
 const removeImage = ref(false);
@@ -25,6 +25,7 @@ watch(
     form.description = props.item?.description || "";
     form.category = props.item?.category || "";
     form.price = props.item?.price ?? "";
+    form.kind = props.item?.kind || "";
     file.value = null;
     preview.value = null;
     removeImage.value = false;
@@ -57,6 +58,7 @@ async function save() {
   fd.append("description", form.description);
   fd.append("category", form.category);
   fd.append("price", String(price));
+  fd.append("kind", form.kind || "NONE");
   if (file.value) fd.append("image", file.value);
   else if (removeImage.value && props.item) fd.append("remove_image", "1");
   busy.value = true;
@@ -104,6 +106,14 @@ async function save() {
           <label class="label" for="mi-price">Price (RWF)</label>
           <input id="mi-price" v-model="form.price" class="field num" type="number" min="1" step="1" required inputmode="numeric" placeholder="1500" />
         </div>
+      </div>
+      <div>
+        <label class="label" for="mi-kind">Is this a product or a service?</label>
+        <select id="mi-kind" v-model="form.kind" class="field">
+          <option value="">Not stated</option>
+          <option value="PRODUCT">Product (something customers take away)</option>
+          <option value="SERVICE">Service (work you do for the customer)</option>
+        </select>
       </div>
     </form>
     <template #footer>

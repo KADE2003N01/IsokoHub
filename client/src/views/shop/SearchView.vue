@@ -8,6 +8,9 @@ import { useToast } from "../../composables/useToast.js";
 import { confirmDialog } from "../../composables/useConfirm.js";
 import { rwf } from "../../lib/format.js";
 import FoodImage from "../../components/ui/FoodImage.vue";
+import ShopCard from "../../components/shop/ShopCard.vue";
+import { useMarketplace } from "../../composables/useMarketplace.js";
+import { sectorOf } from "../../lib/marketplace.js";
 
 const route = useRoute();
 const router = useRouter();
@@ -25,6 +28,17 @@ const categories = ref([]);
 const loading = ref(false);
 const searched = ref(false);
 const error = ref("");
+const market = useMarketplace();
+
+// Businesses whose name, type, area or description match the words typed (from the public list).
+const matchingShops = computed(() => {
+  const term = (route.query.q || "").trim().toLowerCase();
+  if (!term) return [];
+  return market.vendors.value.filter((v) =>
+    [v.shop_name, v.cuisine, v.location, v.description, sectorOf(v).label].filter(Boolean).join(" ").toLowerCase().includes(term),
+  );
+});
+const shopsShown = computed(() => matchingShops.value.slice(0, 6));
 
 const results = computed(() => {
   let list = items.value;
@@ -94,6 +108,7 @@ async function add(item) {
 
 onMounted(async () => {
   run();
+  market.load();
   try {
     categories.value = (await api.get("/menu/categories")).data.categories.slice(0, 14);
   } catch {
@@ -104,11 +119,11 @@ onMounted(async () => {
 
 <template>
   <div class="mx-auto max-w-6xl px-4 py-10 sm:px-6">
-    <h1 class="display text-[2.2rem] font-semibold">Search items</h1>
-    <p class="mt-1 text-ink-2">Compare the same item across shops by price, rating and ready time.</p>
+    <h1 class="display text-[2.2rem] font-semibold">Find products, services and shops</h1>
+    <p class="mt-1 text-ink-2">Search every listed business by name or type, and compare the same item across shops by price, rating and ready time.</p>
 
     <form class="mt-6 flex flex-col gap-2 sm:flex-row" @submit.prevent="submit">
-      <input v-model="q" class="field h-11 flex-1" placeholder="What are you looking for?" aria-label="Item name" autofocus />
+      <input v-model="q" class="field h-11 flex-1" placeholder="A product, a service or a shop name" aria-label="Search products, services or shops" autofocus />
       <select v-model.number="maxPrice" class="field h-11 sm:w-44" aria-label="Maximum price">
         <option :value="0">Any price</option>
         <option :value="1000">Under 1,000 RWF</option>
@@ -130,6 +145,21 @@ onMounted(async () => {
         {{ c.name }} <span class="text-xs opacity-60">{{ c.count }}</span>
       </button>
     </div>
+
+    <section v-if="shopsShown.length" class="mt-8" aria-labelledby="shop-matches">
+      <div class="flex items-baseline justify-between gap-3">
+        <h2 id="shop-matches" class="display text-xl font-semibold">
+          Businesses <span class="text-base font-normal text-muted">{{ matchingShops.length }}</span>
+        </h2>
+        <RouterLink v-if="matchingShops.length > shopsShown.length" :to="{ name: 'shops', query: { q: route.query.q } }" class="text-sm font-semibold hover:underline">
+          See all {{ matchingShops.length }} →
+        </RouterLink>
+      </div>
+      <div class="mt-4 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        <ShopCard v-for="v in shopsShown" :key="v.id" :vendor="v" />
+      </div>
+      <h2 v-if="searched" class="display mt-10 text-xl font-semibold">Items</h2>
+    </section>
 
     <p v-if="error" class="mt-6 rounded-md bg-danger-soft px-4 py-3 text-sm text-danger">{{ error }}</p>
 
@@ -173,14 +203,21 @@ onMounted(async () => {
       </li>
     </ul>
 
-    <div v-else-if="searched" class="mt-10 text-center">
-      <p class="display text-2xl font-semibold">No shops sell "{{ q || category }}" yet</p>
-      <p class="mt-1 text-sm text-muted">Try a broader or different word.</p>
+    <div v-else-if="searched && !shopsShown.length" class="mt-10 text-center">
+      <p class="display text-2xl font-semibold">Nothing on IsokoHub matches "{{ q || category }}" yet</p>
+      <p class="mt-1 text-sm text-muted">Try a broader or different word, or <RouterLink :to="{ name: 'categories' }" class="font-semibold underline-offset-4 hover:underline">browse by category</RouterLink>.</p>
     </div>
+    <p v-else-if="searched" class="mt-4 text-sm text-muted">No individual items match "{{ q || category }}".</p>
 
     <div v-else class="mt-10 grid gap-3 sm:grid-cols-3">
-      <RouterLink v-for="t in ['Chapati', 'Burger', 'Smoothie', 'Brochettes', 'Coffee', 'Fried rice']" :key="t" :to="{ query: { q: t } }" class="card px-4 py-4 text-sm font-semibold hover:shadow-[var(--shadow-pop)]">
-        {{ t }} <span class="float-right text-muted">→</span>
+      <RouterLink
+        v-for="s in market.sectorsByCount.value.slice(0, 9)"
+        :key="s.key"
+        :to="{ name: 'shops', query: { sector: s.key } }"
+        class="card flex items-center justify-between gap-3 px-4 py-4 text-sm font-semibold hover:shadow-[var(--shadow-pop)]"
+      >
+        <span>{{ s.label }}</span>
+        <span class="shrink-0 text-xs font-normal text-muted">{{ market.loaded.value ? (market.counts.value[s.key] || "None yet") : "" }} →</span>
       </RouterLink>
     </div>
   </div>

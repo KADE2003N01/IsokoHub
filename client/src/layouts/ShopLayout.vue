@@ -1,11 +1,13 @@
 <script setup>
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { useAuthStore } from "../stores/auth.js";
 import { useCartStore } from "../stores/cart.js";
 import Logo from "../components/ui/Logo.vue";
 import CartDrawer from "../components/shop/CartDrawer.vue";
 import SiteFooter from "../components/shop/SiteFooter.vue";
+import VacancyNotice from "../components/shop/VacancyNotice.vue";
+import { assetUrl } from "../lib/urls.js";
 import ThemeToggle from "../components/ui/ThemeToggle.vue";
 import { onMounted, onBeforeUnmount } from "vue";
 import { on } from "../composables/useRealtime.js";
@@ -68,12 +70,17 @@ function logout() {
   router.push("/");
 }
 
-const links = [
-  { to: "/", label: "Shops", exact: true },
-  { to: "/search", label: "Search" },
-  { to: "/about", label: "How it works" },
-  { to: "/careers", label: "Careers" },
-];
+const links = computed(() => auth.isCandidate
+  ? [{ to: "/careers", label: "Careers" }]
+  : [
+      { to: "/", label: "Marketplace", exact: true },
+      { to: "/categories", label: "Categories" },
+      { to: "/shops", label: "Shops" },
+      { to: "/products", label: "Products & services" },
+      // Secondary: only in the top bar from 1280px (always in the mobile menu and footer).
+      { to: "/about", label: "How it works", wide: true },
+      { to: "/careers", label: "Careers", wide: true },
+    ]);
 const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l.to));
 </script>
 
@@ -83,21 +90,22 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
       <div class="mx-auto flex h-16 max-w-6xl items-center gap-4 px-4 sm:px-6">
         <RouterLink to="/" class="shrink-0" aria-label="IsokoHub home"><Logo /></RouterLink>
 
-        <nav class="ml-4 hidden items-center gap-1 md:flex">
+        <nav class="ml-2 hidden items-center gap-0.5 lg:flex" aria-label="Main">
           <RouterLink
             v-for="l in links"
             :key="l.to"
             :to="l.to"
-            class="whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium"
-            :class="isActive(l) ? 'text-ink' : 'text-muted hover:text-ink'"
+            class="whitespace-nowrap rounded-md px-2.5 py-2 text-sm font-medium"
+            :aria-current="isActive(l) ? 'page' : undefined"
+            :class="[isActive(l) ? 'text-ink' : 'text-muted hover:text-ink', l.wide && 'hidden xl:inline-block']"
           >
             <span :class="isActive(l) && 'border-b-2 border-chili pb-[3px]'">{{ l.label }}</span>
           </RouterLink>
         </nav>
 
-        <form class="relative ml-auto hidden w-64 xl:block" @submit.prevent="search">
+        <form v-if="!auth.isCandidate" class="relative ml-auto hidden w-64 xl:block" @submit.prevent="search">
           <svg class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
-          <input v-model="q" class="field h-9 pl-9 text-sm" placeholder="Search items" aria-label="Search items" />
+          <input v-model="q" class="field h-9 pl-9 text-sm" placeholder="Search products, services or shops" aria-label="Search products, services or shops" />
         </form>
 
         <div class="ml-auto flex items-center gap-1 xl:ml-0">
@@ -109,7 +117,7 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
           <ThemeToggle class="text-ink-2" />
 
           <button
-            v-if="!auth.isVendor"
+            v-if="!auth.isVendor && !auth.isCandidate"
             class="btn btn-sm relative ml-1"
             :class="cart.itemCount ? 'btn-dark' : 'btn-outline'"
             aria-label="Open basket"
@@ -121,20 +129,22 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
 
           <div v-if="auth.isAuthenticated" class="relative ml-1 hidden sm:block">
             <details ref="accountMenu" class="group">
-              <summary class="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-full bg-forest text-xs font-semibold text-white">
-                {{ auth.firstName.slice(0, 1) }}
+              <summary class="flex h-8 w-8 cursor-pointer list-none items-center justify-center overflow-hidden rounded-full bg-forest text-xs font-semibold text-white" aria-label="Account menu">
+                <img v-if="auth.user.avatar_url" :src="assetUrl(auth.user.avatar_url)" alt="" class="h-full w-full object-cover" />
+                <template v-else>{{ auth.firstName.slice(0, 1) }}</template>
               </summary>
               <div class="absolute right-0 mt-2 w-52 rounded-lg bg-card shadow-[var(--shadow-card)] p-1.5 shadow-lg">
                 <p class="px-3 pb-2 pt-1.5 text-xs text-muted">Signed in as<br /><span class="font-semibold text-ink">{{ auth.user.name }}</span></p>
                 <RouterLink v-if="auth.isVendor" to="/vendor" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">Back to my workspace</RouterLink>
+                <RouterLink v-else-if="auth.isCandidate" to="/careers/portal" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">My applications</RouterLink>
                 <template v-else>
                   <RouterLink to="/orders" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">My orders</RouterLink>
                   <RouterLink to="/saved" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">Saved shops</RouterLink>
                   <RouterLink to="/account" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">Account</RouterLink>
                   <RouterLink to="/support" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">Help &amp; support</RouterLink>
                 </template>
-                <RouterLink to="/business" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">My businesses (staff)</RouterLink>
-                <RouterLink to="/careers/portal" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">My job applications</RouterLink>
+                <RouterLink v-if="!auth.isCandidate" to="/business" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">My businesses (staff)</RouterLink>
+                <RouterLink v-if="!auth.isCandidate" to="/careers/portal" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">My job applications</RouterLink>
                 <button class="block w-full rounded-md px-3 py-2 text-left text-sm text-danger hover:bg-danger-soft" @click="logout">Log out</button>
               </div>
             </details>
@@ -144,15 +154,15 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
             <RouterLink to="/register" class="btn btn-primary btn-sm hidden sm:inline-flex">Sign up</RouterLink>
           </template>
 
-          <button class="btn btn-ghost btn-sm px-2 sm:hidden" aria-label="Menu" @click="menuOpen = !menuOpen">
+          <button class="btn btn-ghost btn-sm px-2 lg:hidden" aria-label="Menu" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path v-if="!menuOpen" d="M4 7h16M4 12h16M4 17h16" /><path v-else d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </div>
       </div>
 
       <!-- Scrolls on its own so every item is reachable on short screens; the header itself doesn't scroll. -->
-      <div v-if="menuOpen" class="max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-t border-line bg-paper px-4 pb-4 pt-3 sm:hidden">
-        <form class="mb-3" @submit.prevent="search"><input v-model="q" class="field" placeholder="Search items" aria-label="Search items" /></form>
+      <div v-if="menuOpen" class="max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-t border-line bg-paper px-4 pb-4 pt-3 lg:hidden">
+        <form v-if="!auth.isCandidate" class="mb-3" @submit.prevent="search"><input v-model="q" class="field" placeholder="Search products, services or shops" aria-label="Search products, services or shops" /></form>
         <nav class="flex flex-col text-[0.95rem]">
           <RouterLink v-for="l in links" :key="l.to" :to="l.to" class="py-2.5 font-medium">{{ l.label }}</RouterLink>
           <template v-if="auth.isCustomer">
@@ -161,10 +171,11 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
             <RouterLink to="/account" class="py-2.5 font-medium">Account</RouterLink>
             <RouterLink to="/support" class="py-2.5 font-medium">Help &amp; support</RouterLink>
           </template>
-          <template v-if="auth.isAuthenticated">
+          <template v-if="auth.isAuthenticated && !auth.isCandidate">
             <RouterLink to="/business" class="py-2.5 font-medium">My businesses (staff)</RouterLink>
             <RouterLink to="/careers/portal" class="py-2.5 font-medium">My job applications</RouterLink>
           </template>
+          <RouterLink v-if="auth.isCandidate" to="/careers/portal" class="py-2.5 font-medium">My applications</RouterLink>
           <button v-if="auth.isAuthenticated" class="py-2.5 text-left font-medium text-danger" @click="logout">Log out</button>
           <div v-else class="mt-2 grid grid-cols-2 gap-2">
             <RouterLink to="/login" class="btn btn-outline">Log in</RouterLink>
@@ -176,6 +187,7 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
         You're previewing the customer view. <RouterLink to="/vendor" class="underline">Back to workspace</RouterLink>
       </div>
     </header>
+    <VacancyNotice />
 
     <div v-if="notice" role="status" class="border-b border-line bg-[#F4A340]/15 px-4 py-2 text-center text-sm text-ink">{{ notice }}</div>
     <main class="flex-1">
@@ -184,6 +196,6 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
 
     <SiteFooter />
 
-    <CartDrawer />
+    <CartDrawer v-if="!auth.isCandidate" />
   </div>
 </template>

@@ -120,6 +120,17 @@ async function saveProfile() {
   }
 }
 const WITHDRAWABLE = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", "ASSESSMENT", "APPROVED", "OFFERED"];
+const unavailable = "Unavailable in this application record";
+const accountAtSubmission = (data) => {
+  if (data?.accountIdentity) return `${data.accountIdentity.displayName} · ${data.accountIdentity.email}`;
+  if (data?.name || data?.email) return `Legacy snapshot: ${data.name || unavailable} · ${data.email || unavailable}`;
+  return unavailable;
+};
+const availabilityAtSubmission = (data) => {
+  if (data?.availableImmediately === true) return "Available immediately";
+  if (data?.availableFrom) return new Date(`${data.availableFrom}T00:00:00`).toLocaleDateString();
+  return unavailable;
+};
 </script>
 
 <template>
@@ -175,6 +186,46 @@ const WITHDRAWABLE = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW",
               </form>
             </div>
           </template>
+
+          <div class="mt-5 rounded-lg border border-line p-4">
+            <h3 class="font-semibold">Application details</h3>
+            <dl class="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+              <div><dt class="text-xs text-muted">Legal name (applicant-declared)</dt><dd>{{ a.application_data?.legalName || unavailable }}</dd></div>
+              <div><dt class="text-xs text-muted">Account identity at submission</dt><dd>{{ accountAtSubmission(a.application_data) }}</dd></div>
+              <div><dt class="text-xs text-muted">Phone</dt><dd>{{ a.application_data?.phone || unavailable }}</dd></div>
+              <div><dt class="text-xs text-muted">Alternative phone</dt><dd>{{ a.application_data?.alternativePhone || unavailable }}</dd></div>
+              <div><dt class="text-xs text-muted">Country</dt><dd>{{ a.application_data?.country || unavailable }}</dd></div>
+              <div><dt class="text-xs text-muted">City or location</dt><dd>{{ a.application_data?.city || unavailable }}</dd></div>
+              <div v-if="a.application_data?.location"><dt class="text-xs text-muted">Legacy location (not separated)</dt><dd>{{ a.application_data.location }}</dd></div>
+              <div><dt class="text-xs text-muted">Employment status</dt><dd>{{ a.application_data?.employmentStatus || unavailable }}<template v-if="a.application_data?.employmentStatusOther"> — {{ a.application_data.employmentStatusOther }}</template></dd></div>
+              <div><dt class="text-xs text-muted">Highest qualification</dt><dd>{{ a.application_data?.education?.level || unavailable }}</dd></div>
+              <div><dt class="text-xs text-muted">Institution</dt><dd>{{ a.application_data?.education?.institution || unavailable }}</dd></div>
+              <div><dt class="text-xs text-muted">Field of study</dt><dd>{{ a.application_data?.education?.fieldOfStudy || unavailable }}</dd></div>
+              <div><dt class="text-xs text-muted">Graduation year</dt><dd>{{ a.application_data?.education?.graduationYear || unavailable }}</dd></div>
+              <div><dt class="text-xs text-muted">Relevant experience</dt><dd>{{ a.application_data?.experience?.years != null ? `${a.application_data.experience.years} years` : unavailable }}</dd></div>
+              <div><dt class="text-xs text-muted">Available from</dt><dd>{{ availabilityAtSubmission(a.application_data) }}</dd></div>
+            </dl>
+            <p class="mt-3 whitespace-pre-line text-sm"><strong>Experience summary:</strong> {{ a.application_data?.experience?.summary || unavailable }}</p>
+            <p class="mt-1 text-sm"><strong>Professional and technical skills:</strong> {{ a.application_data?.skills?.join(", ") || unavailable }}</p>
+            <p class="mt-1 text-sm"><strong>Personal strengths:</strong> {{ a.application_data?.softSkills?.join(", ") || unavailable }}</p>
+            <div class="mt-3 text-sm">
+              <strong>Profile and portfolio links:</strong>
+              <ul class="mt-1 space-y-1">
+                <li v-for="link in a.application_data?.profileLinks || []" :key="link"><a class="link break-all" :href="link" target="_blank" rel="noopener noreferrer">{{ link }}</a></li>
+                <li v-if="!a.application_data?.profileLinks?.length" class="text-muted">{{ unavailable }}</li>
+              </ul>
+            </div>
+            <div class="mt-3 text-sm"><strong>Application statement:</strong><p class="mt-1 whitespace-pre-line">{{ a.cover_letter || unavailable }}</p></div>
+          </div>
+          <div v-if="a.documents.length" class="mt-5 rounded-lg border border-line p-4">
+            <h3 class="font-semibold">Your application files</h3>
+            <p v-for="d in a.documents" :key="d.id" class="mt-1 text-sm">
+              <span class="mr-2 text-xs uppercase text-muted">{{ d.kind.replace("_", " ").toLowerCase() }}</span>
+              <strong v-if="d.requirement_label">{{ d.requirement_label }}: </strong>
+              <strong v-else-if="d.category">{{ d.category.replaceAll("_", " ").toLowerCase() }}: </strong>
+              <button class="link" @click="download(d)">{{ d.original_name }}</button>
+            </p>
+          </div>
 
           <div v-for="i in a.interviews" :key="i.id" class="mt-5 rounded-lg border border-line p-4 text-sm">
             <p class="font-semibold">{{ i.kind === "ASSESSMENT" ? "Assessment" : "Interview" }} · {{ when(i.scheduled_at) }} · {{ i.duration_minutes }} min <span class="text-muted">({{ i.status.toLowerCase() }})</span></p>

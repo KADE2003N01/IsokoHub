@@ -18,6 +18,11 @@ const PAGES = {
   analytics: defineAsyncComponent(() => import("./sections/AnalyticsView.vue")),
   settings: defineAsyncComponent(() => import("./sections/SettingsView.vue")),
   security: defineAsyncComponent(() => import("./sections/SecurityView.vue")),
+  collections: defineAsyncComponent(() => import("./sections/CollectionsView.vue")),
+  // Full-page records (route meta.detail)
+  business: defineAsyncComponent(() => import("./details/BusinessDetailView.vue")),
+  customer: defineAsyncComponent(() => import("./details/CustomerDetailView.vue")),
+  collection: defineAsyncComponent(() => import("./details/CollectionDetailView.vue")),
 };
 
 const route = useRoute();
@@ -25,10 +30,11 @@ const platform = usePlatformStore();
 const section = computed(() => sectionByKey(route.meta.section));
 const allowed = computed(() => visibleSections(platform.me).some((s) => s.key === route.meta.section));
 const base = computed(() => (platform.isOwner ? "/owner" : "/admin"));
+const page = computed(() => PAGES[route.meta.detail || section.value?.key]);
 </script>
 
 <template>
-  <component :is="PAGES[section.key]" v-if="section && allowed && PAGES[section.key]" :key="section.key" />
+  <component :is="page" v-if="section && allowed && page" :key="route.fullPath.split('?')[0]" />
   <div v-else-if="section" class="mx-auto max-w-xl py-10 text-center">
     <span class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-danger-soft text-danger"><Lock class="h-6 w-6" aria-hidden="true" /></span>
     <h1 class="display mt-4 text-2xl font-semibold">You don't have access to {{ section.label.toLowerCase() }}</h1>

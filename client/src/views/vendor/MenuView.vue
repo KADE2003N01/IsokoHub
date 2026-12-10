@@ -127,8 +127,11 @@ async function confirmRemove() {
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-baseline gap-x-2">
                 <p class="font-semibold" :class="!item.is_available && 'text-muted'">{{ item.name }}</p>
-                <span v-if="!item.is_available" class="tag bg-paper-2 text-ink-2 ring-1 ring-line">Sold out</span>
+                <span v-if="item.removed_at" class="tag bg-danger-soft text-danger ring-1 ring-danger/20">Removed by IsokoHub</span>
+                <span v-else-if="!item.is_available" class="tag bg-paper-2 text-ink-2 ring-1 ring-line">Sold out</span>
+                <span v-if="item.kind" class="tag bg-paper-2 text-ink-2 ring-1 ring-line">{{ item.kind === "SERVICE" ? "Service" : "Product" }}</span>
               </div>
+              <p v-if="item.removed_at" class="text-xs text-danger">Customers can't see or order this. Reason: “{{ item.removed_reason }}”. Contact IsokoHub support if you think this is a mistake.</p>
               <p class="line-clamp-1 text-sm text-muted">{{ item.description || "No description" }}</p>
               <p class="mt-0.5 text-xs text-muted sm:hidden"><span class="num font-semibold text-ink">{{ rwf(item.price) }}</span> · {{ item.sold_30d }} sold</p>
             </div>
@@ -142,7 +145,7 @@ async function confirmRemove() {
             <button
               class="relative h-6 w-11 shrink-0 rounded-full transition"
               :class="item.is_available ? 'bg-forest' : 'bg-line-2'"
-              :disabled="toggling === item.id"
+              :disabled="toggling === item.id || !!item.removed_at"
               :title="item.is_available ? 'Available — click to mark sold out' : 'Sold out — click to make available'"
               role="switch"
               :aria-checked="item.is_available"
@@ -151,7 +154,7 @@ async function confirmRemove() {
               <span class="absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all" :class="item.is_available ? 'left-[22px]' : 'left-0.5'" />
             </button>
             <div class="flex shrink-0 flex-col gap-1 sm:flex-row">
-              <button class="btn btn-ghost btn-sm" @click="openEdit(item)">Edit</button>
+              <button class="btn btn-ghost btn-sm" :disabled="!!item.removed_at" @click="openEdit(item)">Edit</button>
               <button class="btn btn-ghost btn-sm text-danger" @click="removing = item">Remove</button>
             </div>
           </li>

@@ -67,6 +67,21 @@ async function moderate(r, hide) {
   });
   if (res) (toast.success(hide ? "Review hidden." : "Review restored."), reviews.load());
 }
+// Owner only: take a listing off the marketplace (kept for orders and history) or put it back.
+async function moderateListing(i, remove) {
+  const res = await runAction({
+    title: remove ? `Remove “${i.name}” from the marketplace` : `Restore “${i.name}”`,
+    body: remove
+      ? "Customers can't see or order it, and the business can't switch it back on. Nothing is deleted: past orders keep it and you can restore it later. The business sees your reason."
+      : "It becomes visible again (if the business keeps it available).",
+    danger: remove,
+    confirmLabel: remove ? "Remove listing" : "Restore listing",
+    request: (v) => platformApi.post(`/marketplace/listings/${i.id}/${remove ? "remove" : "restore"}`, v),
+  });
+  if (res) (toast.success(remove ? "Listing removed." : "Listing restored."), listings.load());
+}
+const kindLabel = (k) => ({ PRODUCT: "Product", SERVICE: "Service" })[k] || "—";
+const base = computed(() => (platform.isOwner ? "/owner" : "/admin"));
 </script>
 
 <template>
@@ -76,20 +91,31 @@ async function moderate(r, hide) {
 
     <template v-if="tab === 'listings'">
       <div class="mb-4 flex flex-wrap gap-2">
-        <input v-model="q" type="search" class="field max-w-sm" placeholder="Search items or categories" aria-label="Search listings" />
-        <select v-model="state" class="field w-auto" aria-label="Listing state"><option value="">Live</option><option value="unavailable">Unavailable</option><option value="archived">Archived</option><option value="all">All</option></select>
+        <input v-model="q" type="search" class="field max-w-sm" placeholder="Search items, categories or SHOP-000123" aria-label="Search listings" />
+        <select v-model="state" class="field w-auto" aria-label="Listing state"><option value="">Live</option><option value="unavailable">Unavailable</option><option value="archived">Deleted by business</option><option value="removed">Removed by IsokoHub</option><option value="all">All</option></select>
       </div>
       <LoadState :loading="listings.loading" :error="listings.error" :empty="!listings.items.length" empty-text="No listings." @retry="listings.load()">
         <div class="overflow-x-auto rounded-xl border border-line bg-card">
-          <table class="w-full min-w-[600px] text-left text-sm">
-            <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted"><tr><th class="px-4 py-2.5">Item</th><th class="px-4 py-2.5">Shop</th><th class="px-4 py-2.5">Category</th><th class="px-4 py-2.5">Price</th><th class="px-4 py-2.5">State</th></tr></thead>
+          <table class="w-full min-w-[760px] text-left text-sm">
+            <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted"><tr><th class="px-4 py-2.5">Item</th><th class="px-4 py-2.5">Shop</th><th class="px-4 py-2.5">Type</th><th class="px-4 py-2.5">Category</th><th class="px-4 py-2.5">Price</th><th class="px-4 py-2.5">State</th><th /></tr></thead>
             <tbody>
               <tr v-for="i in listings.items" :key="i.id" class="border-b border-line last:border-0">
                 <td class="px-4 py-3 font-medium">{{ i.name }}</td>
-                <td class="px-4 py-3">{{ i.vendor?.shop_name }}</td>
+                <td class="px-4 py-3"><RouterLink v-if="i.vendor && platform.can('businesses.view')" :to="`${base}/businesses/${i.vendor.id}`" class="link">{{ i.vendor.shop_name }}</RouterLink><span v-else>{{ i.vendor?.shop_name }}</span><span class="block font-mono text-xs text-muted">{{ i.vendor?.business_code }}</span></td>
+                <td class="px-4 py-3 text-ink-2">{{ kindLabel(i.kind) }}</td>
                 <td class="px-4 py-3 text-ink-2">{{ i.category || "—" }}</td>
                 <td class="px-4 py-3 num">{{ rwf(i.price) }}</td>
-                <td class="px-4 py-3"><Badge :tone="i.is_archived ? 'muted' : i.is_available ? 'good' : 'warn'">{{ i.is_archived ? "Archived" : i.is_available ? "Available" : "Unavailable" }}</Badge></td>
+                <td class="px-4 py-3">
+                  <Badge v-if="i.removed_at" tone="bad">Removed by IsokoHub</Badge>
+                  <Badge v-else :tone="i.is_archived ? 'muted' : i.is_available ? 'good' : 'warn'">{{ i.is_archived ? "Deleted by business" : i.is_available ? "Available" : "Unavailable" }}</Badge>
+                  <p v-if="i.removed_reason" class="mt-1 max-w-[14rem] text-xs text-muted">“{{ i.removed_reason }}”</p>
+                </td>
+                <td class="px-4 py-3 text-right">
+                  <template v-if="platform.isOwner">
+                    <button v-if="!i.removed_at" class="btn btn-sm btn-outline" @click="moderateListing(i, true)">Remove</button>
+                    <button v-else class="btn btn-sm btn-outline" @click="moderateListing(i, false)">Restore</button>
+                  </template>
+                </td>
               </tr>
             </tbody>
           </table>

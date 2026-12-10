@@ -1,11 +1,11 @@
 <script setup>
 // Recruitment. Vacancies (owner creates, publishes, closes, invites) and applications.
-// The recruitment assistant can shortlist, request information, schedule interviews, record
-// checks and add internal notes; decisions (approve, reject, offer, appointment) are the
-// owner's. Candidate documents are private and download only through this authorised view.
+// Recruitment assistants can shortlist, request information, schedule interviews and record
+// checks; the Owner alone can read private assessment notes and make final decisions.
+// Candidate documents are private and download only through this authorised view.
 import { ref, onMounted, watch, computed } from "vue";
 import platformApi from "../../../lib/platformApi.js";
-import { runAction, platformError } from "../../../lib/platformActions.js";
+import { runAction, withStepUp, platformError } from "../../../lib/platformActions.js";
 import { EMPLOYMENT_TYPES } from "../../../lib/platformPermissions.js";
 import { usePlatformList } from "../../../composables/usePlatformList.js";
 import { usePlatformStore } from "../../../stores/platform.js";
@@ -49,26 +49,46 @@ async function loadResp() {
   respOptions.value = r.map((x) => ({ value: x.key, label: x.name }));
 }
 
+// <input type="datetime-local"> works in local time; the server stores an exact instant.
+function localInput(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
 const vacancyFields = (v = {}) => [
   { key: "title", label: "Title", required: true, value: v.title || "" },
   { key: "summary", label: "Summary (shown in the list)", required: true, value: v.summary || "" },
   { key: "description", label: "Description", type: "textarea", required: true, value: v.description || "" },
   { key: "requirements", label: "Requirements", type: "textarea", value: v.requirements || "" },
+  { key: "department", label: "Department", value: v.department || "" },
+  { key: "responsibilities", label: "Responsibilities", type: "textarea", value: v.responsibilities || "" },
+  { key: "preferredQualifications", label: "Preferred qualifications", type: "textarea", value: v.preferred_qualifications || "" },
+  { key: "experienceRequirements", label: "Relevant experience", type: "textarea", value: v.experience_requirements || "" },
+  { key: "skills", label: "Relevant skills (one per line or comma-separated)", type: "textarea", value: (v.skills || []).join("\n") },
+  { key: "requiredDocuments", label: "Additional required documents (one per line; CV is always required)", type: "textarea", value: (v.required_documents || []).join("\n") },
+  { key: "allowImmediateAvailability", label: "Allow candidates to mark themselves available immediately", type: "checkbox", value: v.allow_immediate_availability === true },
   { key: "employmentType", label: "Employment type", type: "select", options: EMPLOYMENT_TYPES, required: true, value: v.employment_type || "" },
   { key: "location", label: "Location", value: v.location || "" },
   { key: "visibility", label: "Visibility", type: "select", options: [{ value: "PUBLIC", label: "Public (Careers page)" }, { value: "INVITE_ONLY", label: "Invite only" }], value: v.visibility || "PUBLIC" },
+  { key: "applicationsOpenAt", label: "Applications open from (optional; before this the vacancy shows as “opening soon”)", type: "datetime-local", value: localInput(v.applications_open_at) },
   { key: "deadline", label: "Application deadline", type: "date", value: v.deadline ? v.deadline.slice(0, 10) : "" },
   { key: "responsibilityKeys", label: "Responsibilities the role would get", type: "multi", options: respOptions.value, value: v.responsibility_keys || [] },
 ];
 async function editVacancy(v = null) {
   await loadResp();
+  const normalize = (vals) => ({
+    ...vals,
+    skills: String(vals.skills || "").split(/[\n,]/).map((x) => x.trim()).filter(Boolean),
+    requiredDocuments: String(vals.requiredDocuments || "").split(/[\n,]/).map((x) => x.trim()).filter(Boolean),
+    applicationsOpenAt: vals.applicationsOpenAt ? new Date(vals.applicationsOpenAt).toISOString() : null,
+  });
   const res = await runAction({
     title: v ? "Edit vacancy" : "New vacancy",
     body: v ? "" : "Saved as a draft. Publish it when it's ready.",
     reason: false,
     confirmLabel: v ? "Save" : "Create draft",
     fields: vacancyFields(v || {}),
-    request: (vals) => (v ? platformApi.patch(`/recruitment/vacancies/${v.id}`, vals) : platformApi.post("/recruitment/vacancies", vals)),
+    request: (vals) => (v ? platformApi.patch(`/recruitment/vacancies/${v.id}`, normalize(vals)) : platformApi.post("/recruitment/vacancies", normalize(vals))),
   });
   if (res) {
     toast.success("Vacancy saved.");
@@ -79,14 +99,125 @@ async function vacancyAction(v, kind) {
   const specs = {
     publish: { title: `Publish “${v.title}”`, body: v.visibility === "PUBLIC" ? "It appears on the public Careers page." : "Only invited candidates can see it.", confirmLabel: "Publish", path: "publish" },
     close: { title: `Close “${v.title}”`, body: "No new applications. Existing ones stay.", confirmLabel: "Close", danger: true, path: "close" },
+    archive: { title: `Archive “${v.title}”`, body: "It leaves the Careers page and old links show it as no longer available. Applications and their documents are kept. You can unarchive it later.", confirmLabel: "Archive", danger: true, path: "archive", reason: true },
+    unarchive: { title: `Unarchive “${v.title}”`, body: "It returns to your list with its previous status. A closed vacancy stays closed.", confirmLabel: "Unarchive", path: "unarchive", reason: true },
+    announce: { title: `Announce “${v.title}” again`, body: "Use this after a meaningful update. The job notice appears again at the top of the site, including for people who dismissed the earlier one. The vacancy itself doesn't change.", confirmLabel: "Announce", path: "announce", reason: true },
     invite: { title: `Invite a candidate to “${v.title}”`, body: "They get a personal link by email (valid 14 days). Applying gives no access to IsokoHub systems.", confirmLabel: "Send invitation", path: "invitations", fields: [{ key: "email", label: "Candidate's email", type: "email", required: true }] },
   };
   const s = specs[kind];
-  const res = await runAction({ ...s, reason: false, request: (vals) => platformApi.post(`/recruitment/vacancies/${v.id}/${s.path}`, vals) });
+  const res = await runAction({ reason: false, ...s, request: (vals) => platformApi.post(`/recruitment/vacancies/${v.id}/${s.path}`, vals) });
   if (res) {
     toast.success(res.message || "Done.");
     loadVacancies();
   }
+}
+const vacancyState = (v) => {
+  if (v.archived_at) return "ARCHIVED";
+  if (v.status !== "PUBLISHED") return v.status;
+  if (v.deadline && new Date(v.deadline) <= new Date()) return "CLOSED";
+  if (v.applications_open_at && new Date(v.applications_open_at) > new Date()) return "UPCOMING";
+  return "OPEN";
+};
+const STATE_LABEL = { ARCHIVED: "Archived", DRAFT: "Draft", CLOSED: "Closed", UPCOMING: "Opening soon", OPEN: "Open" };
+
+// ── Vacancy documents (Owner): files candidates can download from the vacancy page ──
+const docs = ref(null); // the vacancy whose documents are open
+const docsBusy = ref(false);
+const newDoc = ref({ title: "", description: "", isPublic: true, file: null });
+const docInput = ref(null);
+async function openDocs(v) {
+  try {
+    docs.value = (await platformApi.get(`/recruitment/vacancies/${v.id}`)).data.vacancy;
+    newDoc.value = { title: "", description: "", isPublic: true, file: null };
+  } catch (e) {
+    toast.error(platformError(e));
+  }
+}
+const DOC_TYPES = ["application/pdf", "image/jpeg", "image/png"];
+function pickDoc(e) {
+  const f = e.target.files?.[0] || null;
+  if (f && !DOC_TYPES.includes(f.type)) {
+    e.target.value = "";
+    return toast.error("Choose a PDF, JPG or PNG file.");
+  }
+  if (f && f.size > 5 * 1024 * 1024) {
+    e.target.value = "";
+    return toast.error("The file must be 5 MB or smaller.");
+  }
+  newDoc.value.file = f;
+  if (f && !newDoc.value.title) newDoc.value.title = f.name.replace(/\.[^.]+$/, "").slice(0, 120);
+}
+async function docChange(fn, done) {
+  docsBusy.value = true;
+  try {
+    const res = await withStepUp(fn);
+    if (res?.data?.vacancy) docs.value = res.data.vacancy;
+    if (done) toast.success(done);
+    loadVacancies();
+    return res;
+  } catch (e) {
+    if (!e?.cancelled) toast.error(platformError(e));
+    return null;
+  } finally {
+    docsBusy.value = false;
+  }
+}
+async function uploadDoc() {
+  const d = newDoc.value;
+  if (!d.file) return toast.error("Choose a file.");
+  if (d.title.trim().length < 2) return toast.error("Give the document a title.");
+  const fd = new FormData();
+  fd.append("title", d.title.trim());
+  fd.append("description", d.description.trim());
+  fd.append("isPublic", String(d.isPublic));
+  fd.append("file", d.file);
+  const res = await docChange(() => platformApi.post(`/recruitment/vacancies/${docs.value.id}/attachments`, fd), "Document added.");
+  if (res) {
+    newDoc.value = { title: "", description: "", isPublic: true, file: null };
+    if (docInput.value) docInput.value.value = "";
+  }
+}
+const toggleDocPublic = (a) =>
+  docChange(() => platformApi.patch(`/recruitment/vacancies/${docs.value.id}/attachments/${a.id}`, { isPublic: !a.is_public }), a.is_public ? "Now private to the recruitment team." : "Candidates can now download it.");
+async function editDoc(a) {
+  const res = await runAction({
+    title: `Edit “${a.title}”`,
+    reason: false,
+    confirmLabel: "Save",
+    fields: [
+      { key: "title", label: "Title", required: true, value: a.title },
+      { key: "description", label: "Description", type: "textarea", value: a.description || "" },
+    ],
+    request: (v) => platformApi.patch(`/recruitment/vacancies/${docs.value.id}/attachments/${a.id}`, v),
+  });
+  if (res?.vacancy) (docs.value = res.vacancy), toast.success("Saved.");
+}
+async function removeDoc(a, replacing = false) {
+  const res = await runAction({
+    title: replacing ? `Replace “${a.title}”` : `Remove “${a.title}”`,
+    body: replacing
+      ? "Upload the new version above first (same title), then remove this one. Removing it hides it from candidates; the record of what was published is kept."
+      : "Candidates can no longer download it. The record of what was published is kept in the audit log.",
+    danger: true,
+    confirmLabel: "Remove document",
+    request: (v) => platformApi.post(`/recruitment/vacancies/${docs.value.id}/attachments/${a.id}/remove`, v),
+  });
+  if (res?.vacancy) (docs.value = res.vacancy), toast.success("Document removed."), loadVacancies();
+}
+async function downloadDoc(a) {
+  try {
+    const r = await platformApi.get(`/recruitment/vacancies/${docs.value.id}/attachments/${a.id}`, { responseType: "blob" });
+    const url = URL.createObjectURL(r.data);
+    Object.assign(document.createElement("a"), { href: url, download: a.original_name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (e) {
+    toast.error(platformError(e, "The document couldn't be downloaded."));
+  }
+}
+function startReplace(a) {
+  newDoc.value = { title: a.title, description: a.description || "", isPublic: a.is_public, file: null };
+  docInput.value?.click();
+  toast.success("Choose the new file, add it, then remove the old version.");
 }
 
 // ── Application detail ──
@@ -99,6 +230,19 @@ async function show(id) {
   }
 }
 const a = computed(() => open.value);
+const unavailable = "Unavailable in this application record";
+const accountAtSubmission = (application) => {
+  const identity = application.application_data?.accountIdentity;
+  if (identity) return `${identity.displayName} · ${identity.email} · ${identity.role} #${identity.userId}`;
+  const legacy = application.application_data;
+  if (legacy?.name || legacy?.email) return `Legacy snapshot: ${legacy.name || unavailable} · ${legacy.email || unavailable}`;
+  return unavailable;
+};
+const availabilityAtSubmission = (data) => {
+  if (data?.availableImmediately === true) return "Available immediately";
+  if (data?.availableFrom) return data.availableFrom;
+  return unavailable;
+};
 const openOffer = computed(() => a.value?.offers?.find((o) => o.status === "ISSUED"));
 const acceptedOffer = computed(() => a.value?.offers?.find((o) => o.status === "ACCEPTED"));
 async function appAction(kind) {
@@ -117,7 +261,7 @@ async function appAction(kind) {
         { key: "instructions", label: "Instructions for the candidate", type: "textarea" },
       ],
     },
-    note: { title: "Internal note", confirmLabel: "Add note", reason: false, path: "notes", body: "Only recruiters see notes. The candidate never does.", fields: [{ key: "note", label: "Note", type: "textarea", required: true }] },
+    note: { title: "Owner-private assessment note", confirmLabel: "Add note", reason: false, path: "notes", body: "Only the Platform Owner can read these notes. They are never sent to the candidate or included in Admin responses.", fields: [{ key: "note", label: "Private assessment note", type: "textarea", required: true }] },
     verify: { title: "Record checks", confirmLabel: "Record", reason: false, path: "verification", body: "Record only checks you actually completed.", fields: [{ key: "identity", label: "Identity verified", type: "checkbox" }, { key: "references", label: "References checked", type: "checkbox" }] },
     approve: { title: "Approve the candidate", confirmLabel: "Approve", path: "approve", body: "Approval lets you issue an offer. The candidate isn't notified until the offer." },
     reject: { title: "Reject the application", confirmLabel: "Reject", danger: true, path: "reject", body: "The candidate gets a neutral message. Your reason stays internal (audit log)." },
@@ -166,7 +310,7 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
 
 <template>
   <div>
-    <PageHeader eyebrow="People" title="Recruitment" description="Candidates apply with their own customer or vendor account. Applying never gives access to IsokoHub systems; an accepted offer leads to a separate, onboarded platform account.">
+    <PageHeader eyebrow="People" title="Recruitment" description="Applicants use restricted candidate accounts. Applying never grants marketplace, business or platform access; an accepted offer leads to a separate, onboarded platform account.">
       <button v-if="isOwner" class="btn bg-[#159B83] text-white hover:bg-[#12866f]" @click="editVacancy()">New vacancy</button>
     </PageHeader>
     <Tabs v-model="view" :tabs="[{ key: 'applications', label: 'Applications', count: apps.total }, { key: 'vacancies', label: 'Vacancies', count: vacancies.length }]" />
@@ -204,12 +348,19 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
           <article v-for="v in vacancies" :key="v.id" class="rounded-xl border border-line bg-card p-4">
             <div class="flex items-start justify-between gap-2">
               <h3 class="font-semibold">{{ v.title }}</h3>
-              <Badge :value="v.status" />
+              <Badge :tone="{ OPEN: 'good', UPCOMING: 'warn', DRAFT: 'muted', CLOSED: 'muted', ARCHIVED: 'muted' }[vacancyState(v)]">{{ STATE_LABEL[vacancyState(v)] }}</Badge>
             </div>
             <p class="mt-1 text-sm text-ink-2">{{ v.summary }}</p>
-            <p class="mt-2 text-xs text-muted">{{ v.employment_type.toLowerCase() }} · {{ v.visibility === "PUBLIC" ? "public" : "invite only" }} · {{ v._count.applications }} applications<template v-if="v.deadline"> · closes {{ new Date(v.deadline).toLocaleDateString() }}</template></p>
-            <div v-if="isOwner" class="mt-3 flex flex-wrap gap-2">
+            <p class="mt-2 text-xs text-muted">{{ v.employment_type.toLowerCase() }} · {{ v.visibility === "PUBLIC" ? "public" : "invite only" }} · {{ v._count.applications }} applications · {{ v._count.attachments || 0 }} documents<template v-if="v.applications_open_at && vacancyState(v) === 'UPCOMING'"> · opens {{ new Date(v.applications_open_at).toLocaleString() }}</template><template v-if="v.deadline"> · closes {{ new Date(v.deadline).toLocaleDateString() }}</template><template v-if="v.announced_at"> · announced {{ new Date(v.announced_at).toLocaleDateString() }}</template></p>
+            <div v-if="isOwner && v.archived_at" class="mt-3 flex flex-wrap gap-2">
+              <button class="btn btn-sm btn-outline" @click="vacancyAction(v, 'unarchive')">Unarchive</button>
+              <button class="btn btn-sm btn-ghost" @click="openDocs(v)">Documents</button>
+            </div>
+            <div v-else-if="isOwner" class="mt-3 flex flex-wrap gap-2">
               <button v-if="v.status !== 'CLOSED'" class="btn btn-sm btn-outline" @click="editVacancy(v)">Edit</button>
+              <button class="btn btn-sm btn-outline" @click="openDocs(v)">Documents</button>
+              <button v-if="v.status === 'PUBLISHED' && v.visibility === 'PUBLIC'" class="btn btn-sm btn-ghost" @click="vacancyAction(v, 'announce')">Announce again</button>
+              <button v-if="v.status === 'DRAFT' || v.status === 'CLOSED'" class="btn btn-sm btn-ghost" @click="vacancyAction(v, 'archive')">Archive</button>
               <button v-if="v.status === 'DRAFT'" class="btn btn-sm bg-[#159B83] text-white" @click="vacancyAction(v, 'publish')">Publish</button>
               <button v-if="v.status === 'PUBLISHED'" class="btn btn-sm btn-outline" @click="vacancyAction(v, 'invite')">Invite candidate</button>
               <button v-if="v.status === 'PUBLISHED'" class="btn btn-sm btn-ghost text-danger" @click="vacancyAction(v, 'close')">Close</button>
@@ -219,12 +370,59 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
       </LoadState>
     </template>
 
-    <Drawer :open="!!a" :title="a ? `${a.candidate.user?.name} — ${a.vacancy.title}` : ''" @close="open = null">
+    <Drawer :open="!!docs" :title="docs ? `Documents — ${docs.title}` : ''" @close="docs = null">
+      <template v-if="docs">
+        <p class="text-sm text-ink-2">Public documents can be downloaded by anyone who can see the vacancy. Private ones stay with the recruitment team. Candidates' own files are never listed here.</p>
+        <ul v-if="docs.attachments.length" class="mt-4 divide-y divide-line rounded-lg border border-line text-sm">
+          <li v-for="d in docs.attachments" :key="d.id" class="space-y-2 p-3">
+            <div class="flex items-start justify-between gap-2">
+              <span class="min-w-0"><span class="block font-medium">{{ d.title }}</span><span v-if="d.description" class="block text-ink-2">{{ d.description }}</span><span class="block text-xs text-muted">{{ d.original_name }} · {{ Math.max(1, Math.round(d.size_bytes / 1024)) }} KB · added {{ when(d.created_at) }}</span></span>
+              <Badge :tone="d.is_public ? 'good' : 'muted'">{{ d.is_public ? "Public" : "Private" }}</Badge>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <button class="btn btn-sm btn-ghost" @click="downloadDoc(d)">Download</button>
+              <template v-if="!docs.archived_at">
+                <button class="btn btn-sm btn-ghost" :disabled="docsBusy" @click="toggleDocPublic(d)">{{ d.is_public ? "Make private" : "Make public" }}</button>
+                <button class="btn btn-sm btn-ghost" :disabled="docsBusy" @click="editDoc(d)">Edit</button>
+                <button class="btn btn-sm btn-ghost" :disabled="docsBusy" @click="startReplace(d)">Replace</button>
+                <button class="btn btn-sm btn-ghost text-danger" :disabled="docsBusy" @click="removeDoc(d)">Remove</button>
+              </template>
+            </div>
+          </li>
+        </ul>
+        <p v-else class="mt-4 rounded-lg border border-dashed border-line-3 px-4 py-6 text-center text-sm text-muted">No documents yet.</p>
+
+        <form v-if="!docs.archived_at" class="mt-6 space-y-3 rounded-lg border border-line p-4" @submit.prevent="uploadDoc">
+          <h3 class="text-sm font-semibold">Add a document</h3>
+          <div><label class="label" for="doc-file">File (PDF, JPG or PNG, up to 5 MB)</label><input id="doc-file" ref="docInput" type="file" accept="application/pdf,image/jpeg,image/png" class="field" @change="pickDoc" /></div>
+          <div><label class="label" for="doc-title">Title</label><input id="doc-title" v-model="newDoc.title" class="field" maxlength="120" placeholder="e.g. Full job description" /></div>
+          <div><label class="label" for="doc-desc">Description (optional)</label><textarea id="doc-desc" v-model="newDoc.description" class="field min-h-16" maxlength="500" /></div>
+          <label class="flex items-center gap-2 text-sm"><input v-model="newDoc.isPublic" type="checkbox" /> Candidates can download it from the vacancy page</label>
+          <button class="btn btn-sm btn-primary" :disabled="docsBusy || !newDoc.file">{{ docsBusy ? "Uploading…" : "Add document" }}</button>
+        </form>
+        <p v-else class="mt-4 text-sm text-muted">Unarchive the vacancy to change its documents.</p>
+      </template>
+    </Drawer>
+
+    <Drawer :open="!!a" :title="a ? `Application #${a.id} — ${a.vacancy.title}` : ''" @close="open = null">
       <template v-if="a">
         <div class="mb-4 flex flex-wrap gap-2"><Badge :value="a.status" /><Badge v-if="a.identity_verified_at" tone="good">Identity checked</Badge><Badge v-if="a.references_checked_at" tone="good">References checked</Badge></div>
-        <Facts :rows="[['Headline', a.candidate.headline], ['Location', a.candidate.location], ['Phone', a.candidate.phone], ['Links', (a.candidate.links || []).join(', ')], ['Submitted', when(a.submitted_at)], ['Account', a.candidate.user && `${a.candidate.user.role.toLowerCase()} #${a.candidate.user.id}`]]" />
-        <h3 class="mt-5 text-sm font-semibold">Cover letter</h3>
-        <p class="mt-1 whitespace-pre-line text-sm text-ink-2">{{ a.cover_letter }}</p>
+        <h3 class="text-sm font-semibold">Applicant and account identity</h3>
+        <Facts :rows="[['Legal name (applicant-declared)', a.application_data?.legalName || unavailable], ['Account identity at submission', accountAtSubmission(a)], ['Country', a.application_data?.country || unavailable], ['City or location', a.application_data?.city || unavailable], ['Legacy location (not separated)', !a.application_data?.country && a.application_data?.location || unavailable], ['Phone', a.application_data?.phone || unavailable], ['Alternative phone', a.application_data?.alternativePhone || unavailable], ['Employment status', a.application_data?.employmentStatus || unavailable], ['Employment status explanation', a.application_data?.employmentStatusOther || unavailable], ['Declaration', a.application_data?.declaration === true ? 'Confirmed' : a.application_data?.declaration === false ? 'Not confirmed' : unavailable], ['Submitted', when(a.submitted_at)]]" />
+        <h3 class="mt-5 text-sm font-semibold">Education and experience</h3>
+        <Facts :rows="[['Highest qualification', a.application_data?.education?.level || unavailable], ['Institution', a.application_data?.education?.institution || unavailable], ['Field of study', a.application_data?.education?.fieldOfStudy || unavailable], ['Graduation year', a.application_data?.education?.graduationYear || unavailable], ['Relevant experience', a.application_data?.experience?.years != null ? `${a.application_data.experience.years} years` : unavailable], ['Availability', availabilityAtSubmission(a.application_data)]]" />
+        <p v-if="a.application_data?.experience?.summary" class="mt-2 whitespace-pre-line text-sm text-ink-2">{{ a.application_data.experience.summary }}</p>
+        <h3 class="mt-5 text-sm font-semibold">Skills and strengths</h3>
+        <p class="mt-1 text-sm text-ink-2"><strong>Professional / technical:</strong> {{ a.application_data?.skills?.join(", ") || unavailable }}</p>
+        <p class="mt-1 text-sm text-ink-2"><strong>Personal strengths:</strong> {{ a.application_data?.softSkills?.join(", ") || unavailable }}</p>
+        <h3 class="mt-5 text-sm font-semibold">Candidate profile and portfolio links</h3>
+        <ul class="mt-1 space-y-1 text-sm">
+          <li v-for="link in a.application_data?.profileLinks || []" :key="link"><a class="link break-all" :href="link" target="_blank" rel="noopener noreferrer">{{ link }}</a></li>
+          <li v-if="!a.application_data?.profileLinks?.length" class="text-muted">{{ unavailable }}</li>
+        </ul>
+        <p v-if="a.vacancy.required_documents?.length" class="mt-2 text-xs text-muted">Required supporting documents: {{ a.vacancy.required_documents.join(", ") }}</p>
+        <h3 class="mt-5 text-sm font-semibold">Full application statement</h3>
+        <p class="mt-1 whitespace-pre-line text-sm text-ink-2">{{ a.cover_letter || unavailable }}</p>
 
         <h3 class="mt-5 text-sm font-semibold">Information requests</h3>
         <ul class="mt-2 space-y-2 text-sm">
@@ -237,8 +435,15 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
         </ul>
         <h3 class="mt-5 text-sm font-semibold">Documents (private)</h3>
         <ul class="mt-2 space-y-1 text-sm">
-          <li v-for="d in a.documents" :key="d.id"><button class="link" @click="download(d)">{{ d.original_name }}</button> <span class="text-xs text-muted">{{ Math.ceil(d.size / 1024) }} KB</span></li>
-          <li v-if="!a.documents.length" class="text-muted">None.</li>
+          <li v-for="d in a.documents" :key="d.id">
+            <span class="mr-2 text-xs uppercase text-muted">{{ d.kind.replace('_', ' ').toLowerCase() }}</span>
+            <strong v-if="d.requirement_label">{{ d.requirement_label }}: </strong>
+            <strong v-else-if="d.category">{{ d.category.replaceAll('_', ' ').toLowerCase() }}: </strong>
+            <strong v-else-if="d.kind === 'SUPPORTING'" class="text-muted">Unmatched historical document: </strong>
+            <button class="link" @click="download(d)">{{ d.original_name }}</button>
+            <span class="text-xs text-muted">{{ Math.ceil(d.size / 1024) }} KB</span>
+          </li>
+          <li v-if="!a.documents.length" class="text-muted">{{ unavailable }}</li>
         </ul>
         <h3 class="mt-5 text-sm font-semibold">Interviews & assessments</h3>
         <ul class="mt-2 space-y-2 text-sm">
@@ -258,14 +463,15 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
           <li v-for="o in a.offers" :key="o.id" class="rounded-lg border border-line p-3"><p><strong>{{ o.title }}</strong> · {{ o.employment_type.toLowerCase() }} <Badge :value="o.status" /></p><p class="mt-1 whitespace-pre-line text-ink-2">{{ o.terms }}</p></li>
           <li v-if="!a.offers.length" class="text-muted">None.</li>
         </ul>
-        <h3 class="mt-5 text-sm font-semibold">Internal notes</h3>
-        <ul class="mt-2 space-y-2 text-sm">
-          <li v-for="n in a.notes" :key="n.id" class="rounded-lg bg-paper-2 p-3"><p class="whitespace-pre-line">{{ n.body }}</p><p class="mt-1 text-xs text-muted">{{ n.author?.name }} · {{ when(n.created_at) }}</p></li>
-          <li v-if="!a.notes.length" class="text-muted">None.</li>
+        <h3 v-if="isOwner" class="mt-5 text-sm font-semibold">Owner-private assessment notes</h3>
+        <ul v-if="isOwner" class="mt-2 space-y-2 text-sm">
+          <li v-for="n in a.notes || []" :key="n.id" class="rounded-lg bg-paper-2 p-3"><p class="whitespace-pre-line">{{ n.body }}</p><p class="mt-1 text-xs text-muted">{{ n.author?.name }} · {{ when(n.created_at) }}</p></li>
+          <li v-if="!a.notes?.length" class="text-muted">None.</li>
         </ul>
-        <h3 class="mt-5 text-sm font-semibold">Timeline (what the candidate sees)</h3>
+        <h3 class="mt-5 text-sm font-semibold">Application status history (candidate-visible events)</h3>
         <ul class="mt-2 space-y-1 text-sm text-ink-2">
-          <li v-for="e in a.events" :key="e.id">{{ when(e.created_at) }} — {{ e.message }}</li>
+          <li v-for="e in a.events" :key="e.id">{{ when(e.created_at) }} — {{ e.message }}<span v-if="e.actor"> · {{ e.actor.name }} ({{ e.actor.role.toLowerCase().replace('_', ' ') }})</span></li>
+          <li v-if="!a.events.length" class="text-muted">{{ unavailable }}</li>
         </ul>
         <p v-if="a.platform_admin" class="mt-5 rounded-lg bg-[#159B83]/10 p-3 text-sm">Appointment: platform account #{{ a.platform_admin.user_id }} ({{ a.platform_admin.status.replace('_', ' ').toLowerCase() }}). Continue in Administrators.</p>
       </template>
@@ -277,7 +483,7 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
             <button class="btn btn-sm btn-outline" @click="appAction('interview')">Schedule</button>
             <button class="btn btn-sm btn-outline" @click="appAction('verify')">Record checks</button>
           </template>
-          <button v-if="canAssist" class="btn btn-sm btn-ghost" @click="appAction('note')">Add note</button>
+          <button v-if="isOwner" class="btn btn-sm btn-ghost" @click="appAction('note')">Add private assessment note</button>
           <template v-if="isOwner">
             <button v-if="['SHORTLISTED', 'INFO_REQUESTED', 'INTERVIEW', 'ASSESSMENT'].includes(a.status)" class="btn btn-sm bg-[#159B83] text-white" @click="appAction('approve')">Approve</button>
             <button v-if="a.status === 'APPROVED'" class="btn btn-sm bg-[#159B83] text-white" @click="appAction('offer')">Issue offer</button>

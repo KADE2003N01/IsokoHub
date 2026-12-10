@@ -1,4 +1,4 @@
-// Admin Portal sections (11). `any`: an admin sees the section if they hold at least one of
+// Admin Portal sections (12). `any`: an admin sees the section if they hold at least one of
 // these permissions. `ownerOnly`: never shown to admins. This only decides what the menu
 // shows; the server checks every request itself and returns only what the account may see.
 export const SECTIONS = [
@@ -8,6 +8,7 @@ export const SECTIONS = [
   { key: "administrators", path: "administrators", label: "Administrators", icon: "admins", ownerOnly: true },
   { key: "recruitment", path: "recruitment", label: "Recruitment", icon: "recruitment", any: ["recruitment.view"] },
   { key: "marketplace", path: "marketplace", label: "Marketplace", icon: "marketplace", any: ["marketplace.view", "reviews.moderate"] },
+  { key: "collections", path: "collections", label: "Collections", icon: "collections", ownerOnly: true },
   { key: "orders", path: "orders", label: "Orders & payments", icon: "orders", any: ["orders.view", "payments.view"] },
   { key: "support", path: "support", label: "Support & disputes", icon: "support", any: ["support.view"] },
   { key: "analytics", path: "analytics", label: "Analytics & reports", icon: "analytics", any: ["analytics.view"] },

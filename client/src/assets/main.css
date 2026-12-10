@@ -51,6 +51,14 @@
   --color-star: #4a4a4a;
   --color-star-off: #cbcbcb;
 
+  /* IsokoHub brand colours (src/assets/brand/BRAND.md). Used by the public marketplace
+     (bands, category panels, highlights). Navy is a background colour; teal and orange are
+     accents: teal text only at large sizes (3.4:1 on white), orange on navy (6.6:1). */
+  --color-brand-navy: #193b50;
+  --color-brand-navy-2: #234e69;
+  --color-brand-teal: #159b83;
+  --color-brand-orange: #f4a340;
+
   --radius-card: 16px;
   --shadow-card: 0 0 0 1px var(--color-line), 0 2px 4px rgb(0 0 0 / 0.03), 0 12px 24px -16px rgb(74 74 74 / 0.25);
   --shadow-pop: 0 0 0 1px rgb(74 74 74 / 0.08), 0 12px 32px -12px rgb(74 74 74 / 0.35);
@@ -150,6 +158,23 @@
   }
   .btn-dark:hover:not(:disabled) {
     filter: brightness(0.9);
+  }
+  /* Marketplace call-to-action: brand navy with white text (11:1), stays navy in dark mode */
+  .btn-brand {
+    background: var(--color-brand-navy);
+    color: #fff;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), 0 1px 2px rgb(0 0 0 / 0.25);
+  }
+  .btn-brand:hover:not(:disabled) {
+    background: var(--color-brand-navy-2);
+  }
+  /* Orange button for use on navy bands (navy text on orange, 6.6:1) */
+  .btn-accent {
+    background: var(--color-brand-orange);
+    color: var(--color-brand-navy);
+  }
+  .btn-accent:hover:not(:disabled) {
+    background: #f7b660;
   }
   .btn-outline {
     border: 1px solid var(--color-line-2);
@@ -386,6 +411,13 @@ h1.display {
 }
 .dark .link:hover {
   color: #ffffe3;
+}
+/* brand navy as text is unreadable on the dark page; brand teal stays (5:1 on #1c1c1c) */
+.dark .text-brand-navy {
+  color: #cfe0ea;
+}
+.dark .btn-brand {
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.12);
 }
 .dark ::selection {
   background: #3d4a58;

@@ -59,6 +59,9 @@ function logout() {
             <p>Flip the switch in the sidebar when you're ready.</p>
           </li>
         </ol>
+        <p class="mt-8 rounded-md bg-paper-2 px-4 py-3 text-sm leading-relaxed text-ink-2">
+          Shops, workshops and service businesses of every kind are welcome. IsokoHub reviews each new business before it appears in the marketplace, so customers only see businesses that have been checked.
+        </p>
       </div>
       <div class="card p-5 sm:p-7">
         <ShopForm submit-label="Create shop" :busy="busy" @submit="create" />

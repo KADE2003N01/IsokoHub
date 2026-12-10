@@ -15,6 +15,7 @@ export const useAuthStore = defineStore("auth", () => {
   const isAuthenticated = computed(() => !!token.value && !!user.value);
   const isVendor = computed(() => user.value?.role === "VENDOR");
   const isCustomer = computed(() => user.value?.role === "CUSTOMER");
+  const isCandidate = computed(() => user.value?.role === "CANDIDATE");
   const firstName = computed(() => user.value?.name?.split(" ")[0] || "");
 
   function setSession(data) {
@@ -35,6 +36,11 @@ export const useAuthStore = defineStore("auth", () => {
   /** Creates the account. Resolves with { status: "VERIFICATION_REQUIRED", email, emailVia }. */
   async function register(payload) {
     const { data } = await api.post("/auth/register", payload);
+    return data;
+  }
+
+  async function registerCandidate(payload) {
+    const { data } = await api.post("/auth/register/candidate", payload);
     return data;
   }
 
@@ -126,14 +132,44 @@ export const useAuthStore = defineStore("auth", () => {
     return data;
   }
 
+  // Profile photo (JPG/PNG/WebP; the server checks the file itself, not just its name).
+  async function setAvatar(file) {
+    const fd = new FormData();
+    fd.append("avatar", file);
+    const { data } = await api.post("/auth/me/avatar", fd);
+    user.value = data.user;
+  }
+  async function removeAvatar() {
+    const { data } = await api.delete("/auth/me/avatar");
+    user.value = data.user;
+  }
+
+  // Changing the sign-in email: password, then a code sent to the new address. The email only
+  // changes once the code is confirmed; other devices are signed out.
+  async function requestEmailChange(payload) {
+    const { data } = await api.post("/auth/me/email", payload);
+    if (user.value) user.value = { ...user.value, pending_email: data.pending_email };
+    return data;
+  }
+  async function confirmEmailChange(code) {
+    const { data } = await api.post("/auth/me/email/confirm", { code });
+    setSession(data);
+    return data;
+  }
+  async function cancelEmailChange() {
+    const { data } = await api.delete("/auth/me/email");
+    user.value = data.user;
+  }
+
   async function logoutEverywhere() {
     await api.post("/auth/logout-all");
     logout();
   }
 
   return {
-    user, token, googleEnabled, isAuthenticated, isVendor, isCustomer, firstName,
-    register, login, logout, verifyEmail, resendVerification, forgotPassword, verifyResetCode, resetPassword,
+    user, token, googleEnabled, isAuthenticated, isVendor, isCustomer, isCandidate, firstName,
+    register, registerCandidate, login, logout, verifyEmail, resendVerification, forgotPassword, verifyResetCode, resetPassword,
     loadProviders, startGoogleSignIn, acceptGoogleToken, fetchMe, updateMe, changePassword, logoutEverywhere,
+    setAvatar, removeAvatar, requestEmailChange, confirmEmailChange, cancelEmailChange,
   };
 });

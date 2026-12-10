@@ -9,24 +9,19 @@
 // - An item without `to` is a planned page: shown as greyed text marked "Soon",
 //   never as a link. Give it a `to` once the page exists.
 // - No newsletter form or social icons until a backend / official accounts exist.
-// - Categories come from the API (/menu/categories, most-used first); never hard-coded.
-import { ref, computed, onMounted } from "vue";
+// - Categories are the marketplace sectors (lib/marketplace.js), busiest first, using the
+//   live business list; each links to /shops filtered to that sector.
+import { computed, onMounted } from "vue";
 import { RouterLink } from "vue-router";
-import api from "../../composables/useApi.js";
+import { useMarketplace } from "../../composables/useMarketplace.js";
 import { useAuthStore } from "../../stores/auth.js";
 import Logo from "../ui/Logo.vue";
 
 const auth = useAuthStore();
 const year = new Date().getFullYear();
 
-const categories = ref([]);
-onMounted(async () => {
-  try {
-    categories.value = (await api.get("/menu/categories")).data.categories.slice(0, 5);
-  } catch {
-    categories.value = []; // "All categories" still works
-  }
-});
+const market = useMarketplace();
+onMounted(() => market.load()); // failures leave the fixed sector order; "All categories" still works
 
 const soon = (label) => ({ label });
 
@@ -34,18 +29,19 @@ const sections = computed(() => {
   const explore = {
     title: "Explore marketplace",
     items: [
-      { label: "Explore shops", to: { path: "/", hash: "#shops" } },
-      soon("Shop all products"), // /search needs a query; there's no all-products list yet
-      soon("Featured products"),
-      soon("New arrivals"),
+      { label: "Explore shops", to: { name: "shops" } },
+      { label: "Browse categories", to: { name: "categories" } },
+      { label: "New shops", to: { name: "shops", query: { sort: "new" } } },
+      { label: "Shop all products", to: { name: "products" } },
+      { label: "Most ordered", to: { name: "products", query: { sort: "popular" } } },
       soon("Special offers"),
     ],
   };
   const byCategory = {
     title: "Shop by category",
     items: [
-      ...categories.value.map((c) => ({ label: c.name, to: { name: "search", query: { category: c.name } } })),
-      { label: "All categories", to: { name: "search" } },
+      ...market.sectorsByCount.value.slice(0, 5).map((s) => ({ label: s.label, to: { name: "shops", query: { sector: s.key } } })),
+      { label: "All categories", to: { name: "categories" } },
     ],
   };
   // "Become a vendor" is the brand button, so it isn't repeated in this list.
