@@ -98,8 +98,9 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
 
         <div class="ml-auto flex items-center gap-1">
           <template v-if="auth.isCustomer">
-            <RouterLink to="/orders" class="btn btn-ghost btn-sm hidden sm:inline-flex">Orders</RouterLink>
-            <RouterLink to="/saved" class="btn btn-ghost btn-sm hidden sm:inline-flex">Saved</RouterLink>
+            <!-- Wherever the menu button (☰) shows, these live in the menu instead of the header. -->
+            <RouterLink to="/orders" class="btn btn-ghost btn-sm hidden lg:inline-flex">Orders</RouterLink>
+            <RouterLink to="/saved" class="btn btn-ghost btn-sm hidden lg:inline-flex">Saved</RouterLink>
           </template>
 
           <ThemeToggle class="text-ink-2" />
@@ -142,8 +143,9 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
             </details>
           </div>
           <template v-else>
-            <RouterLink :to="{ name: 'login', query: { redirect: route.fullPath } }" class="btn btn-ghost btn-sm hidden sm:inline-flex">Log in</RouterLink>
-            <RouterLink to="/register" class="btn btn-primary btn-sm hidden sm:inline-flex">Sign up</RouterLink>
+            <!-- Same breakpoint as the menu button: with ☰ visible, Log in / Sign up are in the menu only. -->
+            <RouterLink :to="{ name: 'login', query: { redirect: route.fullPath } }" class="btn btn-ghost btn-sm hidden lg:inline-flex">Log in</RouterLink>
+            <RouterLink to="/register" class="btn btn-primary btn-sm hidden lg:inline-flex">Sign up</RouterLink>
           </template>
 
           <button class="btn btn-ghost btn-sm px-2 lg:hidden" aria-label="Menu" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">
@@ -189,7 +191,7 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
           </template>
           <button v-if="auth.isAuthenticated" class="py-2.5 text-left font-medium text-danger" @click="logout">Log out</button>
           <div v-else class="mt-2 grid grid-cols-2 gap-2">
-            <RouterLink to="/login" class="btn btn-outline">Log in</RouterLink>
+            <RouterLink :to="{ name: 'login', query: { redirect: route.fullPath } }" class="btn btn-outline">Log in</RouterLink>
             <RouterLink to="/register" class="btn btn-primary">Sign up</RouterLink>
           </div>
         </nav>

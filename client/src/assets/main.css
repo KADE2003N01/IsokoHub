@@ -426,3 +426,102 @@ h1.display {
   /* photos read a little brighter than the page in dark mode; ease them down slightly */
   filter: brightness(0.94);
 }
+
+.rail-only {
+  display: none;
+}
+/* ── Collapsible sidebar ("rail") shared by the owner/admin, vendor and candidate workspaces ──
+   On large screens the sidebar shows icons only; hovering it (or tabbing into it) expands it
+   over the page to show the full labels, and it collapses again when the pointer leaves.
+   Phones and tablets keep the full-width slide-in drawer. Labels stay in the DOM, so screen
+   readers always get the full names. */
+@media (width >= 64rem) {
+  .rail {
+    width: 4.5rem;
+    overflow-x: hidden;
+    transition: width 0.2s ease, box-shadow 0.2s ease;
+  }
+  .rail:hover,
+  .rail:has(:focus-visible) {
+    width: 16rem;
+    box-shadow: 8px 0 28px rgb(0 0 0 / 0.22);
+  }
+  .rail .rail-label,
+  .rail .logo-text {
+    opacity: 0;
+    pointer-events: none;
+    white-space: nowrap;
+    transition: opacity 0.15s ease;
+  }
+  .rail:hover :is(.rail-label, .logo-text),
+  .rail:has(:focus-visible) :is(.rail-label, .logo-text) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  /* Multi-line blocks keep a fixed width so their text doesn't reflow while the rail grows. */
+  .rail .rail-label.rail-block {
+    white-space: normal;
+  }
+  /* Counters sit on the icon while collapsed, at the end of the row when expanded. */
+  .rail .rail-badge {
+    position: absolute;
+    left: 1.65rem;
+    top: 0.1rem;
+    transform: scale(0.85);
+  }
+  .rail:hover .rail-badge,
+  .rail:has(:focus-visible) .rail-badge {
+    position: static;
+    transform: none;
+  }
+  .rail .rail-only {
+    display: block;
+    transition: opacity 0.15s ease;
+  }
+  .rail:hover .rail-only,
+  .rail:has(:focus-visible) .rail-only {
+    opacity: 0;
+  }
+  /* Panels that take no room while collapsed and open smoothly when the rail expands. */
+  .rail .rail-fold {
+    max-height: 0;
+    margin-block: 0;
+    padding-block: 0;
+    border-width: 0;
+    opacity: 0;
+    overflow: hidden;
+    pointer-events: none;
+    transition: max-height 0.2s ease, opacity 0.15s ease, margin 0.2s ease, padding 0.2s ease;
+  }
+  .rail:hover .rail-fold,
+  .rail:has(:focus-visible) .rail-fold {
+    max-height: 14rem;
+    margin-block: revert-layer;
+    padding-block: revert-layer;
+    border-width: revert-layer;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  /* A scrollbar would eat the narrow rail and push the icons off-centre: hide it while
+     collapsed (the list still scrolls with the wheel), show a thin one when expanded. */
+  .rail nav {
+    scrollbar-width: none;
+  }
+  .rail nav::-webkit-scrollbar {
+    display: none;
+  }
+  .rail:hover nav,
+  .rail:has(:focus-visible) nav {
+    scrollbar-width: thin;
+  }
+  .rail-offset {
+    padding-left: 4.5rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rail,
+  .rail .rail-label,
+  .rail .logo-text {
+    transition: none;
+  }
+}

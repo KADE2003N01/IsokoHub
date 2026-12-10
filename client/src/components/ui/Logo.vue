@@ -24,7 +24,7 @@ defineProps({ light: Boolean, compact: Boolean });
     </svg>
     <span
       v-if="!compact"
-      class="font-display text-[1.3rem] font-extrabold leading-none tracking-[-0.02em]"
+      class="logo-text font-display text-[1.3rem] font-extrabold leading-none tracking-[-0.02em]"
       :class="light ? 'text-white' : 'text-[#193B50] dark:text-white'"
     >IsokoHub</span>
   </span>

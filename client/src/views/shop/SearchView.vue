@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, watch, onMounted } from "vue";
+import ChipRail from "../../components/ui/ChipRail.vue";
 import { useRoute, useRouter } from "vue-router";
 import api, { errMsg } from "../../composables/useApi.js";
 import { useCartStore } from "../../stores/cart.js";
@@ -124,7 +125,7 @@ const categories = computed(() => market.categories.value.slice(0, 14));
       <button class="btn btn-primary h-11 px-6">Search</button>
     </form>
 
-    <div class="no-scrollbar -mx-4 mt-4 flex gap-2 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0">
+    <ChipRail class="mt-4" label="Filter by item type" :active="category">
       <button
         v-for="c in categories"
         :key="c.name"
@@ -134,7 +135,7 @@ const categories = computed(() => market.categories.value.slice(0, 14));
       >
         {{ c.name }} <span class="text-xs opacity-60">{{ c.count }}</span>
       </button>
-    </div>
+    </ChipRail>
 
     <section v-if="shopsShown.length" class="mt-8" aria-labelledby="shop-matches">
       <div class="flex items-baseline justify-between gap-3">

@@ -25,6 +25,8 @@ const platformChildren = (prefix) => [
     component: () => import("../views/platform/PlatformSectionView.vue"),
     meta: { section, detail, title },
   })),
+  // The signed-in platform account's own profile (Owner and administrators alike).
+  { path: "profile", name: `${prefix}-profile`, component: () => import("../views/platform/PlatformProfileView.vue"), meta: { title: "My profile" } },
 ];
 
 const routes = [
@@ -178,6 +180,11 @@ router.beforeEach(async (to) => {
   }
   if (auth.user?.role === "CANDIDATE" && to.matched.some((r) => r.path.startsWith("/business"))) {
     return { name: "candidate-dashboard" };
+  }
+  // Signed-in candidates stay inside their portal: the public careers pages open there instead.
+  if (auth.user?.role === "CANDIDATE") {
+    const inPortal = { careers: "candidate-vacancies", vacancy: "candidate-vacancy", "vacancy-apply": "candidate-vacancy-apply" }[to.name];
+    if (inPortal) return { name: inPortal, params: to.params, query: to.query, hash: to.hash };
   }
   // The business workspace: its owner, or staff who picked a business on /business.
   if (to.matched.some((r) => r.meta.workspace) && !auth.isVendor && !staffMode) {

@@ -2,7 +2,7 @@
 // /candidate: the Candidate Portal home: status boxes, what needs the candidate's attention,
 // recent activity and newly announced vacancies. Real data only (/careers/me/*, /careers/notices).
 import { ref, computed, onMounted } from "vue";
-import { CircleAlert, CalendarClock, Gift, Inbox, ChevronRight, BriefcaseBusiness } from "lucide-vue-next";
+import { CircleAlert, CalendarClock, Gift, Inbox, ChevronRight, BriefcaseBusiness, Send, Search, BadgeCheck, CircleX } from "lucide-vue-next";
 import api from "../../composables/useApi.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { when } from "../../lib/format.js";
@@ -19,6 +19,7 @@ onMounted(() => {
   api.get("/careers/notices").then(({ data }) => (vacancies.value = data.notices || [])).catch(() => null);
 });
 
+const GROUP_ICON = { submitted: Send, review: Search, interview: CalendarClock, offer: Gift, appointed: BadgeCheck, closed: CircleX };
 const counts = computed(() => Object.fromEntries(GROUPS.map((g) => [g.key, (applications.value || []).filter((a) => g.statuses.includes(a.status)).length])));
 const attention = computed(() =>
   (applications.value || []).flatMap((a) => [
@@ -42,17 +43,22 @@ const latest = computed(() => (applications.value || []).slice(0, 3));
     <!-- Status boxes -->
     <section class="mt-6" aria-labelledby="status-h">
       <h2 id="status-h" class="sr-only">Applications by status</h2>
-      <div v-if="!applications" class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6"><div v-for="n in 6" :key="n" class="skeleton h-24 rounded-xl" /></div>
-      <div v-else class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+      <div v-if="!applications" class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3"><div v-for="n in 6" :key="n" class="skeleton h-[4.5rem] rounded-xl" /></div>
+      <div v-else class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <RouterLink
           v-for="g in GROUPS"
           :key="g.key"
           :to="{ path: '/candidate/applications', query: { status: g.key } }"
-          class="group rounded-xl border border-line bg-card p-4 transition hover:border-[#159B83] hover:shadow-sm"
+          class="group flex items-center gap-4 rounded-xl border border-line bg-card px-4 py-3.5 transition hover:border-[#159B83] hover:shadow-sm"
         >
-          <p class="num text-3xl font-bold" :class="counts[g.key] ? 'text-[#193B50] dark:text-white' : 'text-muted'">{{ counts[g.key] }}</p>
-          <p class="mt-1 text-sm font-semibold">{{ g.label }}</p>
-          <p class="text-xs text-muted">{{ g.hint }}</p>
+          <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg" :class="counts[g.key] ? 'bg-[#159B83]/12 text-[#0f7a67] dark:text-[#5fd3bd]' : 'bg-paper-2 text-muted'">
+            <component :is="GROUP_ICON[g.key]" class="h-5 w-5" aria-hidden="true" />
+          </span>
+          <span class="min-w-0 flex-1">
+            <span class="block text-sm font-semibold">{{ g.label }}</span>
+            <span class="block truncate text-xs text-muted">{{ g.hint }}</span>
+          </span>
+          <span class="num text-2xl font-bold" :class="counts[g.key] ? 'text-[#193B50] dark:text-white' : 'text-muted'">{{ counts[g.key] }}</span>
         </RouterLink>
       </div>
     </section>

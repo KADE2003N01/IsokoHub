@@ -3,6 +3,7 @@
 // responsibilities, suspension/restore/revocation, sessions, 2FA reset (one-time PIN shown
 // once), password reset and history. Revoked appointments are final.
 import { ref, onMounted, computed } from "vue";
+import { useRoute } from "vue-router";
 import platformApi from "../../../lib/platformApi.js";
 import { runAction, platformError } from "../../../lib/platformActions.js";
 import { PERMISSION_LABELS, EMPLOYMENT_TYPES } from "../../../lib/platformPermissions.js";
@@ -37,7 +38,12 @@ async function load() {
     loading.value = false;
   }
 }
-onMounted(load);
+// ?open=<id> opens that administrator (e.g. from a recruitment application's "Open in Administrators").
+const route = useRoute();
+onMounted(() => {
+  load();
+  if (Number(route.query.open) > 0) show(Number(route.query.open));
+});
 const shown = computed(() => (filter.value ? admins.value.filter((a) => a.status === filter.value) : admins.value));
 const counts = computed(() => Object.fromEntries(["PENDING_ONBOARDING", "ACTIVE", "SUSPENDED", "REVOKED"].map((s) => [s, admins.value.filter((a) => a.status === s).length])));
 

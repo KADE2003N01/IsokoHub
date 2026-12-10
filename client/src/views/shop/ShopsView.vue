@@ -2,6 +2,7 @@
 // /shops: browse every business on IsokoHub, by category, with search, "open now" and sort.
 // Filters live in the URL (?sector=&q=&open=1&sort=) so category links and Back work.
 import { computed, onMounted, ref, watch } from "vue";
+import ChipRail from "../../components/ui/ChipRail.vue";
 import { useRoute, useRouter } from "vue-router";
 import { withinHours } from "../../lib/format.js";
 import { SECTORS, OTHER_SECTOR, sectorByKey, sectorOf } from "../../lib/marketplace.js";
@@ -105,10 +106,12 @@ watch(sector, (s) => (document.title = `${s ? s.label : "Shops & businesses"} ·
       </div>
 
       <!-- Categories -->
-      <nav class="no-scrollbar -mx-4 mt-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0" aria-label="Filter by category">
-        <button class="chip" :class="!sectorKey && 'chip-on'" :aria-pressed="!sectorKey" @click="setQuery({ sector: '' })">
-          All <span class="text-xs opacity-60">{{ market.vendors.value.length }}</span>
-        </button>
+      <ChipRail tag="nav" class="mt-4" label="Filter by category" :active="sectorKey">
+        <template #pinned>
+          <button class="chip" :class="!sectorKey && 'chip-on'" :aria-pressed="!sectorKey" @click="setQuery({ sector: '' })">
+            All <span class="text-xs opacity-60">{{ market.vendors.value.length }}</span>
+          </button>
+        </template>
         <button
           v-for="c in chips"
           :key="c.key"
@@ -119,7 +122,7 @@ watch(sector, (s) => (document.title = `${s ? s.label : "Shops & businesses"} ·
         >
           {{ c.short }} <span class="text-xs opacity-60">{{ c.count }}</span>
         </button>
-      </nav>
+      </ChipRail>
 
       <p v-if="market.error.value" class="mt-8 rounded-md bg-danger-soft px-4 py-3 text-sm text-danger" role="alert">
         {{ market.error.value }} <button class="link ml-1" @click="market.load(true)">Try again</button>

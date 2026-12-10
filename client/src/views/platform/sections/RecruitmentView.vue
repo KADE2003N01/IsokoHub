@@ -228,12 +228,65 @@ function startReplace(a) {
 
 // ── Application detail ──
 const open = ref(null);
+const appointee = ref(null); // the platform account created by "Start appointment" (Owner only)
 async function show(id) {
   try {
     open.value = (await platformApi.get(`/recruitment/applications/${id}`)).data.application;
   } catch (e) {
     toast.error(platformError(e));
+    return;
   }
+  appointee.value = null;
+  if (open.value.platform_admin && isOwner.value) {
+    try {
+      appointee.value = (await platformApi.get(`/admins/${open.value.platform_admin.user_id}`)).data.admin;
+    } catch {
+      appointee.value = null; // the guide then points to Administrators
+    }
+  }
+}
+
+// ── Hiring steps: where this application is and what to do next ──
+const HIRING_STEPS = ["Review", "Interview & approve", "Issue offer", "Candidate answers", "Start appointment", "Onboarding", "Appointed"];
+const STEP_OF = { SUBMITTED: 0, SHORTLISTED: 1, INFO_REQUESTED: 1, INTERVIEW: 1, ASSESSMENT: 1, APPROVED: 2, OFFERED: 3, ACCEPTED: 4, ONBOARDING: 5, APPOINTED: 6 };
+const CLOSED_NOTE = { REJECTED: "This application was rejected. Nothing more to do.", WITHDRAWN: "The candidate withdrew this application. Nothing more to do.", DECLINED: "The candidate declined the offer. Nothing more to do." };
+const stepIndex = computed(() => STEP_OF[a.value?.status] ?? -1);
+const openRequest = computed(() => a.value?.requests?.some((r) => !r.responded_at));
+const onboardingChecks = computed(() => {
+  const o = appointee.value?.onboarding;
+  return o ? [["Accepted the invitation and set a password", o.invitationAccepted], ["Set up two-factor sign-in", o.twoFactorEnrolled], ["Saved their recovery codes", o.recoveryCodesAcknowledged]] : [];
+});
+const nextStep = computed(() => {
+  const s = a.value?.status;
+  if (!s) return "";
+  if (CLOSED_NOTE[s]) return CLOSED_NOTE[s];
+  if (s === "SUBMITTED") return "Read the application, then shortlist it or ask the candidate for more information.";
+  if (stepIndex.value === 1) {
+    if (openRequest.value) return "Waiting for the candidate to answer your information request. Meanwhile you can schedule an interview or record checks.";
+    return isOwner.value ? "Schedule an interview or assessment and record your checks. When you're satisfied, approve the candidate." : "Schedule an interview or assessment and record your checks. The Platform Owner approves the candidate.";
+  }
+  if (s === "APPROVED") return isOwner.value ? "Issue the offer. The candidate is told only when the offer is issued." : "The Platform Owner issues the offer.";
+  if (s === "OFFERED") return "Waiting for the candidate to accept or decline in their Candidate Portal. If they accepted in writing elsewhere, record it.";
+  if (s === "ACCEPTED") return isOwner.value ? "The candidate accepted. Start the appointment: it creates their separate platform account with the offer's responsibilities and emails an onboarding link to the platform email you choose." : "The candidate accepted. The Platform Owner starts the appointment.";
+  if (s === "ONBOARDING") {
+    if (appointee.value?.onboarding?.readyForActivation) return "Onboarding is complete. Activate the new administrator to finish the appointment.";
+    return "Waiting for the new administrator to finish onboarding from the emailed link. When all three are done, activate them here.";
+  }
+  if (s === "APPOINTED") return "Appointed. Manage their responsibilities and access in Administrators.";
+  return "";
+});
+async function activateAppointee() {
+  const ad = appointee.value;
+  const res = await runAction({
+    title: `Activate ${ad.name}`,
+    body: "Onboarding is complete. Activation lets them sign in with the responsibilities shown and marks this application as appointed.",
+    confirmLabel: "Activate",
+    request: (v) => platformApi.post(`/admins/${ad.id}/activate`, v),
+  });
+  if (!res) return;
+  toast.success(res.message || "Activated. The application is now appointed.");
+  await show(a.value.id);
+  apps.load();
 }
 const a = computed(() => open.value);
 const unavailable = "Unavailable in this application record";
@@ -416,8 +469,49 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
       </template>
     </Drawer>
 
-    <Drawer :open="!!a" :title="a ? `Application #${a.id} — ${a.vacancy.title}` : ''" @close="open = null">
+    <Drawer :open="!!a" :title="a ? `Application #${a.id} — ${a.vacancy.title}` : ''" @close="open = null; appointee = null">
       <template v-if="a">
+        <!-- Hiring steps: the whole process, where this application is, and the next action -->
+        <section class="mb-6 rounded-xl border border-line bg-paper-2/50 p-4 sm:p-5" aria-labelledby="steps-h">
+          <h3 id="steps-h" class="text-sm font-semibold">Hiring steps</h3>
+          <ol class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+            <li
+              v-for="(label, i) in HIRING_STEPS"
+              :key="label"
+              class="flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs"
+              :class="stepIndex < 0 ? 'border-line text-muted' : i < stepIndex || a.status === 'APPOINTED' ? 'border-[#159B83]/40 bg-[#159B83]/10 text-ink' : i === stepIndex ? 'border-[#159B83] bg-card font-semibold text-ink ring-1 ring-[#159B83]' : 'border-line bg-card text-muted'"
+              :aria-current="i === stepIndex ? 'step' : undefined"
+            >
+              <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[0.65rem] font-bold" :class="stepIndex >= 0 && (i < stepIndex || a.status === 'APPOINTED') ? 'bg-[#159B83] text-white' : i === stepIndex ? 'border-2 border-[#159B83] text-[#159B83]' : 'border border-line-3'">{{ stepIndex >= 0 && (i < stepIndex || a.status === 'APPOINTED') ? "✓" : i + 1 }}</span>
+              {{ label }}
+            </li>
+          </ol>
+          <div class="mt-4 rounded-lg bg-card p-4 text-sm">
+            <p class="text-xs font-semibold uppercase tracking-wide text-[#159B83]">{{ stepIndex < 0 ? "Closed" : a.status === "APPOINTED" ? "Done" : "Next step" }}</p>
+            <p class="mt-1 text-ink">{{ nextStep }}</p>
+            <ul v-if="a.status === 'ONBOARDING' && onboardingChecks.length" class="mt-3 space-y-1">
+              <li v-for="[label, done] in onboardingChecks" :key="label" class="flex items-center gap-2" :class="done ? 'text-ink' : 'text-muted'">
+                <span class="flex h-4 w-4 items-center justify-center rounded-full text-[0.6rem] font-bold" :class="done ? 'bg-[#159B83] text-white' : 'border border-line-3'">{{ done ? "✓" : "" }}</span>{{ label }}
+              </li>
+            </ul>
+            <div class="mt-3 flex flex-wrap gap-2">
+              <template v-if="canAssist && a.status === 'SUBMITTED'">
+                <button class="btn btn-sm bg-[#159B83] text-white" @click="appAction('shortlist')">Shortlist</button>
+                <button class="btn btn-sm btn-outline" @click="appAction('request')">Request information</button>
+              </template>
+              <template v-if="stepIndex === 1">
+                <button v-if="canAssist" class="btn btn-sm btn-outline" @click="appAction('interview')">Schedule interview or assessment</button>
+                <button v-if="canAssist" class="btn btn-sm btn-outline" @click="appAction('verify')">Record checks</button>
+                <button v-if="isOwner" class="btn btn-sm bg-[#159B83] text-white" @click="appAction('approve')">Approve</button>
+              </template>
+              <button v-if="isOwner && a.status === 'APPROVED'" class="btn btn-sm bg-[#159B83] text-white" @click="appAction('offer')">Issue offer</button>
+              <button v-if="isOwner && openOffer" class="btn btn-sm btn-outline" @click="appAction('accepted')">Record acceptance</button>
+              <button v-if="isOwner && a.status === 'ACCEPTED' && acceptedOffer && !a.platform_admin" class="btn btn-sm bg-[#193B50] text-white" @click="appAction('onboarding')">Start appointment</button>
+              <button v-if="isOwner && a.status === 'ONBOARDING' && appointee?.onboarding?.readyForActivation" class="btn btn-sm bg-[#159B83] text-white" @click="activateAppointee">Activate administrator</button>
+              <RouterLink v-if="isOwner && a.platform_admin" :to="{ path: '/owner/administrators', query: { open: a.platform_admin.user_id } }" class="btn btn-sm btn-outline">Open in Administrators</RouterLink>
+            </div>
+          </div>
+        </section>
         <div class="mb-4 flex flex-wrap gap-2"><Badge :value="a.status" /><Badge v-if="a.identity_verified_at" tone="good">Identity checked</Badge><Badge v-if="a.references_checked_at" tone="good">References checked</Badge></div>
         <h3 class="text-sm font-semibold">Applicant and account identity</h3>
         <Facts :rows="[['Legal name (applicant-declared)', a.application_data?.legalName || unavailable], ['National ID or passport number', a.application_data?.idNumber || 'Not collected (applied before this field existed)'], ['Account identity at submission', accountAtSubmission(a)], ['User Reference', a.candidate?.user?.user_ref || unavailable], ['Country', a.application_data?.country || unavailable], ['City or location', a.application_data?.city || unavailable], ['Legacy location (not separated)', !a.application_data?.country && a.application_data?.location || unavailable], ['Phone', a.application_data?.phone || unavailable], ['Alternative phone', a.application_data?.alternativePhone || unavailable], ['Contact first by', a.application_data?.contactChannels?.map((c) => (c === 'PHONE' ? 'Phone' : 'Email')).join(' and ') || unavailable], ['Employment status', a.application_data?.employmentStatus || unavailable], ['Employment status explanation', a.application_data?.employmentStatusOther || unavailable], ['Declaration', a.application_data?.declaration === true ? 'Confirmed' : a.application_data?.declaration === false ? 'Not confirmed' : unavailable], ['Submitted', when(a.submitted_at)]]" />
@@ -486,7 +580,7 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
           <li v-for="e in a.events" :key="e.id">{{ when(e.created_at) }} — {{ e.message }}<span v-if="e.actor"> · {{ e.actor.name }} ({{ e.actor.role.toLowerCase().replace('_', ' ') }})</span></li>
           <li v-if="!a.events.length" class="text-muted">{{ unavailable }}</li>
         </ul>
-        <p v-if="a.platform_admin" class="mt-5 rounded-lg bg-[#159B83]/10 p-3 text-sm">Appointment: platform account #{{ a.platform_admin.user_id }} ({{ a.platform_admin.status.replace('_', ' ').toLowerCase() }}). Continue in Administrators.</p>
+        <p v-if="a.platform_admin" class="mt-5 rounded-lg bg-[#159B83]/10 p-3 text-sm">Appointment: platform account #{{ a.platform_admin.user_id }} ({{ a.platform_admin.status.replace('_', ' ').toLowerCase() }}).</p>
       </template>
       <template #actions>
         <template v-if="a">

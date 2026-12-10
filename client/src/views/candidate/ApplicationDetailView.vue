@@ -39,6 +39,15 @@ const closedNote = computed(() => ({
   WITHDRAWN: "You withdrew this application.",
   DECLINED: "You declined the offer for this position.",
 })[a.value?.status]);
+// What happens next, in the candidate's words.
+const nextNote = computed(() => ({
+  SUBMITTED: "The recruitment team will review your application.",
+  INFO_REQUESTED: "Answer the team's request below so they can continue.",
+  OFFERED: "Read the offer below and accept or decline it.",
+  ACCEPTED: "IsokoHub will now set up your appointment and email you an onboarding link.",
+  ONBOARDING: "Open the onboarding link IsokoHub emailed you: accept the invitation, set up two-factor sign-in and save your recovery codes. IsokoHub then activates your account.",
+  APPOINTED: "Welcome to the team. Sign in to the Admin Portal with your platform account.",
+})[a.value?.status]);
 
 // ── Actions (unchanged behaviour from the previous portal) ──
 const answers = ref({});
@@ -159,7 +168,7 @@ const docLabel = (d) => d.requirement_label || (d.category ? d.category.replaceA
         </ol>
         <p class="mt-4 rounded-lg px-3 py-2 text-sm" :class="closed ? 'bg-paper-2 text-ink-2' : 'bg-[#159B83]/10 text-ink'">
           <template v-if="closed">{{ closedNote }}</template>
-          <template v-else>Current stage: <strong>{{ STATUS[a.status] || a.status }}</strong>. We'll notify you here and by email when it changes.</template>
+          <template v-else>Current stage: <strong>{{ STATUS[a.status] || a.status }}</strong>. <template v-if="nextNote">{{ nextNote }} </template>We'll notify you here and by email when it changes.</template>
         </p>
       </section>
 

@@ -7,13 +7,14 @@ import { ref, computed, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   LayoutDashboard, Users, Store, ShieldCheck, ShoppingBag, ReceiptText, LifeBuoy, BarChart3, Settings, ScrollText, BriefcaseBusiness,
-  Bell, LogOut, Menu as MenuIcon, X,
+  Bell, LogOut, Menu as MenuIcon, X, UserRound,
   LibraryBig,
 } from "lucide-vue-next";
 import Logo from "../components/ui/Logo.vue";
 import PlatformActionHost from "../components/platform/PlatformActionHost.vue";
 import { usePlatformStore } from "../stores/platform.js";
 import { visibleSections } from "../lib/platformNav.js";
+import { assetUrl } from "../lib/urls.js";
 
 const platform = usePlatformStore();
 const route = useRoute();
@@ -52,36 +53,47 @@ async function signOut() {
     <!-- Sidebar (desktop) / drawer (mobile) -->
     <div v-if="drawer" class="fixed inset-0 z-30 bg-black/40 lg:hidden" aria-hidden="true" @click="drawer = false" />
     <aside
-      class="fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-[#193B50] text-white transition-transform lg:translate-x-0"
-      :class="drawer ? 'translate-x-0' : '-translate-x-full'"
+      class="rail fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-[#193B50] text-white transition-[transform,visibility] lg:translate-x-0"
+      :class="drawer ? 'translate-x-0' : '-translate-x-full max-lg:invisible'"
       aria-label="Admin Portal"
     >
       <div class="flex items-center justify-between px-5 pb-4 pt-5">
         <Logo light />
         <button class="rounded p-1 text-white/70 hover:text-white lg:hidden" aria-label="Close menu" @click="drawer = false"><X class="h-5 w-5" /></button>
       </div>
-      <div class="mx-5 mb-4 rounded-lg bg-white/5 px-3 py-2">
+      <div class="rail-fold mx-5 mb-4 min-w-[13.5rem] whitespace-nowrap rounded-lg bg-white/5 px-3 py-2">
         <p class="text-[0.7rem] font-semibold uppercase tracking-[0.14em] text-[#F4A340]">{{ workspace }}</p>
         <p class="mt-0.5 text-xs text-white/60">IsokoHub Admin Portal</p>
       </div>
-      <nav class="flex-1 overflow-y-auto px-3 pb-4" aria-label="Sections">
+      <nav class="flex-1 overflow-y-auto overflow-x-hidden px-3 pb-4" aria-label="Sections">
         <RouterLink
           v-for="s in sections"
           :key="s.key"
           :to="linkTo(s)"
-          class="mb-0.5 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors"
+          class="mb-0.5 flex items-center gap-3 rounded-lg px-[15px] py-2.5 text-sm transition-colors"
           :class="isActive(s) ? 'bg-[#159B83] font-semibold text-white' : 'text-white/75 hover:bg-white/10 hover:text-white'"
           :aria-current="isActive(s) ? 'page' : undefined"
         >
           <component :is="ICONS[s.icon]" class="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-          <span class="flex-1">{{ s.label }}</span>
+          <span class="rail-label flex-1">{{ s.label }}</span>
         </RouterLink>
       </nav>
-      <div class="border-t border-white/10 px-5 py-4 text-xs text-white/50">Signed in with two-factor · session ends after 8 hours or when this tab closes</div>
+      <div class="border-t border-white/10 px-3 pt-3">
+        <RouterLink
+          :to="`${base}/profile`"
+          class="flex items-center gap-3 rounded-lg px-[15px] py-2.5 text-sm transition-colors"
+          :class="route.path === `${base}/profile` ? 'bg-[#159B83] font-semibold text-white' : 'text-white/75 hover:bg-white/10 hover:text-white'"
+          :aria-current="route.path === `${base}/profile` ? 'page' : undefined"
+        >
+          <UserRound class="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+          <span class="rail-label flex-1">My profile</span>
+        </RouterLink>
+      </div>
+      <div class="rail-fold min-w-[16rem] border-t border-white/10 px-5 py-4 text-xs text-white/50">Signed in with two-factor · session ends after 8 hours or when this tab closes</div>
     </aside>
 
     <!-- Main column -->
-    <div class="lg:pl-64">
+    <div class="rail-offset">
       <header class="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-line bg-card/95 px-4 backdrop-blur sm:px-6">
         <button class="rounded-md p-2 text-ink-2 hover:bg-paper-2 lg:hidden" aria-label="Open menu" @click="drawer = true"><MenuIcon class="h-5 w-5" /></button>
         <p class="min-w-0 flex-1 truncate font-semibold">{{ route.meta.title || workspace }}</p>
@@ -99,11 +111,17 @@ async function signOut() {
 
         <!-- Identity + account menu -->
         <div class="relative">
-          <button class="flex items-center gap-2 rounded-md py-1 pl-1 pr-2 hover:bg-paper-2" :aria-expanded="menu" aria-label="Account menu" @click="menu = !menu; bell = false">
-            <span class="flex h-8 w-8 items-center justify-center rounded-full bg-[#193B50] text-xs font-semibold text-white" aria-hidden="true">{{ initials }}</span>
-            <span class="hidden text-left leading-tight sm:block">
-              <span class="block max-w-[11rem] truncate text-sm font-semibold">{{ platform.me?.user?.name }}</span>
-              <span class="block text-xs" :class="platform.isOwner ? 'text-[#c27716]' : 'text-[#159B83]'">{{ roleLabel }}</span>
+          <!-- Photo only; the name and role are in the menu it opens (and in the tooltip). -->
+          <button
+            class="flex items-center rounded-full p-0.5 ring-offset-2 ring-offset-card hover:ring-2 hover:ring-[#159B83]/50"
+            :aria-expanded="menu"
+            :aria-label="`Account menu: ${platform.me?.user?.name || ''}, ${roleLabel}`"
+            :title="`${platform.me?.user?.name || ''} · ${roleLabel}`"
+            @click="menu = !menu; bell = false"
+          >
+            <span class="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-[#193B50] text-xs font-semibold text-white" aria-hidden="true">
+              <img v-if="platform.me?.user?.avatarUrl" :src="assetUrl(platform.me.user.avatarUrl)" alt="" class="h-full w-full object-cover object-center" />
+              <template v-else>{{ initials }}</template>
             </span>
           </button>
           <div v-if="menu" class="absolute right-0 mt-2 w-64 rounded-lg border border-line bg-card p-2 text-sm shadow-lg">
@@ -113,6 +131,7 @@ async function signOut() {
               <p v-if="platform.me?.user?.userRef" class="mt-0.5 text-xs text-muted">User Reference: <span class="num font-semibold text-ink">{{ platform.me.user.userRef }}</span></p>
               <p class="mt-1 text-xs" :class="platform.isOwner ? 'text-[#c27716]' : 'text-[#159B83]'">{{ roleLabel }}</p>
             </div>
+            <RouterLink :to="`${base}/profile`" class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left hover:bg-paper-2"><UserRound class="h-4 w-4" /> My profile</RouterLink>
             <button class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-danger hover:bg-paper-2" :disabled="signingOut" @click="signOut">
               <LogOut class="h-4 w-4" /> {{ signingOut ? "Signing out…" : "Sign out of the Admin Portal" }}
             </button>
@@ -120,7 +139,7 @@ async function signOut() {
         </div>
       </header>
 
-      <main class="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+      <main class="mx-auto max-w-7xl px-4 py-8 sm:px-6">
         <RouterView />
       </main>
       <PlatformActionHost />

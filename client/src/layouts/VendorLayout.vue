@@ -9,7 +9,7 @@ import { useLive } from "../composables/useLive.js";
 import api, { errMsg } from "../composables/useApi.js";
 import Logo from "../components/ui/Logo.vue";
 import ThemeToggle from "../components/ui/ThemeToggle.vue";
-import { Menu as MenuIcon, X, ExternalLink, LogOut } from "lucide-vue-next";
+import { Menu as MenuIcon, X, ExternalLink, LogOut, LayoutDashboard, ReceiptText, Package, Star, BadgePercent, Settings, Users, LifeBuoy, Volume2 } from "lucide-vue-next";
 import { migrateKey } from "../lib/storage.js";
 
 const auth = useAuthStore();
@@ -56,14 +56,14 @@ watch(() => route.fullPath, () => (drawer.value = false));
 // Staff see only the pages their business permissions open; the owner sees everything.
 const nav = computed(() =>
   [
-    { to: "/vendor", label: "Overview", exact: true, perm: ["stats.view"] },
-    { to: "/vendor/orders", label: "Orders", badge: shop.newOrders, hot: true, perm: ["orders.view", "orders.manage"] },
-    { to: "/vendor/menu", label: "Items", perm: ["menu.manage"] },
-    { to: "/vendor/reviews", label: "Reviews", badge: unreplied.value, perm: ["reviews.reply"] },
-    { to: "/vendor/promotions", label: "Promotions", perm: ["promos.manage"] },
-    { to: "/vendor/settings", label: "Shop settings", perm: ["profile.manage"] },
-    { to: "/vendor/team", label: "Team", owner: true },
-    { to: "/vendor/support", label: "Support", perm: [] },
+    { to: "/vendor", label: "Overview", icon: LayoutDashboard, exact: true, perm: ["stats.view"] },
+    { to: "/vendor/orders", label: "Orders", icon: ReceiptText, badge: shop.newOrders, hot: true, perm: ["orders.view", "orders.manage"] },
+    { to: "/vendor/menu", label: "Items", icon: Package, perm: ["menu.manage"] },
+    { to: "/vendor/reviews", label: "Reviews", icon: Star, badge: unreplied.value, perm: ["reviews.reply"] },
+    { to: "/vendor/promotions", label: "Promotions", icon: BadgePercent, perm: ["promos.manage"] },
+    { to: "/vendor/settings", label: "Shop settings", icon: Settings, perm: ["profile.manage"] },
+    { to: "/vendor/team", label: "Team", icon: Users, owner: true },
+    { to: "/vendor/support", label: "Support", icon: LifeBuoy, perm: [] },
   ].filter((i) => (i.owner ? !shop.isStaff : !i.perm.length || shop.can(...i.perm))),
 );
 
@@ -170,8 +170,8 @@ function logout() {
 
     <!-- Sidebar -->
     <aside
-      class="fixed inset-y-0 left-0 z-50 flex w-64 flex-col bg-side text-side-ink transition-transform duration-200 lg:translate-x-0"
-      :class="drawer ? 'translate-x-0' : '-translate-x-full'"
+      class="rail fixed inset-y-0 left-0 z-50 flex w-64 flex-col bg-side text-side-ink transition-[transform,visibility] duration-200 lg:translate-x-0"
+      :class="drawer ? 'translate-x-0' : '-translate-x-full max-lg:invisible'"
     >
       <div class="flex items-center justify-between px-5 pb-4 pt-5">
         <Logo light />
@@ -180,7 +180,9 @@ function logout() {
         </button>
       </div>
 
-      <div class="mx-3 rounded-lg border border-side-line bg-side-panel p-3">
+      <!-- Collapsed: just the open / paused dot. Expanded: the full shop panel. -->
+      <span class="rail-only mx-auto mb-1 h-3 w-3 rounded-full" :class="shop.profile?.is_open ? 'bg-forest-2' : 'bg-line-2'" :title="shop.profile?.is_open ? 'Accepting orders' : 'Orders paused'" aria-hidden="true" />
+      <div class="rail-fold mx-3 min-w-[13.5rem] rounded-lg border border-side-line bg-side-panel p-3">
         <p class="truncate text-sm font-semibold">{{ shop.profile?.shop_name }}</p>
         <p class="truncate text-xs text-side-ink/75">{{ shop.profile?.cuisine || "Shop" }} · {{ shop.profile?.opens_at }}–{{ shop.profile?.closes_at }}</p>
         <button
@@ -199,41 +201,43 @@ function logout() {
         </button>
       </div>
 
-      <nav class="mt-5 flex-1 space-y-0.5 overflow-y-auto px-3">
-        <p class="px-3 pb-1.5 text-[0.68rem] font-semibold uppercase tracking-[0.08em] text-side-ink/70">{{ shop.isStaff ? "Team workspace" : "Workspace" }}</p>
+      <nav class="mt-5 flex-1 space-y-0.5 overflow-y-auto overflow-x-hidden px-3">
+        <p class="rail-label px-3 pb-1.5 text-[0.68rem] font-semibold uppercase tracking-[0.08em] text-side-ink/70">{{ shop.isStaff ? "Team workspace" : "Workspace" }}</p>
         <RouterLink
           v-for="item in nav"
           :key="item.to"
           :to="item.to"
-          class="flex items-center justify-between rounded-md px-3 py-2 text-sm transition"
+          class="relative flex items-center gap-3 rounded-md px-4 py-2.5 text-sm transition"
           :class="isActive(item) ? 'bg-side-ink text-side font-semibold' : 'text-side-ink/75 hover:bg-white/5 hover:text-side-ink'"
         >
-          {{ item.label }}
+          <component :is="item.icon" class="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span class="rail-label flex-1">{{ item.label }}</span>
           <span
             v-if="item.badge"
-            class="num min-w-[1.4rem] rounded px-1.5 text-center text-xs font-bold leading-5"
+            class="rail-badge num min-w-[1.4rem] rounded px-1.5 text-center text-xs font-bold leading-5"
             :class="item.hot ? 'bg-chili text-white' : isActive(item) ? 'bg-side text-side-ink' : 'bg-white/15 text-side-ink'"
           >{{ item.badge }}</span>
         </RouterLink>
       </nav>
 
       <div class="border-t border-side-line p-3">
-        <label class="flex cursor-pointer items-center justify-between rounded-md px-3 py-2 text-sm text-side-ink/85 hover:bg-white/5">
-          Sound for new orders
-          <input v-model="sound" type="checkbox" class="h-4 w-4 accent-[#6D8196]" />
+        <label class="flex cursor-pointer items-center gap-3 rounded-md px-4 py-2 text-sm text-side-ink/85 hover:bg-white/5">
+          <Volume2 class="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span class="rail-label flex-1">Sound for new orders</span>
+          <input v-model="sound" type="checkbox" class="rail-label h-4 w-4 accent-[#6D8196]" />
         </label>
-        <ThemeToggle label class="rounded-md text-side-ink/85 hover:bg-white/5" />
+        <ThemeToggle rail class="rounded-md !px-4 text-side-ink/85 hover:bg-white/5" />
         <a
           v-if="shop.profile && !shop.isStaff"
           :href="`/shops/${shop.profile.id}?preview=1`"
           target="_blank"
           rel="noopener"
-          class="flex items-center justify-between rounded-md px-3 py-2 text-sm text-side-ink/75 hover:bg-white/5 hover:text-side-ink"
+          class="flex items-center gap-3 rounded-md px-4 py-2 text-sm text-side-ink/75 hover:bg-white/5 hover:text-side-ink"
         >
-          View my shop <ExternalLink class="h-3.5 w-3.5" />
+          <ExternalLink class="h-4 w-4 shrink-0" aria-hidden="true" /> <span class="rail-label">View my shop</span>
         </a>
-        <div class="mt-2 flex items-center justify-between gap-2 px-3 py-1.5">
-          <div class="min-w-0">
+        <div class="mt-2 flex items-center gap-2 py-1.5 pl-2 pr-1 lg:flex-row-reverse lg:justify-end">
+          <div class="rail-label min-w-0 flex-1">
             <p class="truncate text-sm font-medium">{{ auth.user?.name }}</p>
             <p class="truncate text-xs text-side-ink/75">{{ auth.user?.email }}</p>
           </div>
@@ -245,7 +249,7 @@ function logout() {
     </aside>
 
     <!-- Content -->
-    <div class="lg:pl-64">
+    <div class="rail-offset">
       <div class="mx-auto max-w-6xl px-4 pb-16 pt-6 sm:px-6 lg:px-8 lg:pt-8">
         <div v-if="shop.isStaff" class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-card px-4 py-3 text-sm">
           <span>You're working in <strong>{{ shop.profile?.shop_name }}</strong> as a team member.</span>

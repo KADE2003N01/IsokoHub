@@ -11,6 +11,8 @@ const platform = usePlatformStore();
 const values = ref({});
 const error = ref("");
 const busy = ref(false);
+// Long forms (e.g. a vacancy) get a wide, two-column dialog; short ones a comfortable single column.
+const wide = computed(() => (actionState.value?.fields?.length || 0) > 4);
 
 watch(actionState, (a) => {
   error.value = "";
@@ -81,14 +83,15 @@ async function stepConfirm(useKey = false) {
 </script>
 
 <template>
-  <Modal :open="!!actionState" :title="actionState?.title" @close="cancel">
+  <Modal :open="!!actionState" :title="actionState?.title" :width="wide ? 'max-w-4xl' : 'max-w-2xl'" @close="cancel">
     <template v-if="actionState">
       <p v-if="actionState.body" class="whitespace-pre-line text-sm text-ink-2">{{ actionState.body }}</p>
-      <div v-for="f in actionState.fields" :key="f.key" class="mt-4">
+      <div :class="wide ? 'grid gap-x-5 sm:grid-cols-2' : ''">
+      <div v-for="f in actionState.fields" :key="f.key" class="mt-4" :class="wide && ['textarea', 'multi', 'checkbox'].includes(f.type) && 'sm:col-span-2'">
         <label v-if="f.type === 'checkbox'" class="flex items-start gap-2 text-sm"><input v-model="values[f.key]" type="checkbox" class="mt-1" /> {{ f.label }}</label>
         <template v-else>
           <label class="label" :for="`af-${f.key}`">{{ f.label }}</label>
-          <textarea v-if="f.type === 'textarea'" :id="`af-${f.key}`" v-model="values[f.key]" class="field min-h-24" :placeholder="f.placeholder" />
+          <textarea v-if="f.type === 'textarea'" :id="`af-${f.key}`" v-model="values[f.key]" class="field" :class="actionState.fields.length === 1 ? 'min-h-44' : 'min-h-28'" :placeholder="f.placeholder" />
           <select v-else-if="f.type === 'select'" :id="`af-${f.key}`" v-model="values[f.key]" class="field">
             <option value="" disabled>Choose…</option>
             <option v-for="o in f.options" :key="o.value" :value="o.value">{{ o.label }}</option>
@@ -99,6 +102,7 @@ async function stepConfirm(useKey = false) {
           <input v-else :id="`af-${f.key}`" v-model="values[f.key]" :type="f.type || 'text'" class="field" :placeholder="f.placeholder" />
           <p v-if="f.hint" class="hint">{{ f.hint }}</p>
         </template>
+      </div>
       </div>
       <div v-if="actionState.reason" class="mt-4">
         <label class="label" for="af-reason">Reason (recorded in the audit log)</label>

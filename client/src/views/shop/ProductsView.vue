@@ -3,6 +3,7 @@
 // without opening a shop first. Filters live in the URL (?q=&sector=&kind=&min=&max=&sort=&vendor=)
 // so category links, sharing and Back work. Data: GET /products (server-side filtering + paging).
 import { computed, ref, watch } from "vue";
+import ChipRail from "../../components/ui/ChipRail.vue";
 import { useRoute, useRouter } from "vue-router";
 import api, { errMsg } from "../../composables/useApi.js";
 import { SECTORS, sectorByKey } from "../../lib/marketplace.js";
@@ -109,10 +110,12 @@ const applyPrice = () => setQuery({ min: String(minInput.value || "").replace(/\
       </select>
     </div>
 
-    <div class="no-scrollbar -mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0" role="group" aria-label="Category">
-      <button class="chip shrink-0" :class="!filters.sector && 'chip-on'" @click="setQuery({ sector: '' })">All categories</button>
-      <button v-for="s in SECTORS" :key="s.key" class="chip shrink-0" :class="filters.sector === s.key && 'chip-on'" :aria-pressed="filters.sector === s.key" @click="setQuery({ sector: filters.sector === s.key ? '' : s.key })">{{ s.short }}</button>
-    </div>
+    <ChipRail class="mt-3" label="Category" :active="filters.sector">
+      <template #pinned>
+        <button class="chip" :class="!filters.sector && 'chip-on'" :aria-pressed="!filters.sector" @click="setQuery({ sector: '' })">All categories</button>
+      </template>
+      <button v-for="s in SECTORS" :key="s.key" class="chip" :class="filters.sector === s.key && 'chip-on'" :aria-pressed="filters.sector === s.key" @click="setQuery({ sector: filters.sector === s.key ? '' : s.key })">{{ s.short }}</button>
+    </ChipRail>
 
     <form class="mt-3 flex flex-wrap items-end gap-2 text-sm" @submit.prevent="applyPrice">
       <label class="flex flex-col"><span class="text-xs text-muted">Min price (RWF)</span><input v-model="minInput" inputmode="numeric" class="field h-9 w-32" /></label>
