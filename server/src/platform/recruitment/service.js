@@ -305,7 +305,7 @@ async function lockApp(tx, id, from) {
 async function notifyCandidate(userId, subject, line) {
   const u = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, email: true, name: true } });
   if (!u) return;
-  await email.sendNotice(u, { kind: "recruitment-update", subject, heading: subject, lines: [line, "Open your Candidate Portal for details."], link: email.appUrl("/careers/portal"), linkLabel: "Open the Candidate Portal" });
+  await email.sendNotice(u, { kind: "recruitment-update", subject, heading: subject, lines: [line, "Open your Candidate Portal for details."], link: email.appUrl("/candidate"), linkLabel: "Open the Candidate Portal" });
 }
 
 async function step(actor, rawId, { from, to, action, event, reason = null, data = {}, extra }, req) {

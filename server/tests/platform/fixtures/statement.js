@@ -1,0 +1,11 @@
+// A realistic application statement (about 340 words) for tests: varied wording, one link and
+// some repeated role terminology, which the anti-padding rules must accept.
+export const GENUINE_STATEMENT = `I am applying for this role because I want to help IsokoHub grow into the marketplace that small businesses in Rwanda rely on every day. Over the past two years I have worked at a busy mobile money agency in Kigali, where I served between sixty and eighty customers daily. Many of them arrived frustrated about failed transfers, wrong charges or forgotten PINs, and I learned to listen calmly, ask precise questions and explain each next step in simple language. I kept a handwritten log of recurring problems and shared it with my supervisor every Friday, which helped our branch reduce repeat complaints by almost a third.
+
+Before that, I volunteered with a youth cooperative that sold handmade baskets online. I answered buyer messages on WhatsApp and Instagram, tracked orders in a shared spreadsheet and coordinated deliveries with three moto drivers. That experience taught me how much trust depends on quick, honest updates, especially when a delivery is late or an item is out of stock. Some of that work is still visible at https://example.org/cooperative-baskets.
+
+My strengths match the responsibilities described in the vacancy. I write clearly in Kinyarwanda, English and French, I am comfortable with spreadsheets and ticketing tools, and I stay patient when conversations become tense. I also respect privacy: at the agency I handled national ID numbers and account balances, so I understand why personal information must never leave the system or be discussed casually.
+
+If selected, I would focus first on learning your order flow, refund rules and vendor policies, then on building short reply templates that keep answers consistent across the support team. I would track the questions customers ask most often and suggest improvements to help pages, so that fewer people need to contact support at all. I am also happy to work evening or weekend shifts during busy periods.
+
+I believe good support turns a single problem into lasting loyalty. I would be proud to bring that attitude to IsokoHub, and I am ready to start learning from your team immediately.`;

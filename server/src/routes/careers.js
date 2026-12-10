@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { authenticate, optionalAuth } from "../middleware/auth.js";
 import { privateUpload, validatePrivateFiles } from "../middleware/privateUpload.js";
 import * as candidate from "../recruitment/candidate.js";
+import { sendStored } from "../utils/sendStored.js";
 
 const router = Router();
 const filesIn = (req) => (Array.isArray(req.files) ? req.files : Object.values(req.files || {}).flat());
@@ -32,9 +33,7 @@ router.get("/careers/vacancies/:id", handle((req) => candidate.publicVacancy(req
 router.get("/careers/vacancies/:id/attachments/:aid", async (req, res, next) => {
   try {
     const d = await candidate.publicAttachment(req.params.id, req.params.aid, req.query.invite);
-    res.set("Cache-Control", "private, max-age=0, must-revalidate");
-    res.set("Content-Disposition", `attachment; filename="${d.name.replace(/[^\w.\- ]/g, "_")}"`);
-    res.type(d.mime).sendFile(d.file);
+    await sendStored(req, res, d, { cache: "private, max-age=0, must-revalidate" });
   } catch (err) {
     next(err);
   }
@@ -59,6 +58,8 @@ router.post(
     }
   },
 );
+router.get("/careers/me/notifications", authenticate, handle((req) => candidate.myNotifications(req.user)));
+router.post("/careers/me/notifications/read", authenticate, handle((req) => candidate.markAllRead(req.user)));
 router.get("/careers/me/applications", authenticate, handle((req) => candidate.myApplications(req.user)));
 router.get("/careers/me/applications/:id", authenticate, handle((req) => candidate.myApplication(req.user, req.params.id)));
 router.post("/careers/me/applications/:id/read", authenticate, handle((req) => candidate.markRead(req.user, req.params.id)));
@@ -69,9 +70,7 @@ router.post("/careers/me/applications/:id/offers/:oid", authenticate, handle((re
 router.get("/careers/me/applications/:id/documents/:did", authenticate, async (req, res, next) => {
   try {
     const d = await candidate.myDocument(req.user, req.params.id, req.params.did);
-    res.set("Cache-Control", "no-store");
-    res.set("Content-Disposition", `attachment; filename="${d.name.replace(/[^\w.\- ]/g, "_")}"`);
-    res.type(d.mime).sendFile(d.file);
+    await sendStored(req, res, d);
   } catch (err) {
     next(err);
   }

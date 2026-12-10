@@ -11,6 +11,7 @@ import * as audit from "../platform/audit.js";
 import { AppError } from "../utils/errors.js";
 import { cleanText, parseId, NOT_FOUND, CONFLICT } from "../platform/actors.js";
 import { privatePath } from "../middleware/privateUpload.js";
+import * as email from "../services/email/emailService.js";
 import { applicationSnapshot, mapApplicationUploads, validateApplicationStatement } from "./applicationValidation.js";
 
 const tokenHash = (t) => crypto.createHash("sha256").update(String(t || "")).digest("hex");
@@ -228,6 +229,20 @@ export async function apply(user, rawVacancyId, input = {}, req = null, files = 
       await audit.record({ actor: { id: user.id, role: user.role, label: null }, action: "recruitment.application_submitted", target: { type: "Application", id: a.id }, details: { vacancy_id: id, invited: !!inv }, req }, tx);
       return a;
     });
+    // Confirmation to the applicant. Sent after the commit and never blocks the response:
+    // a mail problem must not make a saved application look failed.
+    email.sendNotice(u, {
+      kind: "application-received",
+      subject: `Application received: ${v.title}`,
+      heading: "We received your application",
+      lines: [
+        `Your application for “${v.title}” was submitted successfully and sent to the IsokoHub team.`,
+        `Reference: application #${a.id}.`,
+        "You can follow its status at any time in your Candidate Portal. We'll also email you when something changes.",
+      ],
+      link: email.appUrl(`/candidate/applications/${a.id}`),
+      linkLabel: "Track my application",
+    }).catch(() => {});
     return myApplication(user, String(a.id));
   } catch (e) {
     if (e?.code === "P2002") throw CONFLICT("You've already applied for this vacancy.");
@@ -239,8 +254,29 @@ export async function apply(user, rawVacancyId, input = {}, req = null, files = 
 export async function myApplications(user) {
   const profile = await myProfile(user);
   if (!profile) return { applications: [] };
-  const rows = await prisma.application.findMany({ where: { candidate_id: profile.id }, orderBy: { id: "desc" }, select: { id: true, status: true, submitted_at: true, updated_at: true, vacancy: { select: { id: true, title: true, employment_type: true } }, _count: { select: { events: { where: { read_at: null } } } } } });
-  return { applications: rows.map((r) => ({ id: r.id, status: r.status, submittedAt: r.submitted_at, updatedAt: r.updated_at, vacancy: r.vacancy, unread: r._count.events })) };
+  const rows = await prisma.application.findMany({
+    where: { candidate_id: profile.id },
+    orderBy: { id: "desc" },
+    select: {
+      id: true, status: true, submitted_at: true, updated_at: true,
+      vacancy: { select: { id: true, title: true, employment_type: true } },
+      _count: {
+        select: {
+          events: { where: { read_at: null } },
+          // What the candidate has to act on (dashboard "Needs your attention").
+          requests: { where: { responded_at: null } },
+          interviews: { where: { status: "SCHEDULED" } },
+          offers: { where: { status: "ISSUED" } },
+        },
+      },
+    },
+  });
+  return {
+    applications: rows.map((r) => ({
+      id: r.id, status: r.status, submittedAt: r.submitted_at, updatedAt: r.updated_at, vacancy: r.vacancy, unread: r._count.events,
+      attention: { openRequests: r._count.requests, scheduled: r._count.interviews, offers: r._count.offers },
+    })),
+  };
 }
 
 /** One of MY applications, with only candidate-safe fields. */
@@ -256,7 +292,7 @@ export async function myApplication(user, rawId) {
       documents: { orderBy: { id: "asc" }, select: { id: true, original_name: true, size: true, uploaded_at: true, request_id: true, kind: true, requirement_label: true, category: true } },
       interviews: { orderBy: { scheduled_at: "asc" }, select: { id: true, kind: true, scheduled_at: true, duration_minutes: true, location: true, instructions: true, status: true, submission: true, submitted_at: true } },
       offers: { where: { status: { in: ["ISSUED", "ACCEPTED", "DECLINED", "WITHDRAWN"] } }, orderBy: { id: "desc" }, select: { id: true, title: true, employment_type: true, start_date: true, terms: true, status: true, expires_at: true, issued_at: true, responded_at: true } },
-      events: { orderBy: { id: "asc" }, select: { id: true, kind: true, message: true, created_at: true, read_at: true } },
+      events: { orderBy: { id: "asc" }, select: { id: true, kind: true, message: true, to_status: true, created_at: true, read_at: true } },
     },
   }));
   if (!a) throw NOT_FOUND("Application");
@@ -342,6 +378,37 @@ export async function respondToOffer(user, rawId, rawOfferId, input = {}, req = 
     await audit.record({ actor: { id: user.id, role: user.role, label: null }, action: accept ? "recruitment.offer_accepted" : "recruitment.offer_declined", target: { type: "Application", id }, details: { offer_id: oid }, req }, tx);
   });
   return myApplication(user, String(id));
+}
+
+/**
+ * MY recruitment notifications: the candidate-facing timeline messages of my own applications,
+ * newest first (the same messages each application's timeline shows; no internal notes exist in it).
+ */
+export async function myNotifications(user, { limit = 100 } = {}) {
+  const profile = await myProfile(user);
+  if (!profile) return { notifications: [], unread: 0 };
+  const where = { application: { candidate_id: profile.id } };
+  const [rows, unread] = await Promise.all([
+    prisma.applicationEvent.findMany({
+      where,
+      orderBy: { id: "desc" },
+      take: Math.min(Math.max(Number(limit) || 100, 1), 200),
+      select: { id: true, kind: true, message: true, created_at: true, read_at: true, application: { select: { id: true, vacancy: { select: { id: true, title: true } } } } },
+    }),
+    prisma.applicationEvent.count({ where: { ...where, read_at: null } }),
+  ]);
+  return {
+    unread,
+    notifications: rows.map((e) => ({ id: e.id, kind: e.kind, message: e.message, createdAt: e.created_at, read: !!e.read_at, applicationId: e.application.id, vacancy: e.application.vacancy })),
+  };
+}
+
+/** Marks every notification of MY applications as read. */
+export async function markAllRead(user) {
+  const profile = await myProfile(user);
+  if (!profile) return { ok: true, updated: 0 };
+  const { count } = await prisma.applicationEvent.updateMany({ where: { read_at: null, application: { candidate_id: profile.id } }, data: { read_at: new Date() } });
+  return { ok: true, updated: count };
 }
 
 export async function markRead(user, rawId) {

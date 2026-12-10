@@ -5,6 +5,7 @@ import * as rec from "../../platform/recruitment/service.js";
 import fs from "node:fs";
 import { privateUpload, validatePrivateFiles } from "../../middleware/privateUpload.js";
 import { handle, signedIn, change, ownerChange, body } from "./util.js";
+import { sendStored } from "../../utils/sendStored.js";
 
 const router = Router();
 router.get("/recruitment/vacancies", ...signedIn, handle((req) => rec.vacancies(req.actor, req.query)));
@@ -29,9 +30,7 @@ router.post("/recruitment/vacancies/:id/attachments/:aid/remove", ...ownerChange
 router.get("/recruitment/vacancies/:id/attachments/:aid", ...signedIn, async (req, res, next) => {
   try {
     const d = await rec.attachmentFile(req.actor, req.params.id, req.params.aid);
-    res.set("Cache-Control", "no-store");
-    res.set("Content-Disposition", `attachment; filename="${d.name.replace(/[^\w.\- ]/g, "_")}"`);
-    res.type(d.mime).sendFile(d.file);
+    await sendStored(req, res, d);
   } catch (err) {
     next(err);
   }
@@ -57,9 +56,7 @@ router.post("/recruitment/applications/:id/onboarding", ...change, handle((req) 
 router.get("/recruitment/applications/:id/documents/:did", ...signedIn, async (req, res, next) => {
   try {
     const d = await rec.document(req.actor, req.params.id, req.params.did, req);
-    res.set("Cache-Control", "no-store");
-    res.set("Content-Disposition", `attachment; filename="${d.name.replace(/[^\w.\- ]/g, "_")}"`);
-    res.type(d.mime).sendFile(d.file);
+    await sendStored(req, res, d);
   } catch (err) {
     next(err);
   }

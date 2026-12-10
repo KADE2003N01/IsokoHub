@@ -4,8 +4,83 @@ import { cleanText } from "../platform/actors.js";
 export const EMPLOYMENT_STATUSES = ["EMPLOYED", "SELF_EMPLOYED", "UNEMPLOYED", "STUDENT", "OTHER"];
 export const OPTIONAL_DOCUMENT_CATEGORIES = ["REFERENCE", "ACADEMIC_CERTIFICATE", "PROFESSIONAL_CERTIFICATE", "PORTFOLIO", "OTHER"];
 
+/** The applicant's photo or scan of the ID/passport whose number they entered. Field name "id_document". */
+export const ID_DOCUMENT_CATEGORY = "ID_DOCUMENT";
+/** How the applicant prefers to be contacted first (at least one). */
+export const CONTACT_CHANNELS = ["PHONE", "EMAIL"];
+
+export const STATEMENT_WORDS = { min: 300, max: 500 };
+export const countWords = (text) => (String(text || "").match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) || []).length;
+
+// ── Anti-padding ──
+// Links are allowed but don't count as words (a pasted URL would otherwise count as 5–10
+// "words": http, localhost, careers, …). Links glued together without spaces are split apart.
+const LINK_START = /(?:https?:\/\/|www\.)/gi;
+const LINKS = /(?:https?:\/\/|www\.)[^\s]*?(?=(?:https?:\/\/|www\.)|\s|$)/gi;
+const STOP_WORDS = new Set("a about after all also am an and any are as at be because been before being but by can could did do does each for from had has have he her his how i if in into is it its just me more most my no not of on once only or other our out over own same she so some such than that the their them then there these they this those through to too under up very was we were what when where which while who why will with would you your".split(" "));
+const MAX_LINKS = 10;
+const MAX_SAME_LINK = 2;
+const MAX_SAME_SENTENCE = 2;
+const MIN_DISTINCT_RATIO = 0.3; // share of distinct words; ordinary prose of 300+ words is about 0.45–0.65
+const MAX_ONE_WORD_SHARE = 0.12; // a single non-trivial word; role terms ("customer") sit well below 0.06
+
+const withoutLinks = (text) => String(text || "").replace(LINKS, " ");
+/** Words that count toward the statement length: links excluded. */
+export const countStatementWords = (text) => countWords(withoutLinks(text));
+
+/** Why a statement looks padded, or null. Only obvious padding is refused. */
+export function statementPaddingProblem(text) {
+  const links = (String(text).match(LINKS) || []).map((l) => l.toLowerCase().replace(/[).,;:!?'"’]+$/, ""));
+  const linkStarts = (String(text).match(LINK_START) || []).length;
+  if (linkStarts > MAX_LINKS) return `Use at most ${MAX_LINKS} links in your statement. Put portfolio and profile links in the links field instead.`;
+  const perLink = new Map();
+  for (const l of links) perLink.set(l, (perLink.get(l) || 0) + 1);
+  if ([...perLink.values()].some((n) => n > MAX_SAME_LINK)) return "Your statement repeats the same link several times. Mention each link once and write the rest in your own words.";
+
+  const plain = withoutLinks(text);
+  const perSentence = new Map();
+  for (const s of plain.split(/[.!?\n]+/)) {
+    const norm = (s.toLowerCase().match(/\p{L}+/gu) || []).join(" ");
+    if (norm.split(" ").length < 4) continue;
+    perSentence.set(norm, (perSentence.get(norm) || 0) + 1);
+  }
+  if ([...perSentence.values()].some((n) => n > MAX_SAME_SENTENCE)) return "Your statement repeats the same sentence several times. Each sentence should add something new.";
+
+  const words = (plain.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) || []);
+  if (words.length >= 100) {
+    if (new Set(words).size / words.length < MIN_DISTINCT_RATIO) return "Your statement repeats the same few words. Write it in full sentences in your own words.";
+    const perWord = new Map();
+    for (const w of words) if (w.length > 2 && !STOP_WORDS.has(w)) perWord.set(w, (perWord.get(w) || 0) + 1);
+    const top = Math.max(0, ...perWord.values());
+    if (top / words.length > MAX_ONE_WORD_SHARE) return "Your statement repeats one word far too often. Write it in full sentences in your own words.";
+  }
+  return null;
+}
+
+/** The application statement: 300–500 words, links not counted, no obvious padding (up to 8,000 characters). */
 export function validateApplicationStatement(value) {
-  return cleanText(value, { field: "Application statement", min: 30, max: 6000 });
+  const text = cleanText(value, { field: "Application statement", min: 30, max: 8000 });
+  const words = countStatementWords(text);
+  if (words < STATEMENT_WORDS.min || words > STATEMENT_WORDS.max) {
+    throw new AppError(`The application statement must be ${STATEMENT_WORDS.min} to ${STATEMENT_WORDS.max} words (yours has ${words}; links don't count).`, 400, "VALIDATION");
+  }
+  const padding = statementPaddingProblem(text);
+  if (padding) throw new AppError(padding, 400, "VALIDATION");
+  return text;
+}
+
+// Statuses that make some education and experience fields mandatory.
+export const NEEDS_INSTITUTION = ["EMPLOYED", "SELF_EMPLOYED", "STUDENT"];
+export const NEEDS_GRADUATION_YEAR = ["STUDENT", "EMPLOYED"];
+export const NEEDS_EXPERIENCE_YEARS = ["STUDENT", "EMPLOYED", "SELF_EMPLOYED"];
+
+/** National ID or passport number: 5–30 letters/digits, spaces or hyphens allowed. */
+function cleanIdNumber(raw) {
+  const value = cleanText(raw, { field: "ID number", min: 5, max: 30 }).replace(/\s+/g, " ").toUpperCase();
+  if (!/^[A-Z0-9][A-Z0-9 -]*$/.test(value) || value.replace(/[^A-Z0-9]/g, "").length < 5) {
+    throw new AppError("Enter your national ID or passport number (letters and digits only).", 400, "VALIDATION");
+  }
+  return value;
 }
 
 function cleanApplicantPhone(raw, field, optional = false) {
@@ -64,19 +139,29 @@ export function applicationSnapshot(input, account, vacancy) {
     throw new AppError("Enter a legal name using letters, spaces, apostrophes, periods or hyphens.", 400, "VALIDATION");
   }
 
+  const idNumber = cleanIdNumber(data.idNumber);
   const phone = cleanApplicantPhone(data.phone, "Phone number");
   const alternativePhone = cleanApplicantPhone(data.alternativePhone, "Alternative phone number", true);
   const country = cleanLocation(data.country, "Country", 80);
   const city = cleanLocation(data.city, "City or location", 120);
+  const employmentStatus = EMPLOYMENT_STATUSES.includes(data.employmentStatus) ? data.employmentStatus : null;
+  if (!employmentStatus) throw new AppError("Choose your current employment status.", 400, "VALIDATION");
   const educationLevel = cleanText(data.educationLevel, { field: "Highest education", min: 2, max: 80 });
-  const institution = cleanText(data.institution, { field: "Institution", min: 2, max: 160 });
+  const institution = cleanText(data.institution, { field: "Institution", min: 2, max: 160, optional: !NEEDS_INSTITUTION.includes(employmentStatus) }) || null;
   const fieldOfStudy = cleanText(data.fieldOfStudy, { field: "Field of study", min: 2, max: 120 });
-  const graduationYear = data.graduationYear ? Number(data.graduationYear) : null;
+  const graduationYear = data.graduationYear !== undefined && data.graduationYear !== null && data.graduationYear !== "" ? Number(data.graduationYear) : null;
+  if (graduationYear === null && NEEDS_GRADUATION_YEAR.includes(employmentStatus)) {
+    throw new AppError("Enter your graduation year (or expected year if you are still studying).", 400, "VALIDATION");
+  }
   if (graduationYear !== null && (!Number.isInteger(graduationYear) || graduationYear < 1950 || graduationYear > new Date().getFullYear() + 10)) {
     throw new AppError("Enter a valid graduation year.", 400, "VALIDATION");
   }
 
-  const experienceYears = Number(data.experienceYears);
+  const yearsGiven = data.experienceYears !== undefined && data.experienceYears !== null && data.experienceYears !== "";
+  if (!yearsGiven && NEEDS_EXPERIENCE_YEARS.includes(employmentStatus)) {
+    throw new AppError("Enter your years of relevant experience (0 if none yet).", 400, "VALIDATION");
+  }
+  const experienceYears = yearsGiven ? Number(data.experienceYears) : 0;
   if (!Number.isFinite(experienceYears) || experienceYears < 0 || experienceYears > 60) {
     throw new AppError("Enter years of relevant experience from 0 to 60.", 400, "VALIDATION");
   }
@@ -91,8 +176,6 @@ export function applicationSnapshot(input, account, vacancy) {
     return [...new Set(cleaned)];
   };
 
-  const employmentStatus = EMPLOYMENT_STATUSES.includes(data.employmentStatus) ? data.employmentStatus : null;
-  if (!employmentStatus) throw new AppError("Choose your current employment status.", 400, "VALIDATION");
   const employmentStatusOther = employmentStatus === "OTHER"
     ? cleanText(data.employmentStatusOther, { field: "Employment status explanation", min: 2, max: 300 })
     : null;
@@ -118,9 +201,15 @@ export function applicationSnapshot(input, account, vacancy) {
     availableFrom = date;
   }
 
+  const channels = Array.isArray(data.contactChannels) ? [...new Set(data.contactChannels.map(String))] : [];
+  if (!channels.length) throw new AppError("Choose how we should contact you first: phone, email or both.", 400, "VALIDATION");
+  if (channels.some((c) => !CONTACT_CHANNELS.includes(c))) throw new AppError("Choose phone and/or email as your contact channel.", 400, "VALIDATION");
+  const contactChannels = CONTACT_CHANNELS.filter((c) => channels.includes(c));
+
   if (data.declaration !== true) throw new AppError("Confirm that your application details are accurate.", 400, "VALIDATION");
   return {
     legalName,
+    idNumber,
     accountIdentity: {
       userId: account.id,
       displayName: account.name,
@@ -129,6 +218,7 @@ export function applicationSnapshot(input, account, vacancy) {
     },
     phone,
     alternativePhone,
+    contactChannels,
     country,
     city,
     employmentStatus,
@@ -148,6 +238,7 @@ export function mapApplicationUploads(files, requirements) {
   const byRequirement = new Map();
   const mapped = [];
   let cv = null;
+  let idDocument = null;
   let optionalCount = 0;
   const requiredIds = new Set(requirements.map((requirement) => Number(requirement.id)));
 
@@ -156,6 +247,12 @@ export function mapApplicationUploads(files, requirements) {
       if (cv) throw new AppError("Upload only one CV.", 400, "VALIDATION");
       cv = file;
       mapped.push({ file, kind: "CV", requirementId: null, requirementLabel: null, category: null });
+      continue;
+    }
+    if (file.fieldname === "id_document") {
+      if (idDocument) throw new AppError("Upload only one ID or passport file.", 400, "VALIDATION");
+      idDocument = file;
+      mapped.push({ file, kind: "SUPPORTING", requirementId: null, requirementLabel: "ID or passport", category: ID_DOCUMENT_CATEGORY });
       continue;
     }
     const requirementMatch = /^requirement_(\d+)$/.exec(file.fieldname);
@@ -177,7 +274,11 @@ export function mapApplicationUploads(files, requirements) {
   }
 
   if (!cv) throw new AppError("Upload your CV as a PDF, JPG or PNG (up to 5 MB).", 400, "VALIDATION");
+  if (!idDocument) throw new AppError("Upload a photo or scan of your national ID or passport (PDF, JPG or PNG).", 400, "VALIDATION");
   if (optionalCount > 5) throw new AppError("Upload no more than five optional supporting documents.", 400, "VALIDATION");
+  if (optionalCount + requirements.length === 0) {
+    throw new AppError("Add at least one supporting document (for example a certificate or a reference).", 400, "VALIDATION");
+  }
 
   for (const requirement of requirements) {
     const matches = byRequirement.get(requirement.id) || [];

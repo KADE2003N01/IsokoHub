@@ -34,7 +34,14 @@ export const PRIVATE_KEYS = {
   ownerPhone: "phone",
   address: "address",
   ip: "ip",
+  idNumber: "id_number",
 };
+
+/** National ID / passport: only the last three characters. */
+export function maskIdNumber(value) {
+  const s = String(value).replace(/\s+/g, "");
+  return s.length <= 3 ? "***" : `***${s.slice(-3)}`;
+}
 
 export function maskAddress(value) {
   const s = String(value).trim();
@@ -61,6 +68,8 @@ export function maskValue(key, value) {
       return maskAddress(value);
     case "ip":
       return maskIp(value);
+    case "id_number":
+      return maskIdNumber(value);
     default:
       return value;
   }

@@ -3,6 +3,7 @@
 // assistant can assist but never decide; decisions are the owner's; an accepted offer moves
 // to the appointment workflow (PENDING_ONBOARDING) without touching the candidate's account.
 import { test, after } from "node:test";
+import { GENUINE_STATEMENT } from "./fixtures/statement.js";
 import fs from "node:fs/promises";
 import {
   Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, ordinaryToken, randomIp, cleanup, mail, trackCleanup, trackUser,
@@ -42,8 +43,11 @@ test("careers, candidate portal and owner recruitment", async (t) => {
   const AT = ordinaryToken(alice);
   const BT = ordinaryToken(bob);
   const call = (m, p, token, body) => api.call(m, p, { token, body });
+  let r;
   const applicationData = {
     legalName: "Alice Applicant",
+    idNumber: "1 1995 8 0012345 0 12",
+    contactChannels: ["EMAIL"],
     phone: "0788123456",
     alternativePhone: "+250 788 111 222",
     country: "Rwanda",
@@ -62,6 +66,8 @@ test("careers, candidate portal and owner recruitment", async (t) => {
     availableImmediately: false,
     declaration: true,
   };
+  // Application statements must be 300–500 genuine words (anti-padding rules); a short opening + a real statement.
+  const letter = (opening) => `${opening} ${GENUINE_STATEMENT}`;
   let requiredRequirementId;
   const applyForm = async (token, coverLetter, {
     withCv = true,
@@ -75,6 +81,7 @@ test("careers, candidate portal and owner recruitment", async (t) => {
     fd.append("coverLetter", coverLetter);
     fd.append("applicationData", JSON.stringify(details));
     if (withCv) fd.append("cv", new Blob([cvContent], { type: "application/pdf" }), "cv.pdf");
+    fd.append("id_document", new Blob(["%PDF-1.4 id"], { type: "application/pdf" }), "id.pdf");
     if (withSupporting) {
       fd.append(`requirement_${requiredRequirementId}`, new Blob(["%PDF-1.4 references"], { type: "application/pdf" }), "references.pdf");
     }
@@ -102,7 +109,7 @@ test("careers, candidate portal and owner recruitment", async (t) => {
 
   // ── Vacancies (owner) ──
   const vac = { title: "Customer Support Agent", summary: "Help IsokoHub customers with orders.", description: "You will answer customer questions, follow up orders and escalate disputes to the right team.", responsibilities: "Answer customer queries and escalate disputes.", preferredQualifications: "Experience with service tools.", experienceRequirements: "At least one year in customer service.", skills: ["Customer support", "Writing"], requiredDocuments: ["References"], allowImmediateAvailability: false, employmentType: "CONTRACTOR", location: "Kigali", responsibilityKeys: ["customer_support"] };
-  let r = await call("POST", "/platform/recruitment/vacancies", RA, vac);
+  r = await call("POST", "/platform/recruitment/vacancies", RA, vac);
   await check(t, r.status === 403 && r.data?.code === "PLATFORM_OWNER_ONLY", "the assistant can't create vacancies", r.data);
   r = await call("POST", "/platform/recruitment/vacancies", O, vac);
   await check(t, r.status === 201 && r.data.vacancy.status === "DRAFT", "owner creates a DRAFT vacancy", r.data);
@@ -131,30 +138,34 @@ test("careers, candidate portal and owner recruitment", async (t) => {
   await check(t, r.status === 403 && r.data?.code === "EMAIL_NOT_VERIFIED", "an unverified email can't apply", r.data);
   r = await call("POST", `/careers/vacancies/${vid}/apply`, AT, { coverLetter: "too short" });
   await check(t, r.status === 400, "a too-short cover letter → 400", r.status);
-  r = await applyForm(AT, "I would love to help IsokoHub customers every day.", { withCv: false });
+  r = await applyForm(AT, letter("I would love to help IsokoHub customers every day."), { withCv: false });
   await check(t, r.status === 400 && /CV/i.test(r.data?.error), "an application without a CV is rejected", r.data);
-  r = await applyForm(AT, "I would love to help IsokoHub customers every day.", { withSupporting: false });
+  r = await applyForm(AT, letter("I would love to help IsokoHub customers every day."), { withSupporting: false });
   await check(t, r.status === 400 && /required document/i.test(r.data?.error), "vacancy-specific supporting documents are enforced", r.data);
-  r = await applyForm(AT, "I would love to help IsokoHub customers every day.", { duplicateSupporting: true });
+  r = await applyForm(AT, letter("I would love to help IsokoHub customers every day."), { duplicateSupporting: true });
   await check(t, r.status === 400 && /exactly one/i.test(r.data?.error), "a requirement can't be satisfied by duplicate uploads", r.data);
-  r = await applyForm(AT, "I would love to help IsokoHub customers every day.", { details: { ...applicationData, employmentStatus: "NOT_A_STATUS" } });
+  r = await applyForm(AT, letter("I would love to help IsokoHub customers every day."), { details: { ...applicationData, employmentStatus: "NOT_A_STATUS" } });
   await check(t, r.status === 400, "invalid employment status is rejected server-side", r.data);
-  r = await applyForm(AT, "I would love to help IsokoHub customers every day.", { cvContent: "not really a PDF" });
+  r = await applyForm(AT, letter("I would love to help IsokoHub customers every day."), { cvContent: "not really a PDF" });
   await check(t, r.status === 400, "a file whose content doesn't match its declared type is rejected", r.data);
-  r = await applyForm(AT, "I would love to help IsokoHub customers every day.", { optionalDocuments: [["PORTFOLIO", "%PDF-1.4 portfolio"]] });
+  r = await applyForm(AT, "http://localhost:5173/careers/2#apply".repeat(150));
+  await check(t, r.status === 400 && /links don't count/.test(r.data?.error), "a statement padded with a repeated link is refused", r.data);
+  r = await applyForm(AT, `${GENUINE_STATEMENT} I am a hard working and honest person. I am a hard working and honest person. I am a hard working and honest person.`);
+  await check(t, r.status === 400 && /same sentence/.test(r.data?.error), "a statement padded with a repeated sentence is refused", r.data);
+  r = await applyForm(AT, letter("I would love to help IsokoHub customers every day."), { optionalDocuments: [["PORTFOLIO", "%PDF-1.4 portfolio"]] });
   await check(t, r.status === 201 && r.data.application.status === "SUBMITTED" && r.data.application.application_data.education.institution === "University of Rwanda" && r.data.application.application_data.accountIdentity.email === alice.email && r.data.application.application_data.legalName === "Alice Applicant" && r.data.application.application_data.country === "Rwanda" && r.data.application.documents.some((d) => d.kind === "CV") && r.data.application.documents.some((d) => d.requirement_label === "References") && r.data.application.documents.some((d) => d.category === "PORTFOLIO"), "alice submits structured identity and application data with matched and optional private documents", r.data);
   const appId = r.data.application.id;
-  r = await applyForm(AT, "I would love to help IsokoHub customers every day.");
+  r = await applyForm(AT, letter("I would love to help IsokoHub customers every day."));
   await check(t, r.status === 409, "applying twice → 409", r.status);
-  r = await applyForm(BT, "I have three years of customer service experience.");
+  r = await applyForm(BT, letter("I have three years of customer service experience."));
   const bobApp = r.data.application.id;
-  r = await applyForm(CT, "I have the right skills and experience to help customers.");
+  r = await applyForm(CT, letter("I have the right skills and experience to help customers."));
   const candidateApp = r.data.application.id;
   {
     const a = await prisma.user.findUnique({ where: { id: alice.id } });
     await check(t, a.role === "CUSTOMER" && a.token_version === alice.token_version, "applying doesn't change the account");
   }
-  r = await call("GET", "/customer/orders", CT);
+  r = await call("GET", "/orders", CT);
   await check(t, r.status === 403, "candidate accounts can't use customer/order APIs", r.status);
   r = await call("GET", "/business/mine", CT);
   await check(t, r.status === 403, "candidate accounts can't use business-staff APIs", r.status);
@@ -198,6 +209,24 @@ test("careers, candidate portal and owner recruitment", async (t) => {
   r = await call("GET", `/careers/me/applications/${appId}`, AT);
   await check(t, r.status === 200 && !JSON.stringify(r.data).includes("INTERNAL: strong candidate"), "Owner-private notes never reach the candidate", r.status);
   await check(t, r.data.application.requests.some((q) => q.id === reqId), "the candidate sees the request");
+  await check(t, r.data.application.events.every((e) => "to_status" in e && !("actor_id" in e)), "timeline entries carry their status but not who acted", r.data.application.events);
+
+  // ── Candidate Portal: dashboard counts and notifications are the person's own ──
+  r = await call("GET", "/careers/me/applications", AT);
+  const aliceRow = r.data.applications.find((x) => x.id === appId);
+  await check(t, r.status === 200 && r.data.applications.every((x) => x.id !== bobApp && x.id !== candidateApp) && aliceRow?.attention?.openRequests === 1 && aliceRow.attention.offers === 0, "alice's list has only her applications, with one request to answer", r.data);
+  r = await call("GET", "/careers/me/notifications", AT);
+  const aliceNotes = r.data?.notifications || [];
+  await check(t, r.status === 200 && aliceNotes.length > 0 && aliceNotes.every((n) => n.applicationId === appId) && Number.isInteger(r.data.unread) && !JSON.stringify(r.data).includes("INTERNAL"), "alice's notifications cover only her application and no internal notes", r.data);
+  const aliceUnread = r.data.unread;
+  r = await call("GET", "/careers/me/notifications", BT);
+  await check(t, r.status === 200 && r.data.notifications.every((n) => n.applicationId === bobApp), "bob's notifications never include alice's application", r.data);
+  r = await call("POST", "/careers/me/notifications/read", BT);
+  await check(t, r.status === 200, "bob marks all his notifications as read", r.data);
+  r = await call("GET", "/careers/me/notifications", AT);
+  await check(t, r.data.unread === aliceUnread && aliceUnread > 0, "…which leaves alice's unread count unchanged", { before: aliceUnread, after: r.data.unread });
+  r = await call("GET", "/careers/me/notifications");
+  await check(t, r.status === 401, "notifications need a signed-in account", r.status);
   const upload = async (token, file, name, type) => {
     const fd = new FormData();
     fd.append("response", "Here is my ID");
@@ -210,7 +239,11 @@ test("careers, candidate portal and owner recruitment", async (t) => {
   r = await upload(BT, "%PDF-1.4 test", "id.pdf", "application/pdf");
   await check(t, r.status === 404, "bob can't answer alice's request", r.status);
   r = await upload(AT, "%PDF-1.4 test document", "id.pdf", "application/pdf");
-  await check(t, r.status === 200 && r.data.application.documents.length === 4, "alice answers with a PDF", r.data);
+  await check(t, r.status === 200 && r.data.application.documents.length === 5, "alice answers with a PDF (CV, ID, references, portfolio + answer)", r.data);
+  {
+    const list = await call("GET", "/careers/me/applications", AT);
+    await check(t, list.data.applications.find((x) => x.id === appId)?.attention.openRequests === 0, "answering clears the open request from the dashboard", list.data);
+  }
   const responseDocument = r.data.application.documents.find((d) => d.request_id === reqId);
   const docId = responseDocument.id;
   const raw = async (path, token) => {
@@ -236,6 +269,8 @@ test("careers, candidate portal and owner recruitment", async (t) => {
   // ── Owner decisions → offer → acceptance → appointment ──
   r = await call("POST", `/platform/recruitment/applications/${appId}/interviews`, RA, { kind: "INTERVIEW", scheduledAt: new Date(Date.now() + 864e5).toISOString(), location: "Video call" });
   await check(t, r.status === 200 && r.data.application.interviews.length === 1, "assistant schedules an interview", r.status);
+  r = await call("GET", "/careers/me/applications", AT);
+  await check(t, r.data.applications.find((x) => x.id === appId)?.attention.scheduled === 1, "the scheduled interview shows on alice's dashboard", r.data);
   r = await call("POST", `/platform/recruitment/applications/${bobApp}/reject`, O, { reason: "Not enough experience for this role" });
   await check(t, r.status === 200 && r.data.application.status === "REJECTED", "owner rejects bob", r.data?.application?.status);
   r = await call("GET", `/careers/me/applications/${bobApp}`, BT);
@@ -246,6 +281,11 @@ test("careers, candidate portal and owner recruitment", async (t) => {
   await check(t, r.status === 200 && r.data.application.status === "APPROVED", "owner approves", r.data?.application?.status);
   r = await call("POST", `/platform/recruitment/applications/${appId}/offers`, O, { title: "Support Agent", terms: "Part-time contract, 20 hours a week, remote.", employmentType: "CONTRACTOR", responsibilityKeys: ["customer_support"] });
   await check(t, r.status === 200 && r.data.application.status === "OFFERED", "owner issues an offer", r.data?.application?.status);
+  r = await call("GET", "/careers/me/applications", AT);
+  await check(t, r.data.applications.find((x) => x.id === appId)?.attention.offers === 1, "the offer waiting for an answer shows on alice's dashboard", r.data);
+  r = await call("POST", "/careers/me/notifications/read", AT);
+  r = await call("GET", "/careers/me/notifications", AT);
+  await check(t, r.data.unread === 0 && r.data.notifications.every((n) => n.read), "alice marks all as read", r.data?.unread);
   r = await call("GET", `/careers/me/applications/${appId}`, AT);
   const offerId = r.data.application.offers[0]?.id;
   r = await call("POST", `/careers/me/applications/${appId}/offers/${offerId}`, BT, { decision: "accept" });

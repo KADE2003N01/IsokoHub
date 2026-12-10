@@ -226,3 +226,9 @@ test("the new commands are registered and read-only", () => {
     assert.equal(COMMANDS[name].kind, "read");
   }
 });
+
+test("ID numbers show only their last three characters", async () => {
+  const { maskValue } = await import("../../src/platform/privacy.js");
+  assert.equal(maskValue("idNumber", "1 1990 8 0012345 0 12"), "***012");
+  assert.equal(maskValue("idNumber", "AB"), "***");
+});

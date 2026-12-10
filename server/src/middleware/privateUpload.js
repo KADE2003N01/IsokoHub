@@ -23,7 +23,7 @@ export const privateUpload = multer({
     destination: PRIVATE_DIR,
     filename: (req, file, cb) => cb(null, `${crypto.randomBytes(16).toString("hex")}${DOCUMENT_TYPES[file.mimetype]}`),
   }),
-  limits: { fileSize: DOCUMENT_MAX_BYTES, files: 11 },
+  limits: { fileSize: DOCUMENT_MAX_BYTES, files: 12 },
   fileFilter: (req, file, cb) => {
     if (!DOCUMENT_TYPES[file.mimetype]) return cb(new AppError("Only PDF, JPG or PNG files (up to 5 MB) are allowed.", 400, "VALIDATION"));
     cb(null, true);
