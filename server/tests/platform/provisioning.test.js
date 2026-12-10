@@ -2,15 +2,14 @@
 // two-factor enrolment and current code required to appoint an admin (D2), actor_label set,
 // one owner only, owner recovery never creates an owner, and the seed guard (D1).
 //
-// A throwaway DATABASE on the test branch's server stands in for "a database without
-// migration 5" (like the shared database today) and for "a fresh database" (seed). Every
-// destructive statement there first checks current_database(). It is dropped at the end.
+// A uniquely named DATABASE created by this run stands in for "a database without
+// migration 5" and for "a fresh database" (seed). Only that database is dropped at the end.
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { test, after } from "node:test";
 import {
-  prisma, totp, check, prepareDatabase, makeUser, enrolDirectly, fresh, TEST_URL, SERVER_DIR, cleanup, mail,
+  prisma, totp, check, prepareDatabase, makeUser, enrolDirectly, fresh, TEST_URL, SERVER_DIR, cleanup, mail, trackUser,
 } from "./harness.js";
 
 const { PrismaClient } = await import("@prisma/client");
@@ -26,6 +25,7 @@ const schemaUrl = (() => {
   return u.toString();
 })();
 let side = null;
+let sideCreated = false;
 /** Runs SQL on the throwaway database only (refuses anywhere else). */
 async function onSide(sql) {
   const [{ db }] = await side.$queryRawUnsafe("select current_database() as db");
@@ -34,9 +34,13 @@ async function onSide(sql) {
 }
 /** (Re)creates the throwaway database with every migration applied. */
 async function freshSideDatabase() {
-  await side?.$disconnect();
-  await prisma.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${SIDE_DB}" WITH (FORCE)`);
+  if (sideCreated) {
+    await side?.$disconnect();
+    await prisma.$executeRawUnsafe(`DROP DATABASE "${SIDE_DB}" WITH (FORCE)`);
+    sideCreated = false;
+  }
   await prisma.$executeRawUnsafe(`CREATE DATABASE "${SIDE_DB}"`);
+  sideCreated = true;
   const deploy = node(PRISMA_CLI, ["migrate", "deploy"], { DATABASE_URL: schemaUrl, DIRECT_URL: schemaUrl });
   side = new PrismaClient({ datasourceUrl: schemaUrl, log: [] });
   return deploy;
@@ -44,7 +48,10 @@ async function freshSideDatabase() {
 
 after(async () => {
   await side?.$disconnect();
-  await prisma.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${SIDE_DB}" WITH (FORCE)`).catch(() => {});
+  if (sideCreated) {
+    await prisma.$executeRawUnsafe(`DROP DATABASE "${SIDE_DB}" WITH (FORCE)`);
+    sideCreated = false;
+  }
   await cleanup();
 });
 
@@ -146,6 +153,7 @@ test("one owner; recovery never creates one; owner readiness before appointments
   const staffEmail = mail("pv-target-staff");
   const done = await adminService.appoint(actor, { source: "DIRECT", from: target.email, platformEmail: staffEmail, responsibilities: ["customer_support"], employmentType: "EMPLOYEE", reason: "Provisioning test appointment" });
   const staff = await prisma.user.findUnique({ where: { email: staffEmail }, include: { platform_admin: true } });
+  if (staff) trackUser(staff);
   const after1 = await prisma.user.findUnique({ where: { id: target.id } });
   await check(
     t,
@@ -164,7 +172,6 @@ test("one owner; recovery never creates one; owner readiness before appointments
   await check(t, again !== "ran" && (await prisma.user.count({ where: { email: mail("pv-target-staff2") } })) === 0, "a second live appointment for the same marketplace account → refused", again);
   const self = await adminService.appoint(await provisioning.ownerTerminalActor({ operator: "Test Operator", ownerCode: await fresh(owner.id, ownerKey) }), { source: "DIRECT", from: staff.email, platformEmail: mail("pv-target-staff3"), responsibilities: ["customer_support"], employmentType: "EMPLOYEE", reason: "Appointing a platform account" }).then(() => "ran", (e) => e.message);
   await check(t, self !== "ran", "a platform account can't be the linked marketplace account", self);
-  await prisma.user.deleteMany({ where: { email: { in: [staffEmail] } } });
 });
 
 test("seed guard (D1)", async (t) => {

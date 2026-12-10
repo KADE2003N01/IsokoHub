@@ -43,6 +43,7 @@ export async function invite(vendor, req, input = {}, { revealToken = false } = 
   if (owner.email === to) throw CONFLICT("You already own this business.");
   const target = await prisma.user.findUnique({ where: { email: to }, select: { role: true } });
   if (target && ["PLATFORM_OWNER", "PLATFORM_ADMIN"].includes(target.role)) throw CONFLICT("Platform accounts can't be business staff. Ask the person to use their own customer account.");
+  if (target?.role === "CANDIDATE") throw CONFLICT("Candidate accounts are restricted to careers and can't be business staff.");
   const live = await prisma.businessMember.findFirst({ where: { vendor_id: vendor.id, email: to, status: { in: ["INVITED", "ACTIVE", "SUSPENDED"] } } });
   if (live) throw CONFLICT(`That person is already ${live.status.toLowerCase()} on your team.`);
   const token = crypto.randomBytes(24).toString("base64url");

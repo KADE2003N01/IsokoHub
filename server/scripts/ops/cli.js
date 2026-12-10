@@ -42,7 +42,11 @@ const list = (v) => (v === undefined || v === true ? [] : String(v).split(",").m
 const idArg = (opts) => {
   const v = opts.id ?? opts._[0];
   if (v === undefined || v === true) throw new CliError("Give the record id: --id <number>");
-  return String(v);
+  const id = String(v).trim();
+  if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) {
+    throw new CliError("Give a valid record id: --id <positive number>");
+  }
+  return id;
 };
 const businessIdArg = (opts) => {
   const value = opts["business-id"];
@@ -71,7 +75,7 @@ export function masked(value, show, redactEnrollmentPin = false) {
   return value;
 }
 
-function table(rows, cols) {
+export function table(rows, cols) {
   if (!rows.length) return "  (none)";
   const cells = rows.map((r) => cols.map(([, f]) => String(f(r) ?? "")));
   const widths = cols.map(([h], i) => Math.min(40, Math.max(h.length, ...cells.map((c) => c[i].length))));
@@ -79,6 +83,7 @@ function table(rows, cols) {
   return [line(cols.map(([h]) => h)), line(widths.map((w) => "-".repeat(w))), ...cells.map(line)].join("\n");
 }
 
+const pageTable = (data, cols) => `${table(data.items, cols)}\n  Page ${data.page}/${data.pages}, ${data.total} total`;
 const when = (d) => (d ? new Date(d).toISOString().slice(0, 16).replace("T", " ") : "");
 const authorizeTerminalOwnerRead = (actor) => authorize(actor, { ownerOnly: true, kind: "read" });
 function parseSettingValue(value) {
@@ -131,14 +136,15 @@ def("vendor:sessions:revoke", { area: "Vendors and businesses", kind: REMOVE, re
 def("vendor:password-reset", { area: "Vendors and businesses", kind: REMOVE, reason: true, summary: "Email the business owner a password-reset code (--id)", preview: (c) => describeBusiness(c), run: (c) => c.svc.vendors.passwordReset(c.actor, idArg(c.opts), c.reason) });
 
 // Platform administrators
-const adminRows = (d) => table(d.admins, [["ID", (r) => r.id], ["Name", (r) => r.name], ["Email", (r) => r.email], ["Status", (r) => r.status], ["Responsibilities", (r) => r.responsibilities.map((x) => x.key).join(",")], ["2FA", (r) => (r.security.twoFactorEnabled ? "on" : "off")], ["Source", (r) => r.appointment.source]]);
+const adminRows = (d) => table(d.admins, [["ID", (r) => r.id], ["Name", (r) => r.name], ["Email", (r) => r.email], ["Status", (r) => r.status], ["Invitation", (r) => r.invitation?.status], ["Email status", (r) => r.invitation?.emailStatus], ["Responsibilities", (r) => r.responsibilities.map((x) => x.key).join(",")], ["2FA", (r) => (r.security.twoFactorEnabled ? "on" : "off")], ["Source", (r) => r.appointment.source]]);
 const adminPageRows = (d) => `${adminRows(d)}\n  Page ${d.page}/${d.pages}, ${d.total} total`;
+const invitationRows = (d) => table(d.invitations, [["Email", (r) => r.email], ["Admin", (r) => r.adminName], ["Appointment", (r) => r.adminStatus], ["Invitation", (r) => r.status], ["Email status", (r) => r.emailStatus], ["Expires", (r) => when(r.expiresAt)], ["Provider ID", (r) => r.providerMessageId], ["Error", (r) => r.emailErrorCode]]);
 def("admin:list", { area: "Platform administrators", kind: READ, summary: "List administrators (--status PENDING_ONBOARDING|ACTIVE|SUSPENDED|REVOKED, --page, --page-size)", run: (c) => c.svc.admins.list(c.reader, { ...pageQuery(c.opts), status: c.opts.status }), show: adminPageRows });
 def("admin:search", { area: "Platform administrators", kind: READ, summary: "Search administrators by name, email or id (--q, --page, --page-size)", run: (c) => c.svc.admins.list(c.reader, { ...pageQuery(c.opts), q: c.opts.q ?? c.opts._[0] }), show: adminPageRows });
 def("admin:show", { area: "Platform administrators", kind: READ, summary: "Profile, responsibilities, effective permissions, employment, security (--id)", run: (c) => c.svc.admins.get(c.reader, idArg(c.opts)) });
 def("admin:audit", { area: "Platform administrators", kind: READ, summary: "Audit history of an administrator and their actions (--id)", run: (c) => c.svc.admins.auditHistory(c.reader, idArg(c.opts), pageQuery(c.opts)) });
 def("admin:responsibilities", { area: "Platform administrators", kind: READ, summary: "Responsibility presets and their permissions", run: (c) => c.svc.admins.responsibilities(c.reader), show: (d) => table(d.responsibilities, [["Key", (r) => r.key], ["Name", (r) => r.name], ["Permissions", (r) => r.permissions.join(", ")], ["Assigned", (r) => r.assigned]]) });
-def("admin:invitations", { area: "Platform administrators", kind: READ, summary: "Appointments still onboarding and their progress", run: (c) => c.svc.admins.invitations(c.reader), show: adminRows });
+def("admin:invitations", { area: "Platform administrators", kind: READ, summary: "Invitation lifecycle and email-provider status (provider acceptance is not inbox delivery)", run: (c) => c.svc.admins.invitations(c.reader), show: invitationRows });
 def("admin:appoint", {
   area: "Platform administrators",
   kind: GRANT,
@@ -147,6 +153,9 @@ def("admin:appoint", {
   summary: "Appoint an admin [Owner code]: --direct --from <id|email> OR --application <id>; --platform-email, --responsibilities a,b, [--permissions x,y], --employment EMPLOYEE|CONTRACTOR|VOLUNTEER, [--title]",
   preview: async (c) => {
     const o = c.opts;
+    const source = o.application ? "RECRUITMENT" : "DIRECT";
+    if (source === "DIRECT" && !o.direct && c.command !== "admin:add") throw new CliError("Say how: --direct --from <id|email>, or --application <id>");
+    if (source === "DIRECT" && (!o.from || o.from === true)) throw new CliError("Give --from <customer or vendor id or email>");
     if (!o["platform-email"] || o["platform-email"] === true) throw new CliError("Give --platform-email <separate address for the platform account>");
     if (!list(o.responsibilities).length && !list(o.permissions).length) throw new CliError("Give --responsibilities (and/or --permissions). Administrators never get every permission automatically.");
     const src = o.application ? `the accepted application #${o.application}` : `the existing account ${o.from}`;
@@ -254,7 +263,7 @@ def("platform:audit:list", { area: "Platform", kind: READ, summary: "Audit log (
 def("platform:security-status", { area: "Platform", kind: READ, summary: "Same as owner:security-status", run: (c) => c.svc.owner.securityStatus(c.reader) });
 def("platform:overview", { area: "Platform", kind: READ, summary: "Counts: customers, businesses, orders, recorded payments, support, recruitment, admins", run: (c) => c.svc.insights.overview(c.reader) });
 def("recruitment:applications", { area: "Platform", kind: READ, summary: "Recruitment applications (--status active|<STATUS>, --vacancy-id)", run: (c) => c.svc.recruitment.applications(c.reader, { status: c.opts.status, vacancyId: c.opts["vacancy-id"], page: c.opts.page }), show: (d) => table(d.items, [["ID", (r) => r.id], ["Vacancy", (r) => r.vacancy.title], ["Candidate", (r) => r.candidate.user.name], ["Status", (r) => r.status], ["Submitted", (r) => when(r.submitted_at)]]) });
-def("support:cases", { area: "Platform", kind: READ, summary: "Support cases (--status active|OPEN|ESCALATED|…)", run: (c) => c.svc.support.list(c.reader, { status: c.opts.status, page: c.opts.page }), show: (d) => table(d.items, [["Ref", (r) => r.reference], ["Subject", (r) => r.subject], ["Category", (r) => r.category], ["Status", (r) => r.status], ["Priority", (r) => r.priority], ["Updated", (r) => when(r.updated_at)]]) });
+def("support:cases", { area: "Platform", kind: READ, summary: "Support cases (--status active|OPEN|ESCALATED|…)", run: (c) => c.svc.support.list(c.reader, { status: c.opts.status, page: c.opts.page }), show: (d) => pageTable(d, [["Ref", (r) => r.reference], ["Subject", (r) => r.subject], ["Category", (r) => r.category], ["Status", (r) => r.status], ["Priority", (r) => r.priority], ["Assignee", (r) => r.assigned_to?.name], ["Updated", (r) => when(r.updated_at)]]) });
 
 // Additional management commands use the same domain services and authorization as the API.
 def("vendor:approve", { ...COMMANDS["vendor:application:review"], name: "vendor:approve", kind: GRANT, summary: "Approve a pending business application (--id, [--identity-verified, --ownership-verified])", run: (c) => c.svc.vendors.review(c.actor, idArg(c.opts), { decision: "approve", reason: c.reason, identityVerified: c.opts["identity-verified"] === true, ownershipVerified: c.opts["ownership-verified"] === true }) });
@@ -263,7 +272,7 @@ COMMANDS["admin:invite"] = { ...COMMANDS["admin:appoint"], name: "admin:invite",
 def("admin:permissions", { area: "Platform administrators", kind: READ, summary: "Show an administrator's individual and effective permissions (--id)", run: (c) => c.svc.admins.get(c.reader, idArg(c.opts)) });
 def("admin:permissions:update", { area: "Platform administrators", kind: GRANT, reason: true, needKeys: true, summary: "Replace individually granted permissions; responsibility grants remain (--id, --permissions a,b)", preview: (c) => describeAdmin(c), run: (c) => c.svc.admins.updatePermissions(c.actor, idArg(c.opts), list(c.opts.permissions), c.reason) });
 
-def("recruitment:vacancies", { area: "Recruitment", kind: READ, summary: "List vacancies (--status DRAFT|PUBLISHED|CLOSED)", run: (c) => c.svc.recruitment.vacancies(c.reader, { status: c.opts.status }) });
+def("recruitment:vacancies", { area: "Recruitment", kind: READ, summary: "List vacancies (--status DRAFT|PUBLISHED|CLOSED)", run: (c) => c.svc.recruitment.vacancies(c.reader, { status: c.opts.status }), show: (d) => table(d.vacancies, [["ID", (r) => r.id], ["Title", (r) => r.title], ["Status", (r) => r.status], ["Employment", (r) => r.employment_type], ["Location", (r) => r.location], ["Deadline", (r) => when(r.deadline)], ["Applications", (r) => r._count.applications]]) });
 def("recruitment:vacancy:create", { area: "Recruitment", kind: GRANT, reason: true, needKeys: true, summary: "Create a draft vacancy (--title, --summary, --description, --employment, [--location])", preview: (c) => `Create vacancy "${c.opts.title || "(untitled)"}" as a draft.`, run: (c) => c.svc.recruitment.createVacancy(c.actor, { title: c.opts.title, summary: c.opts.summary, description: c.opts.description, requirements: c.opts.requirements, location: c.opts.location, employmentType: c.opts.employment, visibility: c.opts.visibility, deadline: c.opts.deadline, responsibilityKeys: list(c.opts.responsibilities), reason: c.reason }) });
 def("recruitment:vacancy:update", { area: "Recruitment", kind: GRANT, reason: true, needKeys: true, summary: "Update an open vacancy (--id and fields)", preview: (c) => `Update vacancy #${idArg(c.opts)}.`, run: (c) => c.svc.recruitment.updateVacancy(c.actor, idArg(c.opts), { title: c.opts.title, summary: c.opts.summary, description: c.opts.description, requirements: c.opts.requirements, location: c.opts.location, employmentType: c.opts.employment, visibility: c.opts.visibility, deadline: c.opts.deadline, responsibilityKeys: c.opts.responsibilities === undefined ? undefined : list(c.opts.responsibilities), reason: c.reason }) });
 def("recruitment:vacancy:publish", { area: "Recruitment", kind: GRANT, reason: true, needKeys: true, summary: "Publish a draft vacancy (--id)", preview: (c) => `Publish vacancy #${idArg(c.opts)}.`, run: (c) => c.svc.recruitment.publishVacancy(c.actor, idArg(c.opts), null, c.reason) });
@@ -282,12 +291,12 @@ def("recruitment:application:status", { area: "Recruitment", kind: (o) => (["app
   }
 } });
 def("recruitment:application:notes", { area: "Recruitment", kind: REMOVE, reason: true, summary: "Add an internal-only recruiter note (--id, --note)", preview: (c) => `Add an internal note to application #${idArg(c.opts)}. It is not shown to candidates.`, run: (c) => c.svc.recruitment.addNote(c.actor, idArg(c.opts), { note: c.opts.note, reason: c.reason }, null) });
-def("recruitment:interviews", { area: "Recruitment", kind: READ, summary: "List interviews (--status, --application-id)", run: (c) => c.svc.recruitment.interviews(c.reader, { status: c.opts.status, applicationId: c.opts["application-id"], page: c.opts.page, pageSize: c.opts["page-size"] }) });
-def("recruitment:offers", { area: "Recruitment", kind: READ, summary: "List offers (--status, --application-id)", run: (c) => c.svc.recruitment.offers(c.reader, { status: c.opts.status, applicationId: c.opts["application-id"], page: c.opts.page, pageSize: c.opts["page-size"] }) });
+def("recruitment:interviews", { area: "Recruitment", kind: READ, summary: "List interviews (--status, --application-id)", run: (c) => c.svc.recruitment.interviews(c.reader, { status: c.opts.status, applicationId: c.opts["application-id"], page: c.opts.page, pageSize: c.opts["page-size"] }), show: (d) => pageTable(d, [["ID", (r) => r.id], ["Application", (r) => r.application.id], ["Candidate", (r) => r.application.candidate?.user?.name], ["Vacancy", (r) => r.application.vacancy?.title], ["Kind", (r) => r.kind], ["Scheduled", (r) => when(r.scheduled_at)], ["Status", (r) => r.status]]) });
+def("recruitment:offers", { area: "Recruitment", kind: READ, summary: "List offers (--status, --application-id)", run: (c) => c.svc.recruitment.offers(c.reader, { status: c.opts.status, applicationId: c.opts["application-id"], page: c.opts.page, pageSize: c.opts["page-size"] }), show: (d) => pageTable(d, [["ID", (r) => r.id], ["Application", (r) => r.application.id], ["Candidate", (r) => r.application.candidate?.user?.name], ["Title", (r) => r.title], ["Employment", (r) => r.employment_type], ["Status", (r) => r.status], ["Issued", (r) => when(r.issued_at)]]) });
 def("recruitment:application:audit", { area: "Recruitment", kind: READ, summary: "Show application audit history (--id)", run: (c) => c.svc.recruitment.applicationAudit(c.reader, idArg(c.opts), pageQuery(c.opts)), show: (d) => auditTable(d) });
 
-def("support:list", { area: "Support", kind: READ, summary: "List support cases (--status, --category, --page)", run: (c) => c.svc.support.list(c.reader, { ...pageQuery(c.opts), category: c.opts.category, mine: c.opts.mine }) });
-def("support:search", { area: "Support", kind: READ, summary: "Search cases by reference or subject (--q)", run: (c) => c.svc.support.list(c.reader, { ...pageQuery(c.opts), q: c.opts.q }) });
+def("support:list", { area: "Support", kind: READ, summary: "List support cases (--status, --category, --page)", run: (c) => c.svc.support.list(c.reader, { ...pageQuery(c.opts), category: c.opts.category, mine: c.opts.mine }), show: (d) => pageTable(d, [["Ref", (r) => r.reference], ["Subject", (r) => r.subject], ["Category", (r) => r.category], ["Status", (r) => r.status], ["Priority", (r) => r.priority], ["Assignee", (r) => r.assigned_to?.name], ["Updated", (r) => when(r.updated_at)]]) });
+def("support:search", { area: "Support", kind: READ, summary: "Search cases by reference or subject (--q)", run: (c) => c.svc.support.list(c.reader, { ...pageQuery(c.opts), q: c.opts.q }), show: (d) => pageTable(d, [["Ref", (r) => r.reference], ["Subject", (r) => r.subject], ["Category", (r) => r.category], ["Status", (r) => r.status], ["Priority", (r) => r.priority], ["Assignee", (r) => r.assigned_to?.name], ["Updated", (r) => when(r.updated_at)]]) });
 def("support:show", { area: "Support", kind: READ, summary: "Show case messages, separate internal notes, and history (--id)", run: (c) => c.svc.support.get(c.reader, idArg(c.opts)) });
 def("support:assign", { area: "Support", kind: REMOVE, reason: true, summary: "Assign case to an active admin/owner, or clear with --unassign (--id, --admin-id)", preview: (c) => `Assign support case #${idArg(c.opts)}.`, run: (c) => c.svc.support.assign(c.actor, idArg(c.opts), { adminId: c.opts.unassign ? null : c.opts["admin-id"], reason: c.reason }) });
 def("support:respond", { area: "Support", kind: REMOVE, reason: true, summary: "Send a customer-visible response (--id, --message)", preview: (c) => `Send a response to support case #${idArg(c.opts)}.`, run: (c) => c.svc.support.reply(c.actor, idArg(c.opts), { message: c.opts.message, reason: c.reason }) });
@@ -295,17 +304,17 @@ def("support:notes", { area: "Support", kind: REMOVE, reason: true, summary: "Ad
 def("support:status", { area: "Support", kind: REMOVE, reason: true, summary: "Transition case status (--id, --status, [--resolution])", preview: (c) => `Change support case #${idArg(c.opts)} to ${c.opts.status || "(missing status)"}.`, run: (c) => c.svc.support.setStatus(c.actor, idArg(c.opts), { status: c.opts.status, reason: c.reason, resolution: c.opts.resolution }) });
 def("support:escalate", { area: "Support", kind: REMOVE, reason: true, summary: "Escalate a case and mark urgent (--id)", preview: (c) => `Escalate support case #${idArg(c.opts)}.`, run: (c) => c.svc.support.escalate(c.actor, idArg(c.opts), { reason: c.reason }) });
 
-def("review:list", { area: "Moderation and settings", kind: READ, summary: "List reviews (--state visible|hidden, --vendor-id)", run: (c) => c.svc.marketplace.reviews(c.reader, { state: c.opts.state, vendorId: c.opts["vendor-id"], page: c.opts.page, pageSize: c.opts["page-size"] }) });
+def("review:list", { area: "Moderation and settings", kind: READ, summary: "List reviews (--state visible|hidden, --vendor-id)", run: (c) => c.svc.marketplace.reviews(c.reader, { state: c.opts.state, vendorId: c.opts["vendor-id"], page: c.opts.page, pageSize: c.opts["page-size"] }), show: (d) => pageTable(d, [["ID", (r) => r.id], ["Business", (r) => r.vendor?.shop_name], ["Customer", (r) => r.user?.name], ["Rating", (r) => r.rating], ["Visibility", (r) => r.hidden_at ? "HIDDEN" : "VISIBLE"], ["Photos", (r) => r.photos.length], ["Created", (r) => when(r.created_at)]]) });
 def("review:hide", { area: "Moderation and settings", kind: REMOVE, reason: true, summary: "Hide a review without deleting it (--id)", preview: (c) => `Hide review #${idArg(c.opts)}; its record and photos remain.`, run: (c) => c.svc.marketplace.hideReview(c.actor, idArg(c.opts), c.reason) });
 def("review:restore", { area: "Moderation and settings", kind: GRANT, reason: true, summary: "Restore a hidden review (--id)", preview: (c) => `Restore review #${idArg(c.opts)}.`, run: (c) => c.svc.marketplace.restoreReview(c.actor, idArg(c.opts), c.reason) });
-def("category:list", { area: "Moderation and settings", kind: READ, summary: "List categories and current listing counts", run: (c) => c.svc.marketplace.categories(c.reader) });
+def("category:list", { area: "Moderation and settings", kind: READ, summary: "List categories and current listing counts", run: (c) => c.svc.marketplace.categories(c.reader), show: (d) => table(d.categories, [["ID", (r) => r.id], ["Name", (r) => r.name], ["Active", (r) => r.is_active], ["Order", (r) => r.sort_order], ["Active listings", (r) => r.items]]) });
 def("category:create", { area: "Moderation and settings", kind: GRANT, reason: true, summary: "Create category (--name, [--description, --sort-order])", preview: (c) => `Create category "${c.opts.name || "(unnamed)"}".`, run: (c) => c.svc.marketplace.createCategory(c.actor, { name: c.opts.name, description: c.opts.description, sortOrder: c.opts["sort-order"], reason: c.reason }, null) });
 def("category:update", { area: "Moderation and settings", kind: GRANT, reason: true, summary: "Update category (--id, [--name, --description, --sort-order, --active])", preview: (c) => `Update category #${idArg(c.opts)}.`, run: (c) => c.svc.marketplace.updateCategory(c.actor, idArg(c.opts), { name: c.opts.name, description: c.opts.description, sortOrder: c.opts["sort-order"], reason: c.reason, ...(c.opts.active !== undefined && { isActive: c.opts.active !== "false" }) }, null) });
 def("category:disable", { area: "Moderation and settings", kind: REMOVE, reason: true, summary: "Disable a category without deleting it (--id)", preview: (c) => `Disable category #${idArg(c.opts)}.`, run: (c) => c.svc.marketplace.updateCategory(c.actor, idArg(c.opts), { isActive: false, reason: c.reason }, null) });
 def("settings:show", { area: "Moderation and settings", kind: READ, summary: "Show all platform settings", run: (c) => { authorizeTerminalOwnerRead(c.reader); return c.svc.settings.list(); } });
 def("settings:update", { area: "Moderation and settings", kind: GRANT, reason: true, needKeys: true, summary: "Update an editable setting (--key, --value)", preview: (c) => `Change platform setting ${c.opts.key || "(missing key)"} to ${c.opts.value ?? "(missing value)"}.`, run: (c) => c.svc.settings.update(c.actor, c.opts.key, parseSettingValue(c.opts.value), c.reason) });
 
-def("staff:list", { area: "Business staff", kind: READ, summary: "List members of one business (--business-id)", run: (c) => c.svc.staff.list(c.reader, businessIdArg(c.opts)) });
+def("staff:list", { area: "Business staff", kind: READ, summary: "List members of one business (--business-id)", run: (c) => c.svc.staff.list(c.reader, businessIdArg(c.opts)), show: (d) => table(d.staff, [["ID", (r) => r.id], ["Name", (r) => r.name], ["Email", (r) => r.email], ["Title", (r) => r.title], ["Status", (r) => r.status], ["Permissions", (r) => r.permissions.join(", ")], ["Invited", (r) => when(r.invitedAt)]]) });
 def("staff:show", { area: "Business staff", kind: READ, summary: "Show one member scoped to a business (--business-id, --id)", run: (c) => c.svc.staff.get(c.reader, businessIdArg(c.opts), idArg(c.opts)) });
 def("staff:invite", { area: "Business staff", kind: GRANT, reason: true, summary: "Invite a customer/vendor to one business (--business-id, --email, --permissions)", preview: (c) => `Invite ${c.show ? c.opts.email : maskEmail(c.opts.email)} to business #${businessIdArg(c.opts)} with business-only permissions: ${list(c.opts.permissions).join(", ")}.`, run: (c) => c.svc.staff.invite(c.actor, businessIdArg(c.opts), { email: c.opts.email, title: c.opts.title, permissions: list(c.opts.permissions) }, c.reason) });
 def("staff:permissions", { area: "Business staff", kind: READ, summary: "Show available permissions or one member's grants (--business-id, [--id])", run: (c) => c.opts.id ? c.svc.staff.get(c.reader, businessIdArg(c.opts), idArg(c.opts)) : c.svc.staff.list(c.reader, businessIdArg(c.opts)) });
@@ -343,7 +352,8 @@ export function helpText(areaFilter = "") {
   return [
     "IsokoHub terminal management",
     "",
-    "  npm run ops -- <command> [--flags]        npm run ops -- help [area]",
+    "  npm run <command> -- [flags]              npm run ops -- help [area]",
+    "  npm run ops -- <command> [--flags]        npm run ops:help",
     "",
     "Read commands run on a read-only database connection. Write commands need an interactive",
     "terminal, show the target, ask for typed confirmation, your name and a reason, and are audited.",

@@ -4,7 +4,7 @@ import { AppError } from "../utils/errors.js";
 import { optionalAuth } from "../middleware/auth.js";
 import { toInt, pickupSlots } from "../utils/helpers.js";
 import { serializeReview } from "../utils/format.js";
-import { VISIBLE_VENDOR, VISIBLE_REVIEW } from "../utils/marketplace.js";
+import { VISIBLE_VENDOR, VISIBLE_REVIEW, businessCode } from "../utils/marketplace.js";
 import { activeCategories } from "../platform/marketplace/service.js";
 import * as settings from "../platform/settings.js";
 
@@ -25,6 +25,8 @@ const VENDOR_PUBLIC = {
   prep_minutes: true,
   rating_avg: true,
   rating_count: true,
+  // When the business joined IsokoHub (for "new businesses"); not a verification date.
+  created_at: true,
 };
 
 async function favoriteIds(req) {
@@ -68,7 +70,7 @@ router.get("/vendors", optionalAuth, async (req, res, next) => {
       prisma.vendor.findMany({ where, select: VENDOR_PUBLIC, orderBy }),
       prisma.menuItem.groupBy({
         by: ["vendor_id"],
-        where: { is_archived: false, is_available: true, vendor: VISIBLE_VENDOR },
+        where: { is_archived: false, removed_at: null, is_available: true, vendor: VISIBLE_VENDOR },
         _count: true,
         _min: { price: true },
       }),
@@ -79,6 +81,7 @@ router.get("/vendors", optionalAuth, async (req, res, next) => {
     res.json({
       vendors: vendors.map((v) => ({
         ...v,
+        business_code: businessCode(v.id),
         item_count: statMap.get(v.id)?._count || 0,
         price_from: statMap.get(v.id)?._min.price || null,
         is_favorite: favs.has(v.id),
@@ -97,7 +100,7 @@ router.get("/vendors/:id", optionalAuth, async (req, res, next) => {
 
     const [items, sold, favs] = await Promise.all([
       prisma.menuItem.findMany({
-        where: { vendor_id: id, is_archived: false },
+        where: { vendor_id: id, is_archived: false, removed_at: null },
         orderBy: [{ category: "asc" }, { name: "asc" }],
       }),
       soldCounts({ menu_item: { vendor_id: id } }),
@@ -108,7 +111,7 @@ router.get("/vendors/:id", optionalAuth, async (req, res, next) => {
     const popular = new Set(ranked.map(([mid]) => mid));
 
     res.json({
-      vendor: { ...vendor, is_favorite: favs.has(id) },
+      vendor: { ...vendor, business_code: businessCode(id), is_favorite: favs.has(id) },
       items: items.map((i) => ({ ...i, sold_30d: sold.get(i.id) || 0, is_popular: popular.has(i.id) })),
     });
   } catch (err) {
@@ -213,7 +216,7 @@ router.get("/menu/search", async (req, res, next) => {
     const { q, category, max } = req.query;
     if (!q && !category) return res.json({ items: [] });
 
-    const AND = [{ is_available: true }, { is_archived: false }, { vendor: VISIBLE_VENDOR }];
+    const AND = [{ is_available: true }, { is_archived: false }, { removed_at: null }, { vendor: VISIBLE_VENDOR }];
     if (q) {
       const search = String(q).trim();
       AND.push({
@@ -246,7 +249,7 @@ router.get("/menu/categories", async (req, res, next) => {
   try {
     const rows = await prisma.menuItem.groupBy({
       by: ["category"],
-      where: { is_archived: false, category: { not: null }, vendor: VISIBLE_VENDOR },
+      where: { is_archived: false, removed_at: null, category: { not: null }, vendor: VISIBLE_VENDOR },
       _count: true,
       orderBy: { _count: { category: "desc" } },
     });
@@ -258,10 +261,10 @@ router.get("/menu/categories", async (req, res, next) => {
 
 router.get("/menu/popular", async (req, res, next) => {
   try {
-    const sold = await soldCounts({ menu_item: { is_available: true, is_archived: false, vendor: VISIBLE_VENDOR } }, 14);
+    const sold = await soldCounts({ menu_item: { is_available: true, is_archived: false, removed_at: null, vendor: VISIBLE_VENDOR } }, 14);
     const top = [...sold.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
     const items = await prisma.menuItem.findMany({
-      where: { id: { in: top.map(([id]) => id) }, vendor: VISIBLE_VENDOR },
+      where: { id: { in: top.map(([id]) => id) }, removed_at: null, vendor: VISIBLE_VENDOR },
       include: { vendor: { select: { id: true, shop_name: true, is_open: true, rating_avg: true } } },
     });
     const byId = new Map(items.map((i) => [i.id, i]));

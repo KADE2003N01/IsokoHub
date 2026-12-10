@@ -87,7 +87,8 @@ router.post("/orders", async (req, res, next) => {
     for (const q of qty.values()) if (q > 20) throw new AppError("Maximum 20 of any single item per order", 400);
 
     const menuItems = await prisma.menuItem.findMany({
-      where: { id: { in: [...qty.keys()] }, vendor_id: vendor.id, is_archived: false },
+      // Archived by the business or removed by IsokoHub: not orderable.
+      where: { id: { in: [...qty.keys()] }, vendor_id: vendor.id, is_archived: false, removed_at: null },
     });
     if (menuItems.length !== qty.size) throw new AppError("Some items are no longer on this menu", 400);
     const soldOut = menuItems.filter((m) => !m.is_available);
@@ -104,6 +105,8 @@ router.post("/orders", async (req, res, next) => {
     const discount = promo?.discount || 0;
 
     // Serializable so two customers can't both take the last place in a slot.
+    // Explicit limits: the default 5 s interactive-transaction timeout is too short when the
+    // database is far away (several round trips), which surfaced as a 500 (Prisma P2028).
     const order = await prisma.$transaction(async (tx) => {
       if ((await slotLoad(vendor.id, pickup, tx)) >= vendor.slot_capacity) {
         throw new AppError("That pickup time just filled up. Please pick another slot.", 409);
@@ -138,7 +141,7 @@ router.post("/orders", async (req, res, next) => {
         },
         include: ORDER_INCLUDE,
       });
-    }, { isolationLevel: "Serializable" });
+    }, { isolationLevel: "Serializable", maxWait: 10_000, timeout: 20_000 });
 
     notify([vendor.user_id], "order.created", orderEvent(order));
     res.status(201).json(order);

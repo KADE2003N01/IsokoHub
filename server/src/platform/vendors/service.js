@@ -11,10 +11,11 @@
 // never reported as identity- or ownership-verified unless someone records that explicitly.
 import prisma from "../../utils/prisma.js";
 import * as audit from "../audit.js";
-import { authorize, auditActor, auditDetails, parseId, parseReason, paging, pageResult, NOT_FOUND, CONFLICT } from "../actors.js";
+import { authorize, can, auditActor, auditDetails, parseId, parseReason, paging, pageResult, NOT_FOUND, CONFLICT } from "../actors.js";
 import { auditFor } from "../auditQuery.js";
 import { sendPasswordReset } from "../customers/service.js";
-import { isVendorVisible } from "../../utils/marketplace.js";
+import { isVendorVisible, businessCode, parseBusinessCode } from "../../utils/marketplace.js";
+import { sectorOfType } from "../../utils/sectors.js";
 
 const KIND = "Business";
 
@@ -39,6 +40,8 @@ function searchWhere(q) {
     { user: { name: { contains: s, mode: "insensitive" } } },
   ];
   if (/^\d+$/.test(s)) or.push({ id: Number(s) }, { user_id: Number(s) });
+  const code = parseBusinessCode(s);
+  if (code) or.push({ id: code });
   return { OR: or };
 }
 
@@ -52,7 +55,9 @@ const LIST_SELECT = {
 
 const row = (v) => ({
   id: v.id,
+  businessCode: businessCode(v.id),
   shopName: v.shop_name,
+  sector: sectorOfType(v.cuisine),
   location: v.location,
   cuisine: v.cuisine,
   isOpen: v.is_open,
@@ -114,11 +119,20 @@ export async function get(actor, rawId) {
   authorize(actor, { permission: "businesses.view" });
   const id = parseId(rawId, KIND);
   const v = await load(id);
-  const [byStatus, recent, reviews] = await Promise.all([
+  // Sections the actor's permissions don't cover come back as null (not as empty lists).
+  const seeSupport = can(actor, { permission: "support.view" });
+  const seeReviews = can(actor, { permission: "reviews.moderate" }) || can(actor, { permission: "marketplace.view" });
+  const [byStatus, recent, reviews, listingStates, listings, recentReviews, cases] = await Promise.all([
     prisma.order.groupBy({ by: ["status"], where: { vendor_id: id }, _count: true }),
     prisma.order.findMany({ where: { vendor_id: id }, orderBy: { created_at: "desc" }, take: 10, select: { id: true, code: true, status: true, total_amount: true, payment_status: true, created_at: true, customer: { select: { id: true, name: true } } } }),
     prisma.review.groupBy({ by: ["hidden_at"], where: { vendor_id: id }, _count: true }),
+    prisma.menuItem.groupBy({ by: ["is_archived", "is_available", "kind"], where: { vendor_id: id, removed_at: null }, _count: true }),
+    prisma.menuItem.findMany({ where: { vendor_id: id, is_archived: false }, orderBy: { created_at: "desc" }, take: 50, select: { id: true, name: true, price: true, category: true, kind: true, image_url: true, is_available: true, removed_at: true, removed_reason: true, created_at: true } }),
+    seeReviews ? prisma.review.findMany({ where: { vendor_id: id }, orderBy: { created_at: "desc" }, take: 10, select: { id: true, rating: true, comment: true, vendor_reply: true, created_at: true, hidden_at: true, hidden_reason: true, user: { select: { id: true, name: true } } } }) : null,
+    seeSupport ? prisma.supportCase.findMany({ where: { vendor_id: id }, orderBy: { created_at: "desc" }, take: 20, select: { id: true, reference: true, subject: true, category: true, status: true, priority: true, opener_role: true, created_at: true, resolved_at: true } }) : null,
   ]);
+  const removedCount = await prisma.menuItem.count({ where: { vendor_id: id, removed_at: { not: null } } });
+  const live = listingStates.filter((s) => !s.is_archived);
   return {
     business: {
       ...row(v),
@@ -137,6 +151,19 @@ export async function get(actor, rawId) {
       ordersByStatus: Object.fromEntries(byStatus.map((s) => [s.status, s._count])),
       recentOrders: recent,
       reviews: { visible: reviews.find((r) => r.hidden_at === null)?._count ?? 0, hidden: reviews.filter((r) => r.hidden_at !== null).reduce((s, r) => s + r._count, 0) },
+      listings: {
+        counts: {
+          live: live.reduce((s, x) => s + x._count, 0),
+          available: live.filter((x) => x.is_available).reduce((s, x) => s + x._count, 0),
+          products: live.filter((x) => x.kind === "PRODUCT").reduce((s, x) => s + x._count, 0),
+          services: live.filter((x) => x.kind === "SERVICE").reduce((s, x) => s + x._count, 0),
+          archivedByBusiness: listingStates.filter((x) => x.is_archived).reduce((s, x) => s + x._count, 0),
+          removedByIsokoHub: removedCount,
+        },
+        items: listings,
+      },
+      recentReviews,
+      supportCases: cases,
     },
   };
 }

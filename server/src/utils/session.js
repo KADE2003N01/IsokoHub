@@ -38,5 +38,9 @@ export function publicUser(user) {
     email_verified: Boolean(user.email_verified_at),
     has_password: Boolean(user.password_hash),
     google_linked: Boolean(user.google_id),
+    // Own profile (the signed-in person's own data only).
+    avatar_url: user.avatar_url ?? null,
+    address: user.address ?? null,
+    pending_email: user.pending_email ?? null,
   };
 }

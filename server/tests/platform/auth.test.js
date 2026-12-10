@@ -8,7 +8,7 @@ import { test, after } from "node:test";
 import { createRequire } from "node:module";
 import {
   Api, randomIp, prisma, totp, jwt, check, remember, secretsSeen, prepareDatabase, makeUser, makeAdmin, createdIds,
-  fresh, atOffset, throwaway, lastStepOf, PW, mail, ordinaryToken, expiredTicket, cleanup,
+  fresh, atOffset, throwaway, lastStepOf, PW, mail, TEST_RUN_ID, trackUser, ordinaryToken, expiredTicket, cleanup,
 } from "./harness.js";
 
 const guard = await import("../../src/platform/guard.js");
@@ -60,7 +60,7 @@ test("Stage A: Admin Portal sign-in and account isolation", async (t) => {
   const vendor = await makeUser("vendor", { role: "VENDOR" });
   const suspended = await makeUser("customer-suspended", { suspended_at: now, suspended_reason: "test" });
   const testIds = createdIds();
-  const RUN = mail("x").split("+")[1].split("-")[0];
+  const RUN = TEST_RUN_ID;
   const GENERIC = "PLATFORM_LOGIN_FAILED";
   let sec = "";
   const ok = (cond, label, detail) => check(t, cond, `${sec} ${label}`, detail);
@@ -139,16 +139,19 @@ test("Stage A: Admin Portal sign-in and account isolation", async (t) => {
     await ok(r.status === 401 && r.data?.code === "INVALID_PASSWORD", "shop login, wrong password → ordinary 401 (reveals nothing)", r.data);
     r = await api.call("POST", "/auth/login", { body: { email: admin.email, password: PW } });
     await ok(r.status === 403 && r.data?.code === "PLATFORM_ACCOUNT", "shop login refuses admins too", r.data);
+    const unexpectedEmail = mail("other-google");
     for (const [label, profile] of [
       ["owner's email (would link)", { googleId: `g-${RUN}-1`, email: owner.email, emailVerified: true, name: "x" }],
-      ["admin's linked Google id", { googleId: admin.google_id, email: `other-${RUN}@example.test`, emailVerified: true, name: "x" }],
+      ["admin's linked Google id", { googleId: admin.google_id, email: unexpectedEmail, emailVerified: true, name: "x" }],
     ]) {
       const res = await authService.signInWithGoogle(profile, "CUSTOMER").then((s) => ({ token: s.token }), (e) => ({ code: e.code }));
       await ok(res.code === "GOOGLE_NOT_ALLOWED" && !res.token, `Google sign-in refused: ${label}`, res);
     }
     row = await prisma.user.findUnique({ where: { id: owner.id } });
     await ok(row.google_id === null, "Google was NOT linked to the owner account");
-    await ok(!(await prisma.user.findUnique({ where: { email: `other-${RUN}@example.test` } })), "no new account was created on refusal");
+    const unexpectedAccount = await prisma.user.findUnique({ where: { email: unexpectedEmail } });
+    if (unexpectedAccount) trackUser(unexpectedAccount);
+    await ok(!unexpectedAccount, "no new account was created on refusal");
 
     sec = "5."; // Suspension on every path
     r = await api.call("POST", "/auth/login", { body: { email: suspended.email, password: PW } });
@@ -361,5 +364,4 @@ test("Stage A: Admin Portal sign-in and account isolation", async (t) => {
       const leaks = [...secretsSeen, PW, "New-Owner-Pass-2"].filter((s) => s.length >= 8 && text.includes(s.replace(/\s/g, "")));
       await ok(rows.length > 0 && secretsSeen.size >= 25 && leaks.length === 0, `audit rows (${rows.length}) contain no setup key, QR payload, recovery code or password (${secretsSeen.size} secrets checked)`, { leaks: leaks.length });
     }
-  await prisma.user.deleteMany({ where: { email: { startsWith: `other-${RUN}` } } });
 });

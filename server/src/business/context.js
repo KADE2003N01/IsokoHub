@@ -15,6 +15,7 @@ const FORBIDDEN = () => new AppError("You don't have permission to do this in th
 
 export async function businessContext(req, res, next) {
   try {
+    if (req.user.role === "CANDIDATE") throw new AppError("Candidate accounts can't access business workspaces.", 403);
     const header = req.headers["x-business-id"];
     if (header !== undefined && header !== "") {
       const vendorId = Number(header);

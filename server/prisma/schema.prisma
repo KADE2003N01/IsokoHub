@@ -11,6 +11,8 @@ datasource db {
 enum Role {
   CUSTOMER
   VENDOR
+  /// A recruitment applicant account with no marketplace or platform-administration access.
+  CANDIDATE
   /// The one owner of the IsokoHub platform. Never assigned by registration or any API:
   /// only by `npm run owner:bootstrap`. The database allows at most one (partial unique
   /// index "User_one_platform_owner", created in migration 4_platform_portal; Prisma
@@ -21,9 +23,9 @@ enum Role {
 }
 
 model User {
-  id                        Int                   @id @default(autoincrement())
+  id                        Int                      @id @default(autoincrement())
   name                      String
-  email                     String                @unique
+  email                     String                   @unique
   phone                     String?
   /// Null for accounts created with Google that never set a password.
   password_hash             String?
@@ -31,10 +33,10 @@ model User {
   /// Set when the person proves they own the email (code, reset link or Google).
   email_verified_at         DateTime?
   /// Google account id ("sub"), set when the account is linked to Google.
-  google_id                 String?               @unique
+  google_id                 String?                  @unique
   /// Bumped on password change/reset; session tokens carrying an older value stop working.
-  token_version             Int                   @default(0)
-  created_at                DateTime              @default(now())
+  token_version             Int                      @default(0)
+  created_at                DateTime                 @default(now())
   /// Set when the platform suspends the account (with a reason). Null = not suspended.
   suspended_at              DateTime?
   suspended_reason          String?
@@ -47,33 +49,46 @@ model User {
   reviews                   Review[]
   favorites                 Favorite[]
   auth_tokens               AuthToken[]
-  platform_admin            PlatformAdmin?        @relation("PlatformAdminUser")
-  appointed_admins          PlatformAdmin[]       @relation("PlatformAdminAppointedBy")
+  platform_admin            PlatformAdmin?           @relation("PlatformAdminUser")
+  appointed_admins          PlatformAdmin[]          @relation("PlatformAdminAppointedBy")
   sent_invitations          PlatformInvitation[]
   recovery_codes            RecoveryCode[]
   audit_entries             AuditLog[]
   platform_auth             PlatformAuthState?
   // Stage B–E relations
-  reviewed_vendors          Vendor[]              @relation("VendorReviewedBy")
-  linked_platform_admins    PlatformAdmin[]       @relation("PlatformAdminLinkedUser")
-  activated_admins          PlatformAdmin[]       @relation("PlatformAdminActivatedBy")
-  assigned_responsibilities AdminResponsibility[] @relation("ResponsibilityAssignedBy")
-  staff_records             StaffRecord[]         @relation("StaffRecordUser")
+  reviewed_vendors          Vendor[]                 @relation("VendorReviewedBy")
+  linked_platform_admins    PlatformAdmin[]          @relation("PlatformAdminLinkedUser")
+  activated_admins          PlatformAdmin[]          @relation("PlatformAdminActivatedBy")
+  assigned_responsibilities AdminResponsibility[]    @relation("ResponsibilityAssignedBy")
+  staff_records             StaffRecord[]            @relation("StaffRecordUser")
   candidate_profile         CandidateProfile?
   vacancies_created         Vacancy[]
   recruitment_notes         ApplicationNote[]
-  support_cases             SupportCase[]         @relation("CaseOpenedBy")
-  assigned_cases            SupportCase[]         @relation("CaseAssignedTo")
+  application_events        ApplicationEvent[]       @relation("ApplicationEventActor")
+  support_cases             SupportCase[]            @relation("CaseOpenedBy")
+  assigned_cases            SupportCase[]            @relation("CaseAssignedTo")
   case_messages             CaseMessage[]
   case_notes                CaseNote[]
-  hidden_reviews            Review[]              @relation("ReviewHiddenBy")
-  business_memberships      BusinessMember[]      @relation("BusinessMemberUser")
+  hidden_reviews            Review[]                 @relation("ReviewHiddenBy")
+  business_memberships      BusinessMember[]         @relation("BusinessMemberUser")
   webauthn_credentials      WebAuthnCredential[]
+  // Account profile (migration f). Optional; never used for sign-in or permissions.
+  /// Profile photo (public /uploads image the account uploaded itself).
+  avatar_url                String?
+  /// Free-text address or area the person chooses to share (e.g. for pickups).
+  address                   String?
+  /// A new sign-in email waiting for its confirmation code (AuthToken purpose CHANGE_EMAIL).
+  /// The address in `email` keeps working until the code is confirmed.
+  pending_email             String?
+  collections_created       Collection[]             @relation("CollectionCreatedBy")
+  vacancy_notice_dismissals VacancyNoticeDismissal[]
 }
 
 enum AuthTokenPurpose {
   VERIFY_EMAIL
   RESET_PASSWORD
+  /// Confirms User.pending_email; the code is sent to the NEW address (migration f).
+  CHANGE_EMAIL
 }
 
 /// One-time secrets sent by email: 6-digit verification codes and password-reset links.
@@ -149,20 +164,81 @@ enum VendorApprovalBasis {
 }
 
 model MenuItem {
-  id           Int         @id @default(autoincrement())
-  vendor_id    Int
-  vendor       Vendor      @relation(fields: [vendor_id], references: [id], onDelete: Cascade)
-  name         String
-  description  String?
-  price        Int
-  category     String?
-  image_url    String?
-  is_available Boolean     @default(true)
-  is_archived  Boolean     @default(false)
-  created_at   DateTime    @default(now())
-  order_items  OrderItem[]
+  id               Int              @id @default(autoincrement())
+  vendor_id        Int
+  vendor           Vendor           @relation(fields: [vendor_id], references: [id], onDelete: Cascade)
+  name             String
+  description      String?
+  price            Int
+  category         String?
+  image_url        String?
+  is_available     Boolean          @default(true)
+  is_archived      Boolean          @default(false)
+  created_at       DateTime         @default(now())
+  /// Product or service (migration e). Null = not stated: restaurant menu items and anything
+  /// listed before this field existed. Never guessed for existing rows.
+  kind             ItemKind?
+  /// Removed from the marketplace by IsokoHub (moderation). Hidden publicly and can't be ordered;
+  /// the business can't re-publish it. Kept (not deleted) so past orders and audit stay intact.
+  removed_at       DateTime?
+  removed_reason   String?
+  order_items      OrderItem[]
+  collection_items CollectionItem[]
 
   @@index([vendor_id])
+  @@index([created_at])
+}
+
+enum ItemKind {
+  PRODUCT
+  SERVICE
+}
+
+// ── Collections (migration e) ───────────────────────────────────────────────
+// Owner-curated groups of real listings from different businesses. A collection only POINTS at
+// items: removing an item from a collection, or deleting the collection, never touches the item,
+// its business or any order. Items that are unavailable, archived, removed or belong to a hidden
+// business are skipped when a collection is shown publicly.
+
+enum CollectionStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+model Collection {
+  id            Int              @id @default(autoincrement())
+  title         String
+  slug          String           @unique
+  description   String?
+  cover_url     String?
+  status        CollectionStatus @default(DRAFT)
+  /// Shown on the public homepage (only while PUBLISHED), in home_position order.
+  show_on_home  Boolean          @default(false)
+  home_position Int              @default(0)
+  created_by_id Int?
+  created_by    User?            @relation("CollectionCreatedBy", fields: [created_by_id], references: [id], onDelete: SetNull)
+  published_at  DateTime?
+  archived_at   DateTime?
+  created_at    DateTime         @default(now())
+  updated_at    DateTime         @updatedAt
+  items         CollectionItem[]
+
+  @@index([status, show_on_home, home_position])
+}
+
+model CollectionItem {
+  id            Int        @id @default(autoincrement())
+  collection_id Int
+  collection    Collection @relation(fields: [collection_id], references: [id], onDelete: Cascade)
+  menu_item_id  Int
+  menu_item     MenuItem   @relation(fields: [menu_item_id], references: [id], onDelete: Cascade)
+  position      Int        @default(0)
+  added_at      DateTime   @default(now())
+
+  @@unique([collection_id, menu_item_id])
+  @@index([collection_id, position])
+  @@index([menu_item_id])
 }
 
 enum OrderStatus {
@@ -387,22 +463,37 @@ model StaffRecord {
 }
 
 /// Single-use, expiring admin invitation sent by the owner. Only a hash of the link token is stored.
+enum PlatformInvitationEmailStatus {
+  UNKNOWN
+  CREATED
+  SENDING
+  ACCEPTED_BY_PROVIDER
+  NOT_SENT
+  FAILED
+}
+
 model PlatformInvitation {
-  id            Int       @id @default(autoincrement())
-  email         String
-  permissions   String[]  @default([])
-  token_hash    String    @unique
-  invited_by_id Int
-  invited_by    User      @relation(fields: [invited_by_id], references: [id], onDelete: Cascade)
-  expires_at    DateTime
-  accepted_at   DateTime?
-  revoked_at    DateTime?
-  created_at    DateTime  @default(now())
+  id                    Int                           @id @default(autoincrement())
+  email                 String
+  permissions           String[]                      @default([])
+  token_hash            String                        @unique
+  invited_by_id         Int
+  invited_by            User                          @relation(fields: [invited_by_id], references: [id], onDelete: Cascade)
+  expires_at            DateTime
+  accepted_at           DateTime?
+  revoked_at            DateTime?
+  created_at            DateTime                      @default(now())
   /// Migration 7: the platform account this onboarding invitation is for.
-  admin_user_id Int?
+  admin_user_id         Int?
+  email_status          PlatformInvitationEmailStatus @default(CREATED)
+  email_last_attempt_at DateTime?
+  email_accepted_at     DateTime?
+  provider_message_id   String?
+  email_error_code      String?
 
   @@index([email])
   @@index([admin_user_id])
+  @@index([email_status])
 }
 
 /// One-time two-factor recovery codes (hashed).
@@ -446,23 +537,23 @@ model AuditLog {
 /// across restarts and across several API processes. Changed only by atomic conditional updates
 /// (src/platform/auth/mfaState.js, enrollmentPin.js).
 model PlatformAuthState {
-  user_id                       Int       @id
-  user                          User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  user_id                                 Int       @id
+  user                                    User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
   /// Highest 30-second TOTP step ever accepted: a code for this step or an earlier one is refused (replay).
-  last_totp_step                Int?
+  last_totp_step                          Int?
   /// Wrong authenticator / recovery codes / PINs in the current 15-minute window.
-  failed_count                  Int       @default(0)
-  failed_window_started_at      DateTime?
+  failed_count                            Int       @default(0)
+  failed_window_started_at                DateTime?
   /// While in the future, every code for this account is refused.
-  locked_until                  DateTime?
+  locked_until                            DateTime?
   /// One-time enrolment PIN after an owner recovery or an admin 2FA reset (keyed hash only).
   /// While set, two-factor setup for this account needs the PIN.
-  enrollment_pin_hash           String?
-  enrollment_pin_expires_at     DateTime?
-  enrollment_pin_failures       Int       @default(0)
+  enrollment_pin_hash                     String?
+  enrollment_pin_expires_at               DateTime?
+  enrollment_pin_failures                 Int       @default(0)
   /// Migration 11: the pending WebAuthn challenge (single use, short-lived).
-  webauthn_challenge            String?
-  webauthn_challenge_expires_at DateTime?
+  webauthn_challenge                      String?
+  webauthn_challenge_expires_at           DateTime?
   /// Temporary exception to second-factor enforcement. The expiry is compared using
   /// PostgreSQL CURRENT_TIMESTAMP; TOTP secrets and recovery codes remain untouched.
   two_factor_suspended_at                 DateTime?
@@ -471,7 +562,7 @@ model PlatformAuthState {
   two_factor_restored_at                  DateTime?
   two_factor_suspend_notification_sent_at DateTime?
   two_factor_restore_notification_sent_at DateTime?
-  updated_at                    DateTime  @default(now()) @updatedAt
+  updated_at                              DateTime  @default(now()) @updatedAt
 }
 
 /// Hit counters for the Admin Portal sign-in rate limits, shared by every API process.
@@ -498,28 +589,95 @@ enum VacancyVisibility {
 }
 
 model Vacancy {
-  id                  Int                 @id @default(autoincrement())
-  title               String
-  summary             String
-  description         String
-  requirements        String?
-  employment_type     EmploymentType
-  location            String?
+  id                           Int                          @id @default(autoincrement())
+  title                        String
+  summary                      String
+  description                  String
+  requirements                 String?
+  department                   String?
+  responsibilities             String?
+  preferred_qualifications     String?
+  experience_requirements      String?
+  skills                       String[]                     @default([])
+  required_documents           String[]                     @default([])
+  allow_immediate_availability Boolean                      @default(false)
+  employment_type              EmploymentType
+  location                     String?
   /// Responsibility keys this role would carry (informational; appointment assigns them explicitly).
-  responsibility_keys String[]            @default([])
-  status              VacancyStatus       @default(DRAFT)
-  visibility          VacancyVisibility   @default(PUBLIC)
-  deadline            DateTime?
-  created_by_id       Int?
-  created_by          User?               @relation(fields: [created_by_id], references: [id], onDelete: SetNull)
-  published_at        DateTime?
-  closed_at           DateTime?
-  created_at          DateTime            @default(now())
-  updated_at          DateTime            @updatedAt
-  applications        Application[]
-  invitations         VacancyInvitation[]
+  responsibility_keys          String[]                     @default([])
+  status                       VacancyStatus                @default(DRAFT)
+  visibility                   VacancyVisibility            @default(PUBLIC)
+  deadline                     DateTime?
+  created_by_id                Int?
+  created_by                   User?                        @relation(fields: [created_by_id], references: [id], onDelete: SetNull)
+  published_at                 DateTime?
+  closed_at                    DateTime?
+  created_at                   DateTime                     @default(now())
+  updated_at                   DateTime                     @updatedAt
+  /// Migration g. Applications open from this time; a published vacancy before it is "upcoming".
+  applications_open_at         DateTime?
+  /// Taken off the public Careers page entirely (closed vacancies stay listed as closed).
+  archived_at                  DateTime?
+  /// When the public notice for this vacancy was (re)issued. A visitor who dismissed an older
+  /// notice sees it again only when this moves forward (the Owner re-announces a real update).
+  announced_at                 DateTime?
+  applications                 Application[]
+  invitations                  VacancyInvitation[]
+  document_requirements        VacancyDocumentRequirement[]
+  attachments                  VacancyAttachment[]
+  notice_dismissals            VacancyNoticeDismissal[]
 
   @@index([status, visibility])
+}
+
+model VacancyDocumentRequirement {
+  id         Int                   @id @default(autoincrement())
+  vacancy_id Int
+  vacancy    Vacancy               @relation(fields: [vacancy_id], references: [id], onDelete: Cascade)
+  label      String
+  position   Int                   @default(0)
+  created_at DateTime              @default(now())
+  documents  ApplicationDocument[]
+
+  @@unique([vacancy_id, label])
+  @@index([vacancy_id, position])
+}
+
+/// Documents the Owner attaches to a vacancy (job description, guidelines...). Migration g.
+/// Stored in private storage under a random name; the public may download one only while it is
+/// marked public AND the vacancy is publicly listed. Removal is soft (removed_at).
+model VacancyAttachment {
+  id             Int       @id @default(autoincrement())
+  vacancy_id     Int
+  vacancy        Vacancy   @relation(fields: [vacancy_id], references: [id], onDelete: Cascade)
+  title          String
+  description    String?
+  stored_name    String    @unique
+  original_name  String
+  mime_type      String
+  size_bytes     Int
+  is_public      Boolean   @default(false)
+  position       Int       @default(0)
+  uploaded_by_id Int?
+  created_at     DateTime  @default(now())
+  updated_at     DateTime  @updatedAt
+  removed_at     DateTime?
+
+  @@index([vacancy_id, position])
+}
+
+/// A signed-in visitor hid the notice for one announcement of a vacancy (migration g).
+/// Hiding a notice never changes the vacancy itself.
+model VacancyNoticeDismissal {
+  id           Int      @id @default(autoincrement())
+  user_id      Int
+  user         User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  vacancy_id   Int
+  vacancy      Vacancy  @relation(fields: [vacancy_id], references: [id], onDelete: Cascade)
+  announced_at DateTime
+  dismissed_at DateTime @default(now())
+
+  @@unique([user_id, vacancy_id])
 }
 
 /// Private invitation to apply (single use, hash only).
@@ -538,7 +696,7 @@ model VacancyInvitation {
   @@index([email])
 }
 
-/// Recruitment identity of a marketplace account (CUSTOMER or VENDOR). Grants no platform access.
+/// Recruitment identity of an applicant (CANDIDATE, CUSTOMER or VENDOR). Grants no platform access.
 model CandidateProfile {
   id           Int           @id @default(autoincrement())
   user_id      Int           @unique
@@ -577,6 +735,8 @@ model Application {
   candidate             CandidateProfile      @relation(fields: [candidate_id], references: [id], onDelete: Cascade)
   status                ApplicationStatus     @default(SUBMITTED)
   cover_letter          String?
+  /// Candidate-provided contact, education, experience, skills and availability snapshot.
+  application_data      Json?
   invited               Boolean               @default(false)
   identity_verified_at  DateTime?
   references_checked_at DateTime?
@@ -611,19 +771,33 @@ model ApplicationRequest {
 /// Files a candidate submitted. Stored outside the public uploads folder; served only to the
 /// candidate and authorised recruiters.
 model ApplicationDocument {
-  id             Int                 @id @default(autoincrement())
-  application_id Int
-  application    Application         @relation(fields: [application_id], references: [id], onDelete: Cascade)
-  request_id     Int?
-  request        ApplicationRequest? @relation(fields: [request_id], references: [id], onDelete: SetNull)
-  original_name  String
-  stored_name    String              @unique
-  mime           String
-  size           Int
-  uploaded_at    DateTime            @default(now())
+  id                Int                         @id @default(autoincrement())
+  application_id    Int
+  application       Application                 @relation(fields: [application_id], references: [id], onDelete: Cascade)
+  request_id        Int?
+  request           ApplicationRequest?         @relation(fields: [request_id], references: [id], onDelete: SetNull)
+  kind              ApplicationDocumentKind     @default(REQUEST_RESPONSE)
+  requirement_id    Int?
+  requirement       VacancyDocumentRequirement? @relation(fields: [requirement_id], references: [id], onDelete: SetNull)
+  requirement_label String?
+  category          String?
+  original_name     String
+  stored_name       String                      @unique
+  mime              String
+  size              Int
+  uploaded_at       DateTime                    @default(now())
+
+  @@unique([application_id, requirement_id])
+  @@index([requirement_id])
 }
 
-/// Internal recruitment notes: never returned to candidates.
+enum ApplicationDocumentKind {
+  CV
+  SUPPORTING
+  REQUEST_RESPONSE
+}
+
+/// Owner-private assessment notes: never returned to candidates or Platform Admins.
 model ApplicationNote {
   id             Int         @id @default(autoincrement())
   application_id Int
@@ -685,15 +859,20 @@ model Offer {
 
 /// Candidate-visible timeline and notifications.
 model ApplicationEvent {
-  id             Int         @id @default(autoincrement())
+  id             Int                @id @default(autoincrement())
   application_id Int
-  application    Application @relation(fields: [application_id], references: [id], onDelete: Cascade)
+  application    Application        @relation(fields: [application_id], references: [id], onDelete: Cascade)
+  actor_id       Int?
+  actor          User?              @relation("ApplicationEventActor", fields: [actor_id], references: [id], onDelete: SetNull)
+  from_status    ApplicationStatus?
+  to_status      ApplicationStatus?
   kind           String
   message        String
   read_at        DateTime?
-  created_at     DateTime    @default(now())
+  created_at     DateTime           @default(now())
 
   @@index([application_id])
+  @@index([actor_id])
 }
 
 // ── Support, moderation, categories, settings (migration 9) ───────────────────

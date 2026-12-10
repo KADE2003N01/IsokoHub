@@ -22,6 +22,7 @@ export function sideDatabase(prefix) {
     return u.toString();
   })();
   let client = null;
+  let created = false;
 
   async function assertSide() {
     const [{ db }] = await client.$queryRawUnsafe("select current_database() as db");
@@ -35,9 +36,10 @@ export function sideDatabase(prefix) {
       return client;
     },
     async create() {
+      if (created) throw new Error(`refusing to recreate test database ${name}`);
       await client?.$disconnect();
-      await prisma.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
       await prisma.$executeRawUnsafe(`CREATE DATABASE "${name}"`);
+      created = true;
       client = new PrismaClient({ datasourceUrl: url, log: [] });
       await assertSide();
     },
@@ -81,8 +83,10 @@ export function sideDatabase(prefix) {
       return client.$queryRawUnsafe(sql);
     },
     async drop() {
+      if (!created) return;
       await client?.$disconnect();
-      await prisma.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`).catch(() => {});
+      await prisma.$executeRawUnsafe(`DROP DATABASE "${name}" WITH (FORCE)`);
+      created = false;
     },
   };
   return side;

@@ -3,18 +3,28 @@
 // assistant can assist but never decide; decisions are the owner's; an accepted offer moves
 // to the appointment workflow (PENDING_ONBOARDING) without touching the candidate's account.
 import { test, after } from "node:test";
+import fs from "node:fs/promises";
 import {
-  Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, ordinaryToken, randomIp, cleanup, mail,
+  Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, ordinaryToken, randomIp, cleanup, mail, trackCleanup, trackUser,
 } from "./harness.js";
+import { privatePath } from "../../src/middleware/privateUpload.js";
 
 const api = new Api();
 const vacancyIds = [];
-after(async () => {
-  await prisma.user.deleteMany({ where: { email: { startsWith: "platformtest+" } } });
-  await prisma.application.deleteMany({ where: { vacancy_id: { in: vacancyIds } } });
-  await prisma.vacancy.deleteMany({ where: { id: { in: vacancyIds } } });
-  await cleanup(api);
+trackCleanup(async (db) => {
+  if (!vacancyIds.length) return;
+  const docs = await db.applicationDocument.findMany({ where: { application: { vacancy_id: { in: vacancyIds } } }, select: { stored_name: true } });
+  for (const doc of docs) {
+    try {
+      await fs.unlink(privatePath(doc.stored_name));
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+    }
+  }
+  await db.application.deleteMany({ where: { vacancy_id: { in: vacancyIds } } });
+  await db.vacancy.deleteMany({ where: { id: { in: vacancyIds } } });
 });
+after(() => cleanup(api));
 
 test("careers, candidate portal and owner recruitment", async (t) => {
   await prepareDatabase();
@@ -32,9 +42,66 @@ test("careers, candidate portal and owner recruitment", async (t) => {
   const AT = ordinaryToken(alice);
   const BT = ordinaryToken(bob);
   const call = (m, p, token, body) => api.call(m, p, { token, body });
+  const applicationData = {
+    legalName: "Alice Applicant",
+    phone: "0788123456",
+    alternativePhone: "+250 788 111 222",
+    country: "Rwanda",
+    city: "Kigali",
+    employmentStatus: "EMPLOYED",
+    profileLinks: ["https://example.test/alice"],
+    educationLevel: "Bachelor's degree",
+    institution: "University of Rwanda",
+    fieldOfStudy: "Business",
+    graduationYear: 2022,
+    experienceYears: 2,
+    experienceSummary: "Two years supporting customers and resolving service issues.",
+    skills: ["Customer support", "Writing"],
+    softSkills: ["Communication", "Teamwork"],
+    availableFrom: "2030-01-01",
+    availableImmediately: false,
+    declaration: true,
+  };
+  let requiredRequirementId;
+  const applyForm = async (token, coverLetter, {
+    withCv = true,
+    withSupporting = true,
+    duplicateSupporting = false,
+    cvContent = "%PDF-1.4 valid CV",
+    details = applicationData,
+    optionalDocuments = [],
+  } = {}) => {
+    const fd = new FormData();
+    fd.append("coverLetter", coverLetter);
+    fd.append("applicationData", JSON.stringify(details));
+    if (withCv) fd.append("cv", new Blob([cvContent], { type: "application/pdf" }), "cv.pdf");
+    if (withSupporting) {
+      fd.append(`requirement_${requiredRequirementId}`, new Blob(["%PDF-1.4 references"], { type: "application/pdf" }), "references.pdf");
+    }
+    if (duplicateSupporting) {
+      fd.append(`requirement_${requiredRequirementId}`, new Blob(["%PDF-1.4 duplicate"], { type: "application/pdf" }), "duplicate-references.pdf");
+    }
+    for (const [category, content] of optionalDocuments) {
+      fd.append(`optional_${category}`, new Blob([content], { type: "application/pdf" }), `${category.toLowerCase()}.pdf`);
+    }
+    const res = await fetch(`${api.base}/careers/vacancies/${vid}/apply`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "x-forwarded-for": randomIp() },
+      body: fd,
+    });
+    return { status: res.status, data: await res.json().catch(() => null) };
+  };
+
+  const candidateEmail = mail("candidate-registration");
+  r = await call("POST", "/auth/register/candidate", null, { name: "Restricted Candidate", email: candidateEmail, password: "Candidate-Test-Pass-1", role: "PLATFORM_OWNER" });
+  const registeredCandidate = await prisma.user.findUnique({ where: { email: candidateEmail } });
+  if (registeredCandidate) trackUser(registeredCandidate);
+  await check(t, r.status === 201 && registeredCandidate?.role === "CANDIDATE", "candidate registration forces the restricted role", { response: r.data, role: registeredCandidate?.role });
+  await prisma.user.update({ where: { id: registeredCandidate.id }, data: { email_verified_at: new Date() } });
+  const CT = ordinaryToken({ ...registeredCandidate, email_verified_at: new Date() });
 
   // ── Vacancies (owner) ──
-  const vac = { title: "Customer Support Agent", summary: "Help IsokoHub customers with orders.", description: "You will answer customer questions, follow up orders and escalate disputes to the right team.", employmentType: "CONTRACTOR", location: "Kigali", responsibilityKeys: ["customer_support"] };
+  const vac = { title: "Customer Support Agent", summary: "Help IsokoHub customers with orders.", description: "You will answer customer questions, follow up orders and escalate disputes to the right team.", responsibilities: "Answer customer queries and escalate disputes.", preferredQualifications: "Experience with service tools.", experienceRequirements: "At least one year in customer service.", skills: ["Customer support", "Writing"], requiredDocuments: ["References"], allowImmediateAvailability: false, employmentType: "CONTRACTOR", location: "Kigali", responsibilityKeys: ["customer_support"] };
   let r = await call("POST", "/platform/recruitment/vacancies", RA, vac);
   await check(t, r.status === 403 && r.data?.code === "PLATFORM_OWNER_ONLY", "the assistant can't create vacancies", r.data);
   r = await call("POST", "/platform/recruitment/vacancies", O, vac);
@@ -45,8 +112,11 @@ test("careers, candidate portal and owner recruitment", async (t) => {
   await check(t, r.status === 404, "a draft isn't public", r.status);
   r = await call("POST", `/platform/recruitment/vacancies/${vid}/publish`, O);
   await check(t, r.status === 200, "published", r.data);
+  const publicVacancy = await call("GET", `/careers/vacancies/${vid}`);
+  requiredRequirementId = publicVacancy.data.vacancy.document_requirements[0]?.id;
+  await check(t, Number.isInteger(requiredRequirementId), "required vacancy documents have stable identifiers", publicVacancy.data.vacancy.document_requirements);
   r = await call("GET", "/careers/vacancies");
-  await check(t, r.status === 200 && JSON.stringify(r.data).includes(`"id":${vid}`) && !JSON.stringify(r.data).match(/created_by|responsibility_keys/), "listed publicly without internal fields", r.data);
+  await check(t, r.status === 200 && JSON.stringify(r.data).includes(`"id":${vid}`) && JSON.stringify(r.data).includes("required_documents") && !JSON.stringify(r.data).match(/created_by|responsibility_keys/), "listed with public application requirements but no internal fields", r.data);
   r = await call("POST", "/platform/recruitment/vacancies", O, { ...vac, title: "Invite-only role", visibility: "INVITE_ONLY" });
   const hidden = r.data.vacancy.id;
   vacancyIds.push(hidden);
@@ -61,17 +131,37 @@ test("careers, candidate portal and owner recruitment", async (t) => {
   await check(t, r.status === 403 && r.data?.code === "EMAIL_NOT_VERIFIED", "an unverified email can't apply", r.data);
   r = await call("POST", `/careers/vacancies/${vid}/apply`, AT, { coverLetter: "too short" });
   await check(t, r.status === 400, "a too-short cover letter → 400", r.status);
-  r = await call("POST", `/careers/vacancies/${vid}/apply`, AT, { coverLetter: "I would love to help IsokoHub customers every day." });
-  await check(t, r.status === 201 && r.data.application.status === "SUBMITTED", "alice applies (a customer account)", r.data);
+  r = await applyForm(AT, "I would love to help IsokoHub customers every day.", { withCv: false });
+  await check(t, r.status === 400 && /CV/i.test(r.data?.error), "an application without a CV is rejected", r.data);
+  r = await applyForm(AT, "I would love to help IsokoHub customers every day.", { withSupporting: false });
+  await check(t, r.status === 400 && /required document/i.test(r.data?.error), "vacancy-specific supporting documents are enforced", r.data);
+  r = await applyForm(AT, "I would love to help IsokoHub customers every day.", { duplicateSupporting: true });
+  await check(t, r.status === 400 && /exactly one/i.test(r.data?.error), "a requirement can't be satisfied by duplicate uploads", r.data);
+  r = await applyForm(AT, "I would love to help IsokoHub customers every day.", { details: { ...applicationData, employmentStatus: "NOT_A_STATUS" } });
+  await check(t, r.status === 400, "invalid employment status is rejected server-side", r.data);
+  r = await applyForm(AT, "I would love to help IsokoHub customers every day.", { cvContent: "not really a PDF" });
+  await check(t, r.status === 400, "a file whose content doesn't match its declared type is rejected", r.data);
+  r = await applyForm(AT, "I would love to help IsokoHub customers every day.", { optionalDocuments: [["PORTFOLIO", "%PDF-1.4 portfolio"]] });
+  await check(t, r.status === 201 && r.data.application.status === "SUBMITTED" && r.data.application.application_data.education.institution === "University of Rwanda" && r.data.application.application_data.accountIdentity.email === alice.email && r.data.application.application_data.legalName === "Alice Applicant" && r.data.application.application_data.country === "Rwanda" && r.data.application.documents.some((d) => d.kind === "CV") && r.data.application.documents.some((d) => d.requirement_label === "References") && r.data.application.documents.some((d) => d.category === "PORTFOLIO"), "alice submits structured identity and application data with matched and optional private documents", r.data);
   const appId = r.data.application.id;
-  r = await call("POST", `/careers/vacancies/${vid}/apply`, AT, { coverLetter: "I would love to help IsokoHub customers every day." });
+  r = await applyForm(AT, "I would love to help IsokoHub customers every day.");
   await check(t, r.status === 409, "applying twice → 409", r.status);
-  r = await call("POST", `/careers/vacancies/${vid}/apply`, BT, { coverLetter: "I have three years of customer service experience." });
+  r = await applyForm(BT, "I have three years of customer service experience.");
   const bobApp = r.data.application.id;
+  r = await applyForm(CT, "I have the right skills and experience to help customers.");
+  const candidateApp = r.data.application.id;
   {
     const a = await prisma.user.findUnique({ where: { id: alice.id } });
     await check(t, a.role === "CUSTOMER" && a.token_version === alice.token_version, "applying doesn't change the account");
   }
+  r = await call("GET", "/customer/orders", CT);
+  await check(t, r.status === 403, "candidate accounts can't use customer/order APIs", r.status);
+  r = await call("GET", "/business/mine", CT);
+  await check(t, r.status === 403, "candidate accounts can't use business-staff APIs", r.status);
+  r = await call("GET", "/vendor/profile", CT);
+  await check(t, r.status === 403, "candidate accounts can't use vendor APIs", r.status);
+  r = await call("GET", "/careers/me/applications", CT);
+  await check(t, r.status === 200 && r.data.applications.length === 1 && r.data.applications[0].id === candidateApp, "candidate account can use its own portal", r.data);
 
   // ── Candidate isolation ──
   r = await call("GET", `/careers/me/applications/${appId}`, BT);
@@ -91,8 +181,14 @@ test("careers, candidate portal and owner recruitment", async (t) => {
   r = await call("POST", `/platform/recruitment/applications/${appId}/requests`, RA, { message: "Please send a copy of your national ID." });
   await check(t, r.status === 200 && r.data.application.status === "INFO_REQUESTED", "assistant requests information", r.data?.application?.status);
   const reqId = r.data.application.requests.at(-1).id;
-  r = await call("POST", `/platform/recruitment/applications/${appId}/notes`, RA, { note: "INTERNAL: strong candidate, check references" });
-  await check(t, r.status === 200, "assistant adds an internal note", r.status);
+  r = await call("POST", `/platform/recruitment/applications/${appId}/notes`, RA, { note: "INTERNAL: this must be Owner-only" });
+  await check(t, r.status === 403 && r.data?.code === "PLATFORM_OWNER_ONLY", "a recruiter cannot create Owner-private assessment notes", r.data);
+  r = await call("POST", `/platform/recruitment/applications/${appId}/notes`, O, { note: "INTERNAL: strong candidate, check references" });
+  await check(t, r.status === 200 && r.data.application.notes.some((note) => note.body === "INTERNAL: strong candidate, check references"), "the Owner adds a private assessment note", r.data);
+  r = await call("GET", `/platform/recruitment/applications/${appId}`, RA);
+  await check(t, r.status === 200 && !Object.prototype.hasOwnProperty.call(r.data.application, "notes") && !JSON.stringify(r.data).includes("INTERNAL: strong candidate"), "an Admin with recruitment.view never receives Owner-private notes", r.data);
+  r = await call("GET", `/platform/recruitment/applications/${appId}`, O);
+  await check(t, r.status === 200 && r.data.application.notes.some((note) => note.body === "INTERNAL: strong candidate, check references") && r.data.application.application_data.profileLinks.includes("https://example.test/alice") && r.data.application.application_data.accountIdentity.displayName === alice.name, "the Owner sees private notes and the separate account/profile-link snapshots", r.data);
   for (const [path, body] of [["approve", { reason: "Good fit overall" }], ["reject", { reason: "Not a fit" }], ["offers", { title: "Agent", terms: "x".repeat(30), employmentType: "CONTRACTOR" }], ["onboarding", {}]]) {
     r = await call("POST", `/platform/recruitment/applications/${appId}/${path}`, RA, body);
     await check(t, r.status === 403 && r.data?.code === "PLATFORM_OWNER_ONLY", `the assistant can't ${path} (owner decision)`, r.data);
@@ -100,7 +196,7 @@ test("careers, candidate portal and owner recruitment", async (t) => {
 
   // ── Candidate answers with a private document ──
   r = await call("GET", `/careers/me/applications/${appId}`, AT);
-  await check(t, r.status === 200 && !JSON.stringify(r.data).includes("INTERNAL: strong candidate"), "internal notes never reach the candidate", r.status);
+  await check(t, r.status === 200 && !JSON.stringify(r.data).includes("INTERNAL: strong candidate"), "Owner-private notes never reach the candidate", r.status);
   await check(t, r.data.application.requests.some((q) => q.id === reqId), "the candidate sees the request");
   const upload = async (token, file, name, type) => {
     const fd = new FormData();
@@ -114,8 +210,9 @@ test("careers, candidate portal and owner recruitment", async (t) => {
   r = await upload(BT, "%PDF-1.4 test", "id.pdf", "application/pdf");
   await check(t, r.status === 404, "bob can't answer alice's request", r.status);
   r = await upload(AT, "%PDF-1.4 test document", "id.pdf", "application/pdf");
-  await check(t, r.status === 200 && r.data.application.documents.length === 1, "alice answers with a PDF", r.data);
-  const docId = r.data.application.documents[0].id;
+  await check(t, r.status === 200 && r.data.application.documents.length === 4, "alice answers with a PDF", r.data);
+  const responseDocument = r.data.application.documents.find((d) => d.request_id === reqId);
+  const docId = responseDocument.id;
   const raw = async (path, token) => {
     const res = await fetch(api.base + path, { headers: { ...(token && { authorization: `Bearer ${token}` }), "x-forwarded-for": randomIp() } });
     return { status: res.status, text: await res.text(), cache: res.headers.get("cache-control") };
@@ -156,6 +253,7 @@ test("careers, candidate portal and owner recruitment", async (t) => {
   r = await call("POST", `/careers/me/applications/${appId}/offers/${offerId}`, AT, { decision: "accept" });
   await check(t, r.status === 200 && r.data.application.status === "ACCEPTED", "alice accepts", r.data?.application?.status);
   r = await call("POST", `/platform/recruitment/applications/${appId}/onboarding`, O, { platformEmail: mail("rc-alice-staff"), reason: "Offer accepted" });
+  if (r.data?.admin?.id) trackUser({ id: r.data.admin.id, email: mail("rc-alice-staff") });
   await check(t, r.status === 201 && r.data.admin.status === "PENDING_ONBOARDING", "owner starts onboarding → PENDING_ONBOARDING admin", r.data);
   {
     const pa = await prisma.platformAdmin.findUnique({ where: { user_id: r.data.admin.id }, include: { responsibilities: true } });
@@ -170,4 +268,20 @@ test("careers, candidate portal and owner recruitment", async (t) => {
     const actions = new Set(rows.map((x) => x.action));
     await check(t, ["recruitment.application_submitted", "recruitment.shortlisted", "recruitment.approved", "recruitment.offer_issued"].every((a) => actions.has(a)), "every step is audited", [...actions]);
   }
+  {
+    const events = await prisma.applicationEvent.findMany({ where: { application_id: appId }, orderBy: { id: "asc" } });
+    const kinds = events.map((event) => event.kind);
+    await check(t, ["submitted", "under_review", "shortlisted", "information_requested", "information_sent", "interview", "approved", "offer", "offer_accepted", "onboarding"].every((kind) => kinds.includes(kind)), "the candidate timeline records each key recruitment transition", kinds);
+    await check(t, events.every((event) => event.actor_id && event.created_at), "timeline events record an actor and timestamp", events);
+    await check(t, events.filter((event) => event.to_status).every((event) => event.from_status || event.to_status === "SUBMITTED"), "status events preserve their transition states", events);
+    await check(t, !JSON.stringify(events).includes("INTERNAL: strong candidate"), "private notes are separate from candidate-visible events", events);
+  }
+  {
+    const bobProfile = await prisma.candidateProfile.findUnique({ where: { user_id: bob.id } });
+    const legacy = await prisma.application.create({ data: { vacancy_id: hidden, candidate_id: bobProfile.id, status: "SUBMITTED" } });
+    const legacyView = await call("GET", `/platform/recruitment/applications/${legacy.id}`, O);
+    await check(t, legacyView.status === 200 && legacyView.data.application.application_data === null, "legacy applications without snapshots remain valid and are not backfilled", legacyView.data);
+  }
+  r = await call("POST", `/careers/me/applications/${candidateApp}/withdraw`, CT);
+  await check(t, r.status === 200 && r.data.application.events.some((event) => event.kind === "withdrawn" && event.to_status === "WITHDRAWN"), "candidate withdrawal is recorded in the visible timeline", r.data);
 });

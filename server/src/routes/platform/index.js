@@ -15,6 +15,7 @@ import insightRoutes from "./insights.js";
 import marketplaceRoutes from "./marketplace.js";
 import supportRoutes from "./support.js";
 import recruitmentRoutes from "./recruitment.js";
+import collectionRoutes from "./collections.js";
 
 const router = Router();
 router.use((req, res, next) => {
@@ -30,5 +31,6 @@ router.use(insightRoutes);
 router.use(marketplaceRoutes);
 router.use(supportRoutes);
 router.use(recruitmentRoutes);
+router.use(collectionRoutes);
 
 export default router;

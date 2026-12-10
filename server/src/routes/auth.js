@@ -8,6 +8,7 @@ import { AppError } from "../utils/errors.js";
 import { normaliseEmail } from "../utils/validation.js";
 import * as auth from "../services/authService.js";
 import { googleAuthUrl, googleProfileFromCode } from "../services/googleOAuth.js";
+import { upload, fileUrl, validateImageFiles } from "../middleware/upload.js";
 
 const router = Router();
 
@@ -52,6 +53,7 @@ const failedLoginPerEmail = rateLimit({
 
 // ── Email + password ──────────────────────────────────────────────────────
 router.post("/register", signInLimit, handle((req) => auth.register(req.body), 201));
+router.post("/register/candidate", signInLimit, handle((req) => auth.registerCandidate(req.body), 201));
 router.post("/login", signInLimit, failedLoginPerEmail, handle((req) => auth.login(req.body, req)));
 
 router.post("/verify-email", codeLimit, handle((req) => auth.verifyEmail(req.body)));
@@ -67,6 +69,17 @@ router.post("/reset-password", codeLimit, handle((req) => auth.resetPassword(req
 router.get("/me", authenticate, handle((req) => auth.getAccount(req.user.id)));
 router.patch("/me", authenticate, handle((req) => auth.updateAccount(req.user.id, req.body)));
 router.post("/me/password", authenticate, handle((req) => auth.changePassword(req.user.id, req.body)));
+// Profile photo: a checked image (actual bytes must be JPG, PNG or WebP).
+router.post("/me/avatar", authenticate, upload.single("avatar"), handle(async (req) => {
+  if (!req.file) throw new AppError("Choose a photo (JPG, PNG or WebP, up to 4 MB).", 400, "VALIDATION");
+  await validateImageFiles([req.file]);
+  return auth.setAvatar(req.user.id, fileUrl(req.file));
+}));
+router.delete("/me/avatar", authenticate, handle((req) => auth.setAvatar(req.user.id, null)));
+// Changing the sign-in email: password + a code sent to the new address.
+router.post("/me/email", emailLimit, authenticate, handle((req) => auth.requestEmailChange(req.user.id, req.body)));
+router.post("/me/email/confirm", codeLimit, authenticate, handle((req) => auth.confirmEmailChange(req.user.id, req.body)));
+router.delete("/me/email", authenticate, handle((req) => auth.cancelEmailChange(req.user.id)));
 router.post("/logout-all", authenticate, handle((req) => auth.logoutEverywhere(req.user.id)));
 
 // ── Google ────────────────────────────────────────────────────────────────

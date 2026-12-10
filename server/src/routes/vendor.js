@@ -10,6 +10,7 @@ import { notify, orderEvent } from "../realtime.js";
 import * as settings from "../platform/settings.js";
 import * as audit from "../platform/audit.js";
 import * as staff from "../business/staff.js";
+import { businessCode } from "../utils/marketplace.js";
 
 const router = Router();
 router.use(authenticate, businessContext);
@@ -49,7 +50,8 @@ function profileData(body, { partial = false } = {}) {
 router.get("/profile", async (req, res, next) => {
   try {
     const vendor = req.business.vendor;
-    res.json({ vendor, business: { role: req.business.role, permissions: req.business.permissions } });
+    // business_code: permanent IsokoHub business ID (derived from the database id; not editable).
+    res.json({ vendor: vendor && { ...vendor, business_code: businessCode(vendor.id) }, business: { role: req.business.role, permissions: req.business.permissions } });
   } catch (err) {
     next(err);
   }
@@ -64,7 +66,7 @@ router.post("/profile", ownerOnly, async (req, res, next) => {
     }
     // New shops start PENDING (hidden, no orders) until IsokoHub approves them.
     const vendor = await prisma.vendor.create({ data: { user_id: req.user.id, ...profileData(req.body), approval_status: "PENDING", submitted_at: new Date() } });
-    res.status(201).json({ vendor });
+    res.status(201).json({ vendor: { ...vendor, business_code: businessCode(vendor.id) } });
   } catch (err) {
     next(err);
   }
@@ -111,7 +113,7 @@ router.put("/profile", allow("profile.manage"), async (req, res, next) => {
   try {
     currentVendor(req);
     const vendor = await prisma.vendor.update({ where: { id: currentVendor(req).id }, data: profileData(req.body, { partial: true }) });
-    res.json({ vendor });
+    res.json({ vendor: { ...vendor, business_code: businessCode(vendor.id) } });
   } catch (err) {
     next(err);
   }
@@ -125,7 +127,7 @@ router.post("/profile/images", allow("profile.manage"), upload.fields([{ name: "
     if (req.files?.logo?.[0]) data.image_url = fileUrl(req.files.logo[0]);
     if (!Object.keys(data).length) throw new AppError("Choose an image to upload", 400);
     const vendor = await prisma.vendor.update({ where: { id: currentVendor(req).id }, data });
-    res.json({ vendor });
+    res.json({ vendor: { ...vendor, business_code: businessCode(vendor.id) } });
   } catch (err) {
     next(err);
   }
@@ -135,7 +137,7 @@ router.patch("/status", allow("profile.manage"), async (req, res, next) => {
   try {
     const existing = currentVendor(req);
     const vendor = await prisma.vendor.update({ where: { id: existing.id }, data: { is_open: !existing.is_open } });
-    res.json({ vendor });
+    res.json({ vendor: { ...vendor, business_code: businessCode(vendor.id) } });
   } catch (err) {
     next(err);
   }
@@ -152,12 +154,28 @@ function menuData(body) {
     description: description ? String(description).replace(/[<>]/g, "").trim().slice(0, 300) : null,
     category: category ? String(category).replace(/[<>]/g, "").trim().slice(0, 30) : null,
     price,
+    // Product or service, as the business states it. Omitted = unchanged; "" = not stated.
+    ...(body.kind !== undefined && { kind: itemKind(body.kind) }),
   };
+}
+
+function itemKind(raw) {
+  if (raw === "" || raw === null || raw === "NONE") return null;
+  if (raw === "PRODUCT" || raw === "SERVICE") return raw;
+  throw new AppError("Listing type must be product, service or not stated", 400, "VALIDATION");
 }
 
 async function ownItem(req, vendor) {
   const item = await prisma.menuItem.findUnique({ where: { id: toInt(req.params.id) } });
   if (!item || item.vendor_id !== vendor.id || item.is_archived) throw new AppError("Menu item not found", 404);
+  return item;
+}
+
+/** A listing IsokoHub removed can't be edited or switched back on by the business. */
+function notRemoved(item) {
+  if (item.removed_at) {
+    throw new AppError(`IsokoHub removed this listing from the marketplace${item.removed_reason ? `: ${item.removed_reason}` : ""}. Contact IsokoHub support if you think this is a mistake.`, 409, "LISTING_REMOVED");
+  }
   return item;
 }
 
@@ -198,7 +216,7 @@ router.post("/menu", allow("menu.manage"), upload.single("image"), async (req, r
 router.put("/menu/:id", allow("menu.manage"), upload.single("image"), async (req, res, next) => {
   try {
     const vendor = currentVendor(req);
-    const existing = await ownItem(req, vendor);
+    const existing = notRemoved(await ownItem(req, vendor));
     const data = menuData(req.body);
     if (req.file) data.image_url = fileUrl(req.file);
     else if (req.body.remove_image === "1") data.image_url = null;
@@ -212,7 +230,7 @@ router.put("/menu/:id", allow("menu.manage"), upload.single("image"), async (req
 router.patch("/menu/:id/availability", allow("menu.manage", "orders.manage"), async (req, res, next) => {
   try {
     const vendor = currentVendor(req);
-    const existing = await ownItem(req, vendor);
+    const existing = notRemoved(await ownItem(req, vendor));
     const item = await prisma.menuItem.update({ where: { id: existing.id }, data: { is_available: !existing.is_available } });
     res.json({ item });
   } catch (err) {

@@ -6,6 +6,7 @@ import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import authRoutes from "./routes/auth.js";
 import catalogRoutes from "./routes/catalog.js";
+import productRoutes from "./routes/products.js";
 import customerRoutes from "./routes/customer.js";
 import vendorRoutes from "./routes/vendor.js";
 import platformRoutes from "./routes/platform/index.js";
@@ -67,6 +68,7 @@ app.use("/api/v1", apiLimiter, careersRoutes);
 app.use("/api/v1", apiLimiter, supportRoutes);
 app.use("/api/v1", apiLimiter, businessRoutes);
 app.use("/api/v1", apiLimiter, catalogRoutes);
+app.use("/api/v1", apiLimiter, productRoutes);
 // Customer routes only see their own prefixes, so unknown paths 404 instead of 403.
 app.use("/api/v1", apiLimiter, (req, res, next) => (/^\/(orders|favorites|promos)(\/|$)/.test(req.path) ? customerRoutes(req, res, next) : next()));
 

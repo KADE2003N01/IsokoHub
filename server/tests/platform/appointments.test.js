@@ -3,14 +3,11 @@
 // revocation during onboarding. No session is ever issued before activation.
 import { test, after } from "node:test";
 import {
-  Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, fresh, remember, cleanup, mail,
+  Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, fresh, remember, cleanup, mail, trackUser,
 } from "./harness.js";
 
 const api = new Api();
-after(async () => {
-  await prisma.user.deleteMany({ where: { email: { startsWith: "platformtest+" } } });
-  await cleanup(api);
-});
+after(() => cleanup(api));
 const NEW_PW = "Onboarding-Pass-2026";
 const tokenFrom = (out, email) => {
   // The dev email console prints the onboarding link for this address (nothing is sent).
@@ -28,7 +25,7 @@ test("direct appointment → onboarding → activation", async (t) => {
   const otherSession = await signIn(api, other, await enrolDirectly(other));
   const person = await makeUser("ap-person");
   const platformEmail = mail("ap-staff");
-  const body = { source: "DIRECT", from: String(person.id), platformEmail, responsibilities: ["customer_support"], employmentType: "CONTRACTOR", title: "Support agent", reason: "Hiring a support agent" };
+  const body = { source: "DIRECT", from: String(person.id), platformEmail, responsibilities: ["customer_support"], permissions: ["orders.view"], employmentType: "CONTRACTOR", title: "Support agent", reason: "Hiring a support agent" };
 
   let r = await api.call("POST", "/platform/admins/appointments", { token: otherSession, body });
   await check(t, r.status === 403 && r.data?.code === "PLATFORM_OWNER_ONLY", "an admin can't appoint", r.data);
@@ -38,12 +35,17 @@ test("direct appointment → onboarding → activation", async (t) => {
   await check(t, r.status === 400, "owner-only powers can't be granted", r.data);
   r = await api.call("POST", "/platform/admins/appointments", { token: ownerSession, body: { ...body, platformEmail: person.email } });
   await check(t, r.status === 409, "the platform email must differ from every existing account", r.data);
+  r = await api.call("POST", "/platform/admins/appointments", { token: ownerSession, body: { ...body, platformEmail: "not-an-email" } });
+  await check(t, r.status === 400, "an invalid platform email is refused", r.data);
+  r = await api.call("POST", "/platform/admins/appointments", { token: ownerSession, body: { ...body, from: other.email, platformEmail: mail("ap-existing-admin") } });
+  await check(t, r.status === 400, "an existing platform administrator cannot be appointed as a marketplace user", r.data);
   r = await api.call("POST", "/platform/admins/appointments", { token: ownerSession, body });
-  await check(t, r.status === 201 && r.data.admin?.status === "PENDING_ONBOARDING" && !JSON.stringify(r.data).includes("token="), "owner appoints → PENDING_ONBOARDING; the link is never in the API response", r.data);
+  await check(t, r.status === 201 && r.data.admin?.status === "PENDING_ONBOARDING" && r.data.admin?.grants.includes("orders.view") && r.data.invitation?.emailStatus === "NOT_SENT" && !JSON.stringify(r.data).includes("token="), "owner appoints with individual grants; console mode is marked not sent, and the link is never in the API response", r.data);
   const staffId = r.data.admin.id;
   const A = `/platform/admins/${staffId}`;
   {
     const staff = await prisma.user.findUnique({ where: { id: staffId }, include: { platform_admin: true, staff_records: true } });
+    if (staff) trackUser(staff);
     const p = await prisma.user.findUnique({ where: { id: person.id } });
     await check(t, staff.email === platformEmail && staff.password_hash === null && staff.platform_admin.linked_user_id === person.id && staff.staff_records[0]?.employment_type === "CONTRACTOR", "a separate platform account, linked, with a staff record", { email: staff.email, link: staff.platform_admin.linked_user_id, rec: staff.staff_records });
     await check(t, p.role === "CUSTOMER" && p.token_version === person.token_version, "the marketplace account is untouched");
@@ -52,10 +54,15 @@ test("direct appointment → onboarding → activation", async (t) => {
   await check(t, r.status === 409, "one live appointment per marketplace account", r.data);
 
   // Before onboarding: no way in.
+  const firstToken = tokenFrom(api.output, platformEmail);
+  r = await api.call("POST", `${A}/invitation/resend`, { token: ownerSession, body: { reason: "Test invitation resend" } });
+  const token = tokenFrom(api.output, platformEmail);
+  await check(t, r.status === 200 && r.data.invitation?.emailStatus === "NOT_SENT" && token && token !== firstToken, "resending creates a fresh link and truthfully reports that dev console mode did not send email", r.data);
+  r = await api.call("POST", "/platform/onboarding/inspect", { body: { token: firstToken } });
+  await check(t, r.status === 400, "resending invalidates the previous link", r.data);
+  remember(token);
   r = await api.call("POST", `${A}/activate`, { token: ownerSession, body: { reason: "Too early" } });
   await check(t, r.status === 409 && /invitation not accepted/.test(r.data?.error), "activation before onboarding → refused, listing what's missing", r.data);
-  const token = tokenFrom(api.output, platformEmail);
-  remember(token);
   await check(t, !!token, "the onboarding link went to the platform email (dev console)");
   r = await api.call("POST", "/platform/onboarding/inspect", { body: { token: "nope" } });
   await check(t, r.status === 400 && r.data?.code === "INVITATION_INVALID", "a wrong link → refused", r.data);
@@ -67,6 +74,8 @@ test("direct appointment → onboarding → activation", async (t) => {
   await check(t, r.status === 200, "password set through the link", r.data);
   r = await api.call("POST", "/platform/onboarding/accept", { body: { token, password: NEW_PW } });
   await check(t, r.status === 400, "the link works once", r.status);
+  r = await api.call("POST", `${A}/invitation/resend`, { token: ownerSession, body: { reason: "Already accepted" } });
+  await check(t, r.status === 409, "an accepted invitation cannot be resent", r.data);
 
   // Sign-in during onboarding: 2FA setup, recovery codes, acknowledgement, never a session.
   r = await api.call("POST", "/platform/auth/login", { body: { email: platformEmail, password: NEW_PW } });
@@ -87,14 +96,14 @@ test("direct appointment → onboarding → activation", async (t) => {
   const v = await api.call("POST", "/platform/auth/2fa/verify", { body: { ticket: r.data?.ticket, code: await fresh(staffId, key) } });
   await check(t, v.status === 403 && v.data?.code === "PLATFORM_AWAITING_ACTIVATION" && !v.data.token, "a correct code before activation → PLATFORM_AWAITING_ACTIVATION, no session", v.data);
   r = await api.call("GET", "/platform/admins/invitations", { token: ownerSession });
-  await check(t, r.status === 200 && JSON.stringify(r.data).includes(String(staffId)), "the owner sees the appointment in the onboarding list", r.status);
+  await check(t, r.status === 200 && JSON.stringify(r.data).includes(String(staffId)) && r.data.invitations?.some((i) => i.adminId === staffId && i.status === "ACCEPTED" && i.emailStatus === "NOT_SENT"), "owner sees the pending onboarding list plus accepted invitation and email statuses", r.data);
 
   // Activation.
   r = await api.call("POST", `${A}/activate`, { token: ownerSession, body: { reason: "Onboarding verified" } });
   await check(t, r.status === 200 && r.data.admin.status === "ACTIVE", "owner activates → ACTIVE", r.data?.admin?.status);
   const staffSession = await signIn(api, { id: staffId, email: platformEmail }, key, NEW_PW);
   r = await api.call("GET", "/platform/auth/me", { token: staffSession });
-  await check(t, r.status === 200 && r.data.permissions.includes("support.manage") && !r.data.permissions.includes("customers.suspend"), "the new admin signs in with exactly the responsibility's permissions", r.data?.permissions);
+  await check(t, r.status === 200 && r.data.permissions.includes("support.manage") && r.data.permissions.includes("orders.view") && !r.data.permissions.includes("customers.suspend"), "the new admin signs in with responsibility and individually assigned permissions only", r.data?.permissions);
   r = await api.call("POST", `${A}/activate`, { token: ownerSession, body: { reason: "Twice" } });
   await check(t, r.status === 409, "activating twice → 409", r.status);
 
@@ -116,6 +125,7 @@ test("direct appointment → onboarding → activation", async (t) => {
   const person2 = await makeUser("ap-person-2");
   r = await api.call("POST", "/platform/admins/appointments", { token: ownerSession, body: { ...body, from: person2.email, platformEmail: mail("ap-staff-3") } });
   const pendingId = r.data?.admin?.id;
+  if (pendingId) trackUser({ id: pendingId, email: mail("ap-staff-3") });
   const token2 = tokenFrom(api.output, mail("ap-staff-3"));
   r = await api.call("POST", `/platform/admins/${pendingId}/revoke`, { token: ownerSession, body: { reason: "Offer withdrawn" } });
   await check(t, r.status === 200 && r.data.admin.status === "REVOKED", "an onboarding appointment can be revoked", r.data?.admin?.status);
@@ -124,5 +134,18 @@ test("direct appointment → onboarding → activation", async (t) => {
   r = await api.call("POST", `/platform/admins/${pendingId}/restore`, { token: ownerSession, body: { reason: "Changed my mind" } });
   await check(t, r.status === 409, "revoked can't be reinstated", r.status);
   r = await api.call("POST", "/platform/admins/appointments", { token: ownerSession, body: { ...body, from: person2.email, platformEmail: mail("ap-staff-4") } });
+  if (r.data?.admin?.id) trackUser({ id: r.data.admin.id, email: mail("ap-staff-4") });
   await check(t, r.status === 201, "after a revocation the person can be appointed again (new account)", r.status);
+
+  const person3 = await makeUser("ap-person-expired");
+  const expiredEmail = mail("ap-staff-expired");
+  r = await api.call("POST", "/platform/admins/appointments", { token: ownerSession, body: { ...body, from: person3.email, platformEmail: expiredEmail } });
+  const expiredAdminId = r.data?.admin?.id;
+  if (expiredAdminId) trackUser({ id: expiredAdminId, email: expiredEmail });
+  const expiredToken = tokenFrom(api.output, expiredEmail);
+  await prisma.platformInvitation.updateMany({ where: { admin_user_id: expiredAdminId }, data: { expires_at: new Date(Date.now() - 1000) } });
+  r = await api.call("POST", "/platform/onboarding/inspect", { body: { token: expiredToken } });
+  await check(t, r.status === 400, "an expired invitation link is refused", r.data);
+  r = await api.call("GET", "/platform/admins/invitations", { token: ownerSession });
+  await check(t, r.status === 200 && r.data.invitations?.some((i) => i.adminId === expiredAdminId && i.status === "EXPIRED"), "the Owner sees expired invitation status", r.data);
 });

@@ -1,17 +1,18 @@
 /**
  * Shared harness for the Admin Portal security tests (node:test + the real API).
  *
- *   PLATFORM_TEST_DATABASE_URL=<isolated test database URL> npm run test:platform
+ *   PLATFORM_TEST_DATABASE_URL=<direct isolated test database URL> npm run test:platform
  *
- * SAFETY: everything runs ONLY against PLATFORM_TEST_DATABASE_URL (e.g. a Neon test branch).
+ * SAFETY: everything runs ONLY against a direct PLATFORM_TEST_DATABASE_URL (e.g. a verified Neon test branch).
  * Importing this file refuses to continue if that host is the DATABASE_URL / DIRECT_URL host
- * in server/.env (the shared database). It never reads PLATFORM_SECRET_KEY or
+ * in server/.env (the shared database). URL checks do not prove Neon branch identity; verify that separately.
+ * It never reads PLATFORM_SECRET_KEY or
  * PLATFORM_JWT_SECRET from .env: each test file gets random keys of its own.
  *
  * It starts the API on a spare port (emails printed, nothing sent; TRUST_PROXY=1 so each
- * request can come from its own X-Forwarded-For address), creates throwaway accounts
- * (platformtest+...@example.test) and deletes them at the end. Audit rows are kept (the log
- * is append-only); their actor_id becomes empty when a test account is deleted.
+ * request can come from its own X-Forwarded-For address), creates run-scoped throwaway accounts
+ * (platformtest+<run-id>-...@example.test) and removes only explicitly tracked records. Audit
+ * rows are kept (the log is append-only); their actor_id becomes empty when a test account is deleted.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -20,30 +21,30 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
+import { createRunScope } from "./runScope.js";
+import { validateTestDatabaseUrl } from "./testDatabaseConfig.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const SERVER_DIR = path.join(here, "../..");
 
 // ── Isolation guard (before anything touches a database) ──
-export const TEST_URL = process.env.PLATFORM_TEST_DATABASE_URL;
-if (!TEST_URL) {
-  console.error("✗ Set PLATFORM_TEST_DATABASE_URL to an isolated test database (e.g. a Neon branch). Refusing to run.");
-  process.exit(1);
-}
 const envFile = path.join(SERVER_DIR, ".env");
 const shared = fs.existsSync(envFile) ? dotenv.parse(fs.readFileSync(envFile)) : {};
-export const hostOf = (u) => {
-  try {
-    return new URL(u).hostname.replace("-pooler", "");
-  } catch {
-    return "";
-  }
-};
-export const testHost = hostOf(TEST_URL);
-if (!testHost || testHost === hostOf(shared.DATABASE_URL) || testHost === hostOf(shared.DIRECT_URL)) {
-  console.error(`✗ PLATFORM_TEST_DATABASE_URL points at the shared database (${testHost}). Refusing to run.`);
+
+export const TEST_URL = process.env.PLATFORM_TEST_DATABASE_URL || shared.PLATFORM_TEST_DATABASE_URL;
+const testDatabaseName = process.env.PLATFORM_TEST_DATABASE_NAME || "IsokoHub";
+let testDatabase;
+try {
+  testDatabase = validateTestDatabaseUrl({
+    testUrl: TEST_URL,
+    normalUrls: [shared.DATABASE_URL, shared.DIRECT_URL],
+    databaseName: testDatabaseName,
+  });
+} catch (error) {
+  console.error(`✗ ${error.message} Refusing to run.`);
   process.exit(1);
 }
+export const testHost = testDatabase.host;
 // This process and every API it starts use only the test database and throwaway keys.
 Object.assign(process.env, {
   ...shared,
@@ -163,32 +164,38 @@ export const throwaway = (key) => totp.codeAt(secretOf(key), totp.currentStep())
 
 // ── Throwaway accounts ──
 export const PW = "Platform-Test-Pass-1";
-const RUN = `${Date.now().toString(36)}${crypto.randomBytes(2).toString("hex")}`;
-export const mail = (n) => `platformtest+${RUN}-${n}@example.test`;
-const created = [];
+const runScope = createRunScope();
+export const TEST_RUN_ID = runScope.runId;
+export const mail = (n) => `platformtest+${TEST_RUN_ID}-${n}@example.test`;
+export const trackUser = (user) => runScope.trackUser(user);
+export const trackCleanup = (task) => runScope.trackCleanup(task);
 let hashCache;
 
-/** Removes leftovers of a crashed run; refuses to continue next to a real platform owner. */
+/** Refuses to run beside a pre-existing Owner; it never sweeps records from another run. */
 export async function prepareDatabase() {
   const [{ db }] = await prisma.$queryRawUnsafe("select current_database() as db");
-  await prisma.user.deleteMany({ where: { email: { startsWith: "platformtest+" } } });
   const otherOwner = await prisma.user.findFirst({ where: { role: "PLATFORM_OWNER" } });
-  if (otherOwner) throw new Error("The test database already has a platform owner that isn't a test account. Refusing to continue.");
-  return { host: testHost, db };
+  if (otherOwner) throw new Error("The test database already has a platform owner. Refusing to continue.");
+  return { host: testHost, db, runId: TEST_RUN_ID };
+}
+
+/** Read-only target check for migration tests that make all changes in owned side databases. */
+export async function prepareMigrationDatabase() {
+  const [{ db }] = await prisma.$queryRawUnsafe("select current_database() as db");
+  return { host: testHost, db, runId: TEST_RUN_ID };
 }
 
 export async function makeUser(n, data = {}) {
   hashCache ||= await bcrypt.hash(PW, 12);
   const u = await prisma.user.create({ data: { name: `Test ${n}`, email: mail(n), password_hash: hashCache, email_verified_at: new Date(), role: "CUSTOMER", ...data } });
-  created.push(u.id);
-  return u;
+  return trackUser(u);
 }
 export async function makeAdmin(n, { permissions = ["customers.view", "orders.view"], status = "ACTIVE", ...data } = {}) {
   const u = await makeUser(n, { role: "PLATFORM_ADMIN", ...data });
   await prisma.platformAdmin.create({ data: { user_id: u.id, permissions, status } });
   return u;
 }
-export const createdIds = () => [...created];
+export const createdIds = () => runScope.createdUserIds();
 
 /** Turns 2FA on directly in the database (the secret encrypted with this run's key). Returns the base32 key. */
 export async function enrolDirectly(user) {
@@ -216,8 +223,21 @@ export function platformToken(payload, { secret = process.env.PLATFORM_JWT_SECRE
 export const expiredTicket = (u, step) => platformToken({ typ: "platform_mfa", id: u.id, tv: u.token_version, step, exp: Math.floor(Date.now() / 1000) - 60 });
 
 export async function cleanup(api) {
-  if (created.length) await prisma.user.deleteMany({ where: { id: { in: created } } });
-  await prisma.user.deleteMany({ where: { email: { startsWith: "platformtest+" } } });
-  await api?.stop();
-  await prisma.$disconnect();
+  let failure;
+  try {
+    await runScope.cleanup(prisma);
+  } catch (error) {
+    failure = error;
+  }
+  try {
+    await api?.stop();
+  } catch (error) {
+    failure ||= error;
+  }
+  try {
+    await prisma.$disconnect();
+  } catch (error) {
+    failure ||= error;
+  }
+  if (failure) throw failure;
 }

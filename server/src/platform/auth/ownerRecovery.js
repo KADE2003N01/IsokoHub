@@ -35,6 +35,7 @@ export async function findOwner(email, { passwordLost = false } = {}) {
 export async function recoverOwner({ email, operator, reason, host, newPassword = null }) {
   const owner = await findOwner(email, { passwordLost: !!newPassword });
   const passwordHash = newPassword ? await bcrypt.hash(checkNewPassword(newPassword), 12) : null;
+  // Keep the recovery atomic while allowing for Neon connection and query latency.
   const result = await prisma.$transaction(async (tx) => {
     const [locked] = await tx.$queryRaw`SELECT id, email, role FROM "User" WHERE id = ${owner.id} FOR UPDATE`;
     if (!locked || locked.role !== "PLATFORM_OWNER" || locked.email !== owner.email) {
@@ -64,7 +65,7 @@ export async function recoverOwner({ email, operator, reason, host, newPassword 
       },
     });
     return r;
-  });
+  }, { maxWait: 10_000, timeout: 30_000 });
   // A distributed password attack must not keep the owner out after recovery.
   await loginLimits.clearEmail(owner.email).catch(() => {});
   return result;

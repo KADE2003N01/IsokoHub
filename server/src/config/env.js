@@ -41,11 +41,25 @@ function portNumber(name, fallback) {
 // CLIENT_URL may list several frontend addresses separated by commas, e.g.
 // "https://isokohub.onrender.com,http://localhost:5173". All of them may call the API (CORS);
 // the FIRST one is used to build links in emails and the page Google returns to.
-const clientUrls = optional("CLIENT_URL", "http://localhost:5173")
+const rawClientUrls = optional("CLIENT_URL", "http://localhost:5173")
   .split(",")
-  .map((url) => url.trim().replace(/\/$/, ""))
+  .map((url) => url.trim())
   .filter(Boolean);
-const clientUrl = clientUrls[0];
+const clientUrls = [];
+for (const rawUrl of rawClientUrls) {
+  try {
+    const url = new URL(rawUrl);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash || !["", "/"].includes(url.pathname)) {
+      problems.push("CLIENT_URL entries must be plain HTTP(S) origins without credentials, paths, query strings or fragments");
+      continue;
+    }
+    clientUrls.push(url.origin);
+  } catch {
+    problems.push("CLIENT_URL must contain valid HTTP(S) frontend origins");
+  }
+}
+if (!clientUrls.length) problems.push("CLIENT_URL must include at least one valid frontend origin");
+const clientUrl = clientUrls[0] || "http://localhost:5173";
 
 export const config = {
   isProduction,
@@ -109,6 +123,12 @@ if (Boolean(brevo.apiKey) !== Boolean(brevo.senderEmail)) {
 }
 if (isProduction && !config.brevo.enabled) {
   problems.push("BREVO_API_KEY and BREVO_SENDER_EMAIL are required in production (emails cannot be sent otherwise)");
+}
+if (isProduction && clientUrls.some((url) => !url.startsWith("https://"))) {
+  problems.push("Every CLIENT_URL origin must use HTTPS in production");
+}
+if (brevo.senderEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(brevo.senderEmail)) {
+  problems.push("BREVO_SENDER_EMAIL must be a valid email address");
 }
 
 // Google sign-in is optional: the button is hidden unless both values are set.

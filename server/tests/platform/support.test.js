@@ -2,7 +2,7 @@
 // support permissions reply, add internal notes (never shown to the requester), assign,
 // escalate, resolve, close and reopen; every staff action is audited.
 import { test, after } from "node:test";
-import { Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, ordinaryToken, cleanup } from "./harness.js";
+import { Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, ordinaryToken, cleanup, trackCleanup } from "./harness.js";
 
 const api = new Api();
 after(() => cleanup(api));
@@ -32,6 +32,7 @@ test("support cases", async (t) => {
   r = await call("POST", "/support/cases", CT, { category: "order_problem", subject: "Cold food", message: "My order arrived cold and late today." });
   await check(t, r.status === 201 && /^CS-[0-9A-F]{8}$/.test(r.data.case?.reference || ""), "the customer opens a case with a reference", r.data);
   const id = r.data.case.id;
+  trackCleanup((db) => db.supportCase.deleteMany({ where: { id } }));
   r = await call("GET", `/support/cases/${id}`, ordinaryToken(other));
   await check(t, r.status === 404, "another customer can't see it", r.status);
   r = await call("GET", "/support/cases", ordinaryToken(other));
@@ -80,5 +81,4 @@ test("support cases", async (t) => {
     const actions = new Set((await prisma.auditLog.findMany({ where: { target_type: "SupportCase", target_id: String(id) } })).map((a) => a.action));
     await check(t, ["support.replied", "support.assigned", "support.escalated", "support.resolved", "support.closed", "support.reopened"].every((a) => actions.has(a)), "staff actions are audited", [...actions]);
   }
-  await prisma.supportCase.deleteMany({ where: { id } });
 });

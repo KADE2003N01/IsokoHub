@@ -12,6 +12,7 @@ import readline from "node:readline";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import "dotenv/config";
+import { maskReadlineInput } from "../platform/hidden-input.js";
 import { COMMANDS, parseArgs, READ, run } from "./cli.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -52,14 +53,10 @@ function question(q, { hidden = false } = {}) {
   return new Promise((resolve) => {
     const output = opts.json ? process.stderr : process.stdout;
     const rl = readline.createInterface({ input: process.stdin, output, terminal: true });
-    if (hidden) {
-      rl._writeToOutput = (s) => {
-        if (s.includes(q)) output.write(q);
-      };
-    }
+    const restore = hidden ? maskReadlineInput(rl, q, output) : null;
     rl.question(q, (answer) => {
       rl.close();
-      if (hidden) output.write("\n");
+      restore?.();
       resolve(answer);
     });
   });

@@ -80,8 +80,62 @@ const SELECT = {
   _count: { select: { recovery_codes: { where: { used_at: null } }, webauthn_credentials: { where: { revoked_at: null } } } },
 };
 
-async function view(u) {
+export function invitationState(invitation, now = new Date()) {
+  if (!invitation) return "NONE";
+  if (invitation.accepted_at) return "ACCEPTED";
+  if (invitation.revoked_at) return "REVOKED";
+  if (invitation.expires_at <= now) return "EXPIRED";
+  return "PENDING";
+}
+
+function invitationSummary(invitation) {
+  if (!invitation) return null;
+  return {
+    id: invitation.id,
+    status: invitationState(invitation),
+    emailStatus: invitation.email_status,
+    createdAt: invitation.created_at,
+    expiresAt: invitation.expires_at,
+    acceptedAt: invitation.accepted_at,
+    revokedAt: invitation.revoked_at,
+    lastEmailAttemptAt: invitation.email_last_attempt_at,
+    emailAcceptedAt: invitation.email_accepted_at,
+    providerMessageId: invitation.provider_message_id,
+    emailErrorCode: invitation.email_error_code,
+  };
+}
+
+async function latestInvitations(userIds) {
+  if (!userIds.length) return new Map();
+  const rows = await prisma.platformInvitation.findMany({
+    where: { admin_user_id: { in: userIds } },
+    orderBy: [{ created_at: "desc" }, { id: "desc" }],
+    select: {
+      id: true, admin_user_id: true, email_status: true, created_at: true, expires_at: true,
+      accepted_at: true, revoked_at: true, email_last_attempt_at: true, email_accepted_at: true,
+      provider_message_id: true, email_error_code: true,
+    },
+  });
+  const latest = new Map();
+  for (const row of rows) if (!latest.has(row.admin_user_id)) latest.set(row.admin_user_id, invitationSummary(row));
+  return latest;
+}
+
+async function view(u, invitation = undefined) {
   const a = u.platform_admin;
+  if (invitation === undefined) {
+    const [latest] = await prisma.platformInvitation.findMany({
+      where: { admin_user_id: u.id },
+      orderBy: [{ created_at: "desc" }, { id: "desc" }],
+      take: 1,
+      select: {
+        id: true, email_status: true, created_at: true, expires_at: true, accepted_at: true,
+        revoked_at: true, email_last_attempt_at: true, email_accepted_at: true,
+        provider_message_id: true, email_error_code: true,
+      },
+    });
+    invitation = invitationSummary(latest);
+  }
   return {
     id: u.id,
     name: u.name,
@@ -107,6 +161,7 @@ async function view(u) {
       activatedBy: a.activated_by,
       readyForActivation: a.status === "PENDING_ONBOARDING" && !!a.invitation_accepted_at && !!u.totp_enabled_at && !!a.recovery_codes_acknowledged_at,
     },
+    invitation,
     employment: u.staff_records[0] ? { type: u.staff_records[0].employment_type, title: u.staff_records[0].title, startDate: u.staff_records[0].start_date, endDate: u.staff_records[0].end_date, status: u.staff_records[0].status } : null,
     security: {
       twoFactorEnabled: !!u.totp_enabled_at,
@@ -141,8 +196,9 @@ export async function list(actor, query = {}) {
     prisma.user.findMany({ where, select: SELECT, orderBy: { id: "asc" }, take: p.take, skip: p.skip }),
     prisma.user.count({ where }),
   ]);
+  const invitations = await latestInvitations(rows.map((u) => u.id));
   return {
-    admins: await Promise.all(rows.map(view)),
+    admins: await Promise.all(rows.map((u) => view(u, invitations.get(u.id) || null))),
     total,
     page: p.page,
     pageSize: p.pageSize,
@@ -363,8 +419,8 @@ async function createInvitation(tx, actor, adminUser) {
   const token = crypto.randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + INVITATION_HOURS * 3600_000);
   await tx.platformInvitation.updateMany({ where: { admin_user_id: adminUser.id, accepted_at: null, revoked_at: null }, data: { revoked_at: new Date() } });
-  await tx.platformInvitation.create({ data: { email: adminUser.email, admin_user_id: adminUser.id, token_hash: tokenHash(token), invited_by_id: auditActor(actor).id ?? adminUser.appointed_by_id, expires_at: expiresAt } });
-  return { token, expiresAt };
+  const invitation = await tx.platformInvitation.create({ data: { email: adminUser.email, admin_user_id: adminUser.id, token_hash: tokenHash(token), invited_by_id: auditActor(actor).id ?? adminUser.appointed_by_id, expires_at: expiresAt } });
+  return { id: invitation.id, token, expiresAt };
 }
 
 async function sendInvitation(adminUser, token, expiresAt) {
@@ -374,13 +430,38 @@ async function sendInvitation(adminUser, token, expiresAt) {
     heading: "Finish setting up your administrator account",
     lines: [
       "The IsokoHub platform owner appointed you as a platform administrator.",
-      "Open the link below to set your password and set up two-factor sign-in. Your access starts only after the owner confirms your onboarding.",
+      "Opening this single-use link verifies that you control this email address. You can then create your password and set up two-factor sign-in. Your access starts only after the owner confirms your onboarding.",
       `The link works once and expires on ${expiresAt.toUTCString()}.`,
     ],
     link: email.appUrl(`/admin/onboarding?token=${encodeURIComponent(token)}`),
     linkLabel: "Start onboarding",
     footnote: "If you didn't expect this, ignore this email; nothing happens unless the link is used.",
   });
+}
+
+async function deliverInvitation(adminUser, invitation) {
+  const attemptedAt = new Date();
+  await prisma.platformInvitation.update({
+    where: { id: invitation.id },
+    data: { email_status: "SENDING", email_last_attempt_at: attemptedAt, email_error_code: null },
+  });
+  const delivery = await sendInvitation(adminUser, invitation.token, invitation.expiresAt);
+  const emailStatus = delivery.via === "brevo"
+    ? "ACCEPTED_BY_PROVIDER"
+    : delivery.via === "console"
+      ? "NOT_SENT"
+      : "FAILED";
+  const errorCode = delivery.errorCode || (emailStatus === "NOT_SENT" ? "DEV_CONSOLE_ONLY" : null);
+  await prisma.platformInvitation.update({
+    where: { id: invitation.id },
+    data: {
+      email_status: emailStatus,
+      email_accepted_at: emailStatus === "ACCEPTED_BY_PROVIDER" ? new Date() : null,
+      provider_message_id: delivery.providerMessageId || null,
+      email_error_code: errorCode,
+    },
+  });
+  return { emailStatus, providerMessageId: delivery.providerMessageId || null, errorCode };
 }
 
 /** Can this marketplace account be linked to a new administrator appointment? */
@@ -415,6 +496,7 @@ export async function appoint(actor, input = {}, req = null, { revealInvitationT
   const grants = grantsFrom(input.permissions);
   if (Array.isArray(input.permissions) && input.permissions.some((p) => OWNER_ONLY.includes(p))) throw INVALID("Owner-only powers can't be given to an administrator.");
 
+  // Keep the multi-row appointment atomic while allowing for remote database latency.
   const created = await prisma.$transaction(async (tx) => {
     if (await tx.user.findUnique({ where: { email: platformEmail }, select: { id: true } })) {
       throw CONFLICT("That platform email is already used by an IsokoHub account. Use a separate address for the platform account.");
@@ -472,7 +554,16 @@ export async function appoint(actor, input = {}, req = null, { revealInvitationT
     await tx.staffRecord.create({ data: { user_id: user.id, employment_type: employmentType, title, start_date: input.startDate ? new Date(input.startDate) : null } });
     if (application) {
       await tx.application.update({ where: { id: application.id }, data: { status: "ONBOARDING" } });
-      await tx.applicationEvent.create({ data: { application_id: application.id, kind: "onboarding", message: "Your appointment is being set up. Check your platform email for the onboarding link." } });
+      await tx.applicationEvent.create({
+        data: {
+          application_id: application.id,
+          actor_id: ownerId,
+          from_status: "ACCEPTED",
+          to_status: "ONBOARDING",
+          kind: "onboarding",
+          message: "Your appointment is being set up. Check your platform email for the onboarding link.",
+        },
+      });
     }
     const inv = await createInvitation(tx, actor, { ...user, appointed_by_id: ownerId });
     await audit.record(
@@ -487,12 +578,28 @@ export async function appoint(actor, input = {}, req = null, { revealInvitationT
       tx,
     );
     return { user, inv };
-  });
+  }, { maxWait: 10_000, timeout: 15_000 });
 
-  const delivery = await sendInvitation(created.user, created.inv.token, created.inv.expiresAt);
-  const result = { ...(await get(actor, created.user.id)), invitation: { sentTo: created.user.email, deliveredVia: delivery?.via ?? null, expiresAt: created.inv.expiresAt } };
+  const delivery = await deliverInvitation(created.user, created.inv);
+  const result = {
+    ...(await get(actor, created.user.id)),
+    invitation: {
+      ...resultInvitation(created.inv, delivery),
+      recipient: created.user.email,
+    },
+  };
   if (revealInvitationToken) Object.defineProperty(result, "invitationToken", { value: created.inv.token, enumerable: false });
   return result;
+}
+
+function resultInvitation(invitation, delivery) {
+  return {
+    status: "PENDING",
+    emailStatus: delivery.emailStatus,
+    providerMessageId: delivery.providerMessageId,
+    emailErrorCode: delivery.errorCode,
+    expiresAt: invitation.expiresAt,
+  };
 }
 
 /** New invitation link (the old one stops working). Only before the invitation was accepted. */
@@ -509,8 +616,15 @@ export async function resendInvitation(actor, rawId, rawReason, req, { revealInv
     await audit.record({ actor: auditActor(actor), action: "admin.invitation_resent", target: { type: "User", id }, reason, details: auditDetails(actor, { email: t.email }), req }, tx);
     return { user, inv };
   });
-  const delivery = await sendInvitation(user, inv.token, inv.expiresAt);
-  const result = { message: `A new onboarding link was sent to ${user.email}.`, deliveredVia: delivery?.via ?? null, expiresAt: inv.expiresAt };
+  const delivery = await deliverInvitation(user, inv);
+  const result = {
+    message: delivery.emailStatus === "ACCEPTED_BY_PROVIDER"
+      ? "Brevo accepted the new invitation email; inbox delivery is not confirmed."
+      : delivery.emailStatus === "NOT_SENT"
+        ? "The invitation was created, but development console mode did not send an email."
+        : `The invitation was created, but email delivery failed (${delivery.errorCode || "unknown error"}).`,
+    invitation: resultInvitation(inv, delivery),
+  };
   if (revealInvitationToken) Object.defineProperty(result, "invitationToken", { value: inv.token, enumerable: false });
   return result;
 }
@@ -574,7 +688,16 @@ export async function activate(actor, rawId, input = {}, req = null) {
     if (count !== 1) throw CONFLICT("This administrator was changed meanwhile. Reload and try again.");
     if (t.application_id) {
       await tx.application.update({ where: { id: t.application_id }, data: { status: "APPOINTED", decided_at: new Date() } });
-      await tx.applicationEvent.create({ data: { application_id: t.application_id, kind: "appointed", message: "Your appointment is complete. Welcome to the IsokoHub platform team." } });
+      await tx.applicationEvent.create({
+        data: {
+          application_id: t.application_id,
+          actor_id: auditActor(actor).id,
+          from_status: "ONBOARDING",
+          to_status: "APPOINTED",
+          kind: "appointed",
+          message: "Your appointment is complete. Welcome to the IsokoHub platform team.",
+        },
+      });
     }
     await audit.record({ actor: auditActor(actor), action: "admin.activated", target: { type: "User", id }, reason, details: auditDetails(actor, { email: t.email, ...(resp && { responsibilities: resp }) }), req }, tx);
     return t;
@@ -593,5 +716,32 @@ export async function activate(actor, rawId, input = {}, req = null) {
 /** Owner-only: pending appointments and their onboarding progress. */
 export async function invitations(actor) {
   ownerOnly(actor, "read");
-  return list(actor, { status: "PENDING_ONBOARDING" });
+  const [pending, rows] = await Promise.all([
+    list(actor, { status: "PENDING_ONBOARDING" }),
+    prisma.platformInvitation.findMany({
+      orderBy: [{ created_at: "desc" }, { id: "desc" }],
+      take: 200,
+      select: {
+        id: true, email: true, admin_user_id: true, created_at: true, expires_at: true,
+        accepted_at: true, revoked_at: true, email_status: true, email_last_attempt_at: true,
+        email_accepted_at: true, provider_message_id: true, email_error_code: true,
+      },
+    }),
+  ]);
+  const userIds = [...new Set(rows.map((row) => row.admin_user_id).filter(Boolean))];
+  const users = await prisma.user.findMany({
+    where: { id: { in: userIds } },
+    select: { id: true, name: true, platform_admin: { select: { status: true } } },
+  });
+  const byId = new Map(users.map((u) => [u.id, u]));
+  return {
+    ...pending,
+    invitations: rows.map((row) => ({
+      ...invitationSummary(row),
+      email: row.email,
+      adminId: row.admin_user_id,
+      adminName: byId.get(row.admin_user_id)?.name || null,
+      adminStatus: byId.get(row.admin_user_id)?.platform_admin?.status || null,
+    })),
+  };
 }

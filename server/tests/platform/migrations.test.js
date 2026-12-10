@@ -4,7 +4,7 @@
 //        existing admins keep status and permissions, audit protections hold.
 //   2. fresh: every migration at once → no drift against prisma/schema.prisma.
 import { test, after } from "node:test";
-import { check, prepareDatabase, cleanup } from "./harness.js";
+import { check, prepareMigrationDatabase, cleanup } from "./harness.js";
 import { sideDatabase, allMigrations } from "./sideDb.js";
 
 const populated = sideDatabase("pm");
@@ -67,7 +67,7 @@ INSERT INTO "AuditLog" (actor_role, action) VALUES ('SYSTEM', 'owner.bootstrap')
 `;
 
 test("migrations 5–11 on a populated database preserve every existing row", async (t) => {
-  await prepareDatabase();
+  await prepareMigrationDatabase();
   const at4 = allMigrations().find((m) => m.startsWith("4_"));
   await populated.create();
   const d4 = populated.deploy(at4);

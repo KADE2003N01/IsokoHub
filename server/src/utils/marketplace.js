@@ -13,3 +13,23 @@ export function isVendorVisible(v) {
 
 /** Reviews shown publicly (moderation hides, never deletes). */
 export const VISIBLE_REVIEW = Object.freeze({ hidden_at: null });
+
+/**
+ * Prisma `where` for a listing (MenuItem) the public may see: not archived by its business, not
+ * removed by IsokoHub, and its business visible. Availability ("sold out") is separate: an
+ * unavailable item is still shown, just not orderable.
+ */
+export const VISIBLE_ITEM = Object.freeze({ is_archived: false, removed_at: null, vendor: VISIBLE_VENDOR });
+
+/**
+ * The permanent public business identifier, e.g. SHOP-000124. Derived from the Vendor's
+ * database id, which is assigned by the database, unique, never reused and never editable,
+ * so every business (existing or new) has exactly one, with nothing to backfill.
+ */
+export const businessCode = (id) => `SHOP-${String(id).padStart(6, "0")}`;
+
+/** The Vendor id in "SHOP-000124" / "shop-124" (null if it isn't one). */
+export function parseBusinessCode(text) {
+  const m = /^\s*shop-0*(\d{1,9})\s*$/i.exec(String(text || ""));
+  return m ? Number(m[1]) : null;
+}

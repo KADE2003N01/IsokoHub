@@ -13,16 +13,19 @@ export { EmailDeliveryError };
 
 async function deliver(to, message) {
   if (!config.brevo.enabled) {
-    console.log(`\n[email: dev console, NOT sent] To: ${to.email}\nSubject: ${message.subject}\n${message.text}\n`);
-    return "console";
+    const text = process.env.PLATFORM_TEST_DATABASE_URL
+      ? message.text
+      : message.text.replace(/([?&]token=)[^&\s]+/gi, "$1[redacted]");
+    console.log(`\n[email: dev console, NOT sent] To: ${to.email}\nSubject: ${message.subject}\n${text}\n`);
+    return { via: "console", providerMessageId: null };
   }
-  await sendWithBrevo({
+  const providerMessageId = await sendWithBrevo({
     apiKey: config.brevo.apiKey,
     sender: { name: config.brevo.senderName, email: config.brevo.senderEmail },
     to,
     ...message,
   });
-  return "brevo";
+  return { via: "brevo", providerMessageId };
 }
 
 /**
@@ -36,11 +39,11 @@ async function deliver(to, message) {
  */
 async function send(user, message, kind) {
   try {
-    return { via: await deliver({ email: user.email, name: user.name }, message) };
+    return await deliver({ email: user.email, name: user.name }, message);
   } catch (err) {
-    // Log the reason (it never contains the API key) but not the code or link in the email.
-    console.error(`Email "${kind}" to user #${user.id} failed: ${err instanceof EmailDeliveryError ? err.message : err}`);
-    return { via: null };
+    const errorCode = err instanceof EmailDeliveryError ? err.code : "EMAIL_DELIVERY_FAILED";
+    console.error(`Email "${kind}" to user #${user.id} failed (${errorCode || "EMAIL_DELIVERY_FAILED"})`);
+    return { via: null, providerMessageId: null, errorCode: errorCode || "EMAIL_DELIVERY_FAILED" };
   }
 }
 

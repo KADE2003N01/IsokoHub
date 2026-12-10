@@ -44,12 +44,12 @@ async function sendNewVerificationCode(user) {
 
 // ── Registration and sign-in ──────────────────────────────────────────────
 
-export async function register(input) {
+async function registerAccount(input, role) {
   const data = {
     name: cleanName(input.name),
     email: cleanEmail(input.email),
     phone: cleanPhone(input.phone),
-    role: cleanRole(input.role),
+    role,
   };
   const password = checkNewPassword(input.password);
 
@@ -67,6 +67,15 @@ export async function register(input) {
   // The account exists even if the email fails; the person can ask for a new code.
   const emailVia = await sendNewVerificationCode(user);
   return { status: "VERIFICATION_REQUIRED", email: user.email, emailVia };
+}
+
+export async function register(input) {
+  return registerAccount(input, cleanRole(input.role));
+}
+
+/** Candidate role is fixed by this dedicated endpoint, never accepted from request data. */
+export async function registerCandidate(input) {
+  return registerAccount(input, "CANDIDATE");
 }
 
 export async function login(input, req = null) {
@@ -221,11 +230,107 @@ export async function getAccount(userId) {
   return { user: publicUser(user) };
 }
 
+/**
+ * Profile fields only. Role, email, password, 2FA and every other security field are never
+ * accepted here (they are not read from `input` at all); email and password have their own flows.
+ */
 export async function updateAccount(userId, input) {
-  const user = await prisma.user.update({
-    where: { id: userId },
-    data: { name: cleanName(input.name), phone: cleanPhone(input.phone) },
+  const data = { name: cleanName(input.name), phone: cleanPhone(input.phone) };
+  if (input.address !== undefined) data.address = cleanAddress(input.address);
+  const user = await prisma.user.update({ where: { id: userId }, data });
+  return { user: publicUser(user) };
+}
+
+function cleanAddress(raw) {
+  if (raw === null) return null;
+  const v = String(raw).replace(/[<>]/g, "").replace(/\s+/g, " ").trim();
+  if (!v) return null;
+  if (v.length > 200) throw new AppError("Keep the address under 200 characters.", 400, "VALIDATION");
+  return v;
+}
+
+/** Sets or clears the profile photo (an image already stored under /uploads). */
+export async function setAvatar(userId, url) {
+  const user = await prisma.user.update({ where: { id: userId }, data: { avatar_url: url } });
+  return { user: publicUser(user) };
+}
+
+// ── Changing the sign-in email ────────────────────────────────────────────
+// Needs the current password; a 6-digit code goes to the NEW address and the change happens only
+// when that code is confirmed. Until then the old email keeps working. On success every other
+// session is signed out (token_version) and the OLD address is told about the change.
+
+const EMAIL_CHANGE_ROLES = ["CUSTOMER", "VENDOR", "CANDIDATE"];
+
+export async function requestEmailChange(userId, input) {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user) throw new AppError("User not found", 404);
+  if (!EMAIL_CHANGE_ROLES.includes(user.role)) throw new AppError("Platform accounts change their email through the platform owner.", 403, "NOT_ALLOWED");
+  if (!user.password_hash) throw new AppError("Add a password first (use \"Forgot password\"), then change your email.", 400, "NO_PASSWORD");
+  if (!(await bcrypt.compare(String(input.current_password || ""), user.password_hash))) {
+    throw new AppError("Current password is incorrect", 400, "WRONG_PASSWORD");
+  }
+  const next = cleanEmail(input.new_email);
+  if (next === user.email) throw new AppError("That is already your email.", 400, "SAME_EMAIL");
+  if (await prisma.user.findUnique({ where: { email: next }, select: { id: true } })) throw EMAIL_TAKEN();
+
+  await tokens.cancelCodes(user.id, "CHANGE_EMAIL");
+  const code = await tokens.createCode(user.id, "CHANGE_EMAIL");
+  await prisma.user.update({ where: { id: user.id }, data: { pending_email: next } });
+  const { via } = await email.sendNotice(
+    { id: user.id, email: next, name: user.name },
+    {
+      kind: "email-change-code",
+      subject: `Your IsokoHub code: ${code}`,
+      heading: "Confirm your new email",
+      lines: [`Enter this code in IsokoHub to make this your sign-in email: ${code}`, "If you didn't ask for this, ignore this email; nothing changes."],
+    },
+  );
+  await email.sendNotice(user, {
+    kind: "email-change-requested",
+    subject: "A change of your IsokoHub email was requested",
+    heading: "Email change requested",
+    lines: ["Someone signed in to your IsokoHub account asked to change its sign-in email. It changes only after the code sent to the new address is entered.", "If this wasn't you, change your password now."],
   });
+  if (!via) throw new AppError("We couldn't send the code. Please try again in a few minutes.", 503, "EMAIL_DELIVERY_FAILED");
+  return { message: `We sent a 6-digit code to ${next}.`, pending_email: next };
+}
+
+export async function confirmEmailChange(userId, input) {
+  const code = cleanCode(input.code);
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user?.pending_email) throw new AppError("There is no email change waiting. Start again.", 400, "NO_PENDING_EMAIL");
+  const result = await tokens.useCode(user.id, "CHANGE_EMAIL", code);
+  if (result.reason === "incorrect") {
+    const left = result.attemptsLeft;
+    throw new AppError(`That code is incorrect. ${left} ${left === 1 ? "attempt" : "attempts"} left.`, 400, "CODE_INCORRECT");
+  }
+  if (!result.ok) throw new AppError("This code has expired or was used too many times. Request a new one.", 400, "CODE_EXPIRED");
+  const oldEmail = user.email;
+  let updated;
+  try {
+    updated = await prisma.user.update({
+      where: { id: user.id, pending_email: user.pending_email },
+      data: { email: user.pending_email, pending_email: null, email_verified_at: new Date(), token_version: { increment: 1 } },
+    });
+  } catch (e) {
+    if (e?.code === "P2002") throw EMAIL_TAKEN();
+    if (e?.code === "P2025") throw new AppError("The email change was cancelled. Start again.", 409, "NO_PENDING_EMAIL");
+    throw e;
+  }
+  await audit.record({ actor: { id: user.id, role: user.role, label: null }, action: "account.email_changed", target: { type: "User", id: user.id } });
+  await email.sendNotice({ id: user.id, email: oldEmail, name: user.name }, {
+    kind: "email-changed",
+    subject: "Your IsokoHub sign-in email was changed",
+    heading: "Your sign-in email changed",
+    lines: [`Your IsokoHub account now signs in with ${updated.email}. Other devices were signed out.`, "If you didn't do this, contact IsokoHub support immediately."],
+  });
+  return { message: "Email changed", ...session(updated) };
+}
+
+export async function cancelEmailChange(userId) {
+  await tokens.cancelCodes(userId, "CHANGE_EMAIL");
+  const user = await prisma.user.update({ where: { id: userId }, data: { pending_email: null } });
   return { user: publicUser(user) };
 }
 

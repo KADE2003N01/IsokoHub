@@ -3,15 +3,17 @@
 // permissions never reach the Admin Portal; platform accounts can't be staff.
 import { test, after } from "node:test";
 import {
-  Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, ordinaryToken, randomIp, cleanup, createdIds,
+  Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, ordinaryToken, randomIp, cleanup, createdIds, trackCleanup,
 } from "./harness.js";
 
 const api = new Api();
-after(async () => {
+trackCleanup(async (db) => {
   const ids = createdIds();
-  await prisma.order.deleteMany({ where: { OR: [{ customer_id: { in: ids } }, { vendor: { user_id: { in: ids } } }] } });
-  await cleanup(api);
+  if (ids.length) {
+    await db.order.deleteMany({ where: { OR: [{ customer_id: { in: ids } }, { vendor: { user_id: { in: ids } } }] } });
+  }
 });
+after(() => cleanup(api));
 
 test("business staff: invitation, scoped permissions, separation", async (t) => {
   await prepareDatabase();

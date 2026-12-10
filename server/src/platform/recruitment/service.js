@@ -3,13 +3,13 @@
 // Who decides:
 //   recruitment.view    see vacancies and applications (admins who assist)
 //   recruitment.assist  shortlist, request information, schedule interviews/assessments,
-//                       record checks, add internal notes
+//                       record checks
 //   OWNER ONLY          create/publish/close vacancies, invite candidates, reject, approve,
 //                       issue/withdraw offers, record acceptance, start onboarding (appointment).
 //
 // Statuses are kept apart: recruitment (Application.status) is not employment (StaffRecord) is
 // not platform access (PlatformAdmin.status) is not permissions. Applying grants nothing.
-// Internal notes and verification details are never sent to candidates (candidate.js).
+// Owner-private notes and verification details are never sent to candidates (candidate.js).
 import crypto from "node:crypto";
 import fs from "node:fs";
 import prisma from "../../utils/prisma.js";
@@ -37,10 +37,29 @@ const assist = (actor) => authorize(actor, { permission: "recruitment.assist", k
 function vacancyData(input, { partial = false } = {}) {
   const d = {};
   const take = (k, f) => (!partial || input[k] !== undefined ? f() : undefined);
+  const cleanList = (value, field, max = 10) => {
+    const items = Array.isArray(value) ? value : String(value || "").split(/[\n,]/);
+    const seen = new Set();
+    return items
+      .map((item) => cleanText(item, { field, max: 120, optional: true }))
+      .filter((item) => {
+        if (!item || seen.has(item.toLocaleLowerCase())) return false;
+        seen.add(item.toLocaleLowerCase());
+        return true;
+      })
+      .slice(0, max);
+  };
   d.title = take("title", () => cleanText(input.title, { field: "Title", min: 3, max: 120 }));
   d.summary = take("summary", () => cleanText(input.summary, { field: "Summary", min: 10, max: 300 }));
   d.description = take("description", () => cleanText(input.description, { field: "Description", min: 20, max: 8000 }));
   d.requirements = take("requirements", () => cleanText(input.requirements, { field: "Requirements", max: 4000, optional: true }));
+  d.department = take("department", () => cleanText(input.department, { field: "Department", max: 120, optional: true }));
+  d.responsibilities = take("responsibilities", () => cleanText(input.responsibilities, { field: "Responsibilities", max: 4000, optional: true }));
+  d.preferred_qualifications = take("preferredQualifications", () => cleanText(input.preferredQualifications, { field: "Preferred qualifications", max: 3000, optional: true }));
+  d.experience_requirements = take("experienceRequirements", () => cleanText(input.experienceRequirements, { field: "Experience requirements", max: 2000, optional: true }));
+  d.skills = take("skills", () => cleanList(input.skills, "Skill", 20));
+  d.required_documents = take("requiredDocuments", () => cleanList(input.requiredDocuments, "Required document", 5));
+  d.allow_immediate_availability = take("allowImmediateAvailability", () => input.allowImmediateAvailability === true);
   d.location = take("location", () => cleanText(input.location, { field: "Location", max: 120, optional: true }));
   d.employment_type = take("employmentType", () => {
     if (!EMPLOYMENT_TYPES.includes(input.employmentType)) throw new AppError("Choose EMPLOYEE, CONTRACTOR or VOLUNTEER.", 400, "VALIDATION");
@@ -53,20 +72,58 @@ function vacancyData(input, { partial = false } = {}) {
     if (Number.isNaN(t.getTime())) throw new AppError("The deadline isn't a valid date.", 400, "VALIDATION");
     return t;
   });
+  d.applications_open_at = take("applicationsOpenAt", () => {
+    if (!input.applicationsOpenAt) return null;
+    const t = new Date(input.applicationsOpenAt);
+    if (Number.isNaN(t.getTime())) throw new AppError("The opening date isn't a valid date.", 400, "VALIDATION");
+    return t;
+  });
   d.responsibility_keys = take("responsibilityKeys", () => (Array.isArray(input.responsibilityKeys) ? input.responsibilityKeys.map(String).slice(0, 10) : []));
   return Object.fromEntries(Object.entries(d).filter(([, v]) => v !== undefined));
 }
 
+async function syncDocumentRequirements(tx, vacancyId, labels) {
+  const requested = [...new Set(labels.map((label) => label.trim()).filter(Boolean))];
+  const existing = await tx.vacancyDocumentRequirement.findMany({ where: { vacancy_id: vacancyId } });
+  const byLabel = new Map(existing.map((item) => [item.label.toLocaleLowerCase(), item]));
+  const retained = new Set();
+
+  for (const [position, label] of requested.entries()) {
+    const match = byLabel.get(label.toLocaleLowerCase());
+    if (match) {
+      retained.add(match.id);
+      if (match.position !== position || match.label !== label) {
+        await tx.vacancyDocumentRequirement.update({ where: { id: match.id }, data: { label, position } });
+      }
+    } else {
+      const created = await tx.vacancyDocumentRequirement.create({ data: { vacancy_id: vacancyId, label, position } });
+      retained.add(created.id);
+    }
+  }
+
+  await tx.vacancyDocumentRequirement.deleteMany({
+    where: { vacancy_id: vacancyId, ...(retained.size ? { id: { notIn: [...retained] } } : {}) },
+  });
+}
+
 export async function vacancies(actor, query = {}) {
   view(actor);
-  const where = ["DRAFT", "PUBLISHED", "CLOSED"].includes(query.status) ? { status: query.status } : {};
-  const rows = await prisma.vacancy.findMany({ where, orderBy: { id: "desc" }, include: { _count: { select: { applications: true, invitations: true } } } });
+  const where = query.status === "ARCHIVED" ? { archived_at: { not: null } } : ["DRAFT", "PUBLISHED", "CLOSED"].includes(query.status) ? { status: query.status, archived_at: null } : {};
+  const rows = await prisma.vacancy.findMany({ where, orderBy: { id: "desc" }, include: { _count: { select: { applications: true, invitations: true, attachments: { where: { removed_at: null } } } } } });
   return { vacancies: rows };
 }
 
 export async function vacancy(actor, rawId) {
   view(actor);
-  const v = await prisma.vacancy.findUnique({ where: { id: parseId(rawId, "Vacancy") }, include: { _count: { select: { applications: true } }, invitations: { orderBy: { id: "desc" }, select: { id: true, email: true, expires_at: true, accepted_at: true, revoked_at: true, created_at: true } } } });
+  const v = await prisma.vacancy.findUnique({
+    where: { id: parseId(rawId, "Vacancy") },
+    include: {
+      document_requirements: { orderBy: { position: "asc" } },
+      attachments: { where: { removed_at: null }, orderBy: [{ position: "asc" }, { id: "asc" }], select: { id: true, title: true, description: true, original_name: true, mime_type: true, size_bytes: true, is_public: true, position: true, created_at: true, updated_at: true } },
+      _count: { select: { applications: true } },
+      invitations: { orderBy: { id: "desc" }, select: { id: true, email: true, expires_at: true, accepted_at: true, revoked_at: true, created_at: true } },
+    },
+  });
   if (!v) throw NOT_FOUND("Vacancy");
   return { vacancy: v };
 }
@@ -75,7 +132,9 @@ export async function createVacancy(actor, input = {}, req = null) {
   owner(actor);
   const reason = input.reason ? parseReason(input.reason) : null;
   const v = await prisma.$transaction(async (tx) => {
-    const v = await tx.vacancy.create({ data: { ...vacancyData(input), created_by_id: auditActor(actor).id } });
+    const data = vacancyData(input);
+    const v = await tx.vacancy.create({ data: { ...data, created_by_id: auditActor(actor).id } });
+    await syncDocumentRequirements(tx, v.id, data.required_documents);
     await audit.record({ actor: auditActor(actor), action: "recruitment.vacancy_created", target: { type: "Vacancy", id: v.id }, reason, details: auditDetails(actor, { title: v.title }), req }, tx);
     return v;
   });
@@ -90,7 +149,9 @@ export async function updateVacancy(actor, rawId, input = {}, req = null) {
     const before = await tx.vacancy.findUnique({ where: { id } });
     if (!before) throw NOT_FOUND("Vacancy");
     if (before.status === "CLOSED") throw CONFLICT("A closed vacancy can't be edited.");
-    const v = await tx.vacancy.update({ where: { id }, data: vacancyData(input, { partial: true }) });
+    const data = vacancyData(input, { partial: true });
+    const v = await tx.vacancy.update({ where: { id }, data });
+    if (data.required_documents !== undefined) await syncDocumentRequirements(tx, id, data.required_documents);
     await audit.record({ actor: auditActor(actor), action: "recruitment.vacancy_updated", target: { type: "Vacancy", id }, reason, details: auditDetails(actor, { title: v.title }), req }, tx);
     return v;
   });
@@ -102,7 +163,10 @@ async function setVacancyStatus(actor, rawId, to, from, action, req, rawReason =
   const id = parseId(rawId, "Vacancy");
   const reason = rawReason ? parseReason(rawReason) : null;
   await prisma.$transaction(async (tx) => {
-    const { count } = await tx.vacancy.updateMany({ where: { id, status: { in: from } }, data: { status: to, ...(to === "PUBLISHED" && { published_at: new Date() }), ...(to === "CLOSED" && { closed_at: new Date() }) } });
+    const now = new Date();
+    // Publishing a public vacancy issues its public notice (announced_at); invite-only ones get none.
+    const pub = to === "PUBLISHED" && (await tx.vacancy.findUnique({ where: { id }, select: { visibility: true } }))?.visibility === "PUBLIC";
+    const { count } = await tx.vacancy.updateMany({ where: { id, status: { in: from }, archived_at: null }, data: { status: to, ...(to === "PUBLISHED" && { published_at: now, ...(pub && { announced_at: now }) }), ...(to === "CLOSED" && { closed_at: now }) } });
     if (count !== 1) throw CONFLICT(`Only a ${from.join(" or ").toLowerCase()} vacancy can be ${to === "PUBLISHED" ? "published" : "closed"}.`);
     await audit.record({ actor: auditActor(actor), action, target: { type: "Vacancy", id }, reason, details: auditDetails(actor), req }, tx);
   });
@@ -155,23 +219,39 @@ export async function applications(actor, query = {}) {
   return pageResult(items, total, p);
 }
 
-export async function application(actor, rawId) {
+export async function application(actor, rawId, req = null, { auditSensitive = true } = {}) {
   view(actor);
+  const ownerView = actor.role === "PLATFORM_OWNER";
   const a = await prisma.application.findUnique({
     where: { id: parseId(rawId, "Application") },
     include: {
       vacancy: true,
       candidate: { include: { user: { select: { id: true, name: true, email: true, role: true, email_verified_at: true, suspended_at: true, created_at: true } } } },
       requests: { orderBy: { id: "asc" }, include: { documents: { select: { id: true, original_name: true, mime: true, size: true, uploaded_at: true } } } },
-      documents: { orderBy: { id: "asc" }, select: { id: true, original_name: true, mime: true, size: true, uploaded_at: true, request_id: true } },
-      notes: { orderBy: { id: "asc" }, include: { author: { select: { id: true, name: true } } } },
+      documents: {
+        orderBy: { id: "asc" },
+        select: {
+          id: true, original_name: true, mime: true, size: true, uploaded_at: true, request_id: true, kind: true,
+          requirement_id: true, requirement_label: true, category: true,
+        },
+      },
+      ...(ownerView && { notes: { orderBy: { id: "asc" }, include: { author: { select: { id: true, name: true } } } } }),
       interviews: { orderBy: { scheduled_at: "asc" } },
       offers: { orderBy: { id: "desc" } },
-      events: { orderBy: { id: "asc" } },
+      events: { orderBy: [{ created_at: "asc" }, { id: "asc" }], include: { actor: { select: { id: true, name: true, role: true } } } },
       platform_admin: { select: { user_id: true, status: true } },
     },
   });
   if (!a) throw NOT_FOUND("Application");
+  if (ownerView && auditSensitive) {
+    await audit.record({
+      actor: auditActor(actor),
+      action: "recruitment.owner_notes_viewed",
+      target: { type: "Application", id: a.id },
+      details: auditDetails(actor, { private_notes_included: true }),
+      req,
+    });
+  }
   return { application: a };
 }
 
@@ -237,12 +317,36 @@ async function step(actor, rawId, { from, to, action, event, reason = null, data
       if (count !== 1) throw CONFLICT("This application changed meanwhile. Reload and try again.");
     }
     if (extra) await extra(tx, a);
-    if (event) await tx.applicationEvent.create({ data: { application_id: id, kind: event.kind, message: event.message } });
+    if (to && a.status === "SUBMITTED") {
+      await tx.applicationEvent.create({
+        data: {
+          application_id: id,
+          actor_id: auditActor(actor).id,
+          from_status: "SUBMITTED",
+          to_status: "SUBMITTED",
+          kind: "under_review",
+          message: "Your application is now under review.",
+        },
+      });
+    }
+    if (event || to) {
+      const statusEvent = event || { kind: "status_changed", message: `Your application status changed to ${to.toLowerCase().replaceAll("_", " ")}.` };
+      await tx.applicationEvent.create({
+        data: {
+          application_id: id,
+          actor_id: auditActor(actor).id,
+          from_status: to ? a.status : null,
+          to_status: to || null,
+          kind: statusEvent.kind,
+          message: statusEvent.message,
+        },
+      });
+    }
     await audit.record({ actor: auditActor(actor), action, target: { type: "Application", id }, reason, details: auditDetails(actor, { from: a.status, to: to ?? a.status }), req }, tx);
     return a;
   });
-  if (event) await notifyCandidate(a.user_id, event.subject || "Update on your IsokoHub application", event.message);
-  return application(actor, String(id));
+  if (event && event.notify !== false) await notifyCandidate(a.user_id, event.subject || "Update on your IsokoHub application", event.message);
+  return application(actor, String(id), null, { auditSensitive: false });
 }
 
 export function shortlist(actor, rawId, req = null, input = {}) {
@@ -308,7 +412,7 @@ export async function updateInterview(actor, rawId, rawInterviewId, input = {}, 
 }
 
 export function addNote(actor, rawId, input = {}, req = null) {
-  assist(actor);
+  owner(actor);
   const body = cleanText(input.note, { field: "Note", min: 2, max: 5000 });
   return step(actor, rawId, { from: null, action: "recruitment.note_added", reason: input.reason ? parseReason(input.reason) : null, extra: (tx, a) => tx.applicationNote.create({ data: { application_id: a.id, author_id: auditActor(actor).id, body } }) }, req);
 }
@@ -341,7 +445,14 @@ export function reject(actor, rawId, input = {}, req = null) {
 export function approve(actor, rawId, input = {}, req = null) {
   owner(actor);
   const reason = parseReason(input.reason);
-  return step(actor, rawId, { from: ["SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", "ASSESSMENT"], to: "APPROVED", reason, data: { decided_at: new Date() }, action: "recruitment.approved" }, req);
+  return step(actor, rawId, {
+    from: ["SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", "ASSESSMENT"],
+    to: "APPROVED",
+    reason,
+    data: { decided_at: new Date() },
+    action: "recruitment.approved",
+    event: { kind: "approved", message: "Your application has advanced to final review.", notify: false },
+  }, req);
 }
 
 export async function issueOffer(actor, rawId, input = {}, req = null) {
@@ -401,11 +512,133 @@ export function startOnboarding(actor, rawId, input = {}, req = null, opts = {})
 }
 
 /** Streams a candidate document to an authorised recruiter. */
-export async function document(actor, rawAppId, rawDocId) {
+export async function document(actor, rawAppId, rawDocId, req = null) {
   view(actor);
-  const d = await prisma.applicationDocument.findFirst({ where: { id: parseId(rawDocId, "Document"), application_id: parseId(rawAppId, "Application") } });
+  const applicationId = parseId(rawAppId, "Application");
+  const d = await prisma.applicationDocument.findFirst({ where: { id: parseId(rawDocId, "Document"), application_id: applicationId } });
   if (!d) throw NOT_FOUND("Document");
   const file = privatePath(d.stored_name);
   if (!fs.existsSync(file)) throw NOT_FOUND("Document");
+  await audit.record({
+    actor: auditActor(actor),
+    action: "recruitment.document_downloaded",
+    target: { type: "ApplicationDocument", id: d.id },
+    details: auditDetails(actor, { application_id: applicationId, requirement_id: d.requirement_id, category: d.category }),
+    req,
+  });
   return { file, name: d.original_name, mime: d.mime };
+}
+
+// ── Archive, re-announce (owner) ──
+
+/** Archive: off the public Careers page entirely. Only a draft or closed vacancy (close it first). */
+export async function archiveVacancy(actor, rawId, input = {}, req = null) {
+  owner(actor);
+  const id = parseId(rawId, "Vacancy");
+  const reason = parseReason(input.reason);
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.vacancy.updateMany({ where: { id, archived_at: null, status: { in: ["DRAFT", "CLOSED"] } }, data: { archived_at: new Date() } });
+    if (count !== 1) throw CONFLICT("Only a draft or closed vacancy can be archived. Close it first.");
+    await audit.record({ actor: auditActor(actor), action: "recruitment.vacancy_archived", target: { type: "Vacancy", id }, reason, details: auditDetails(actor), req }, tx);
+  });
+  return vacancy(actor, String(id));
+}
+
+export async function unarchiveVacancy(actor, rawId, input = {}, req = null) {
+  owner(actor);
+  const id = parseId(rawId, "Vacancy");
+  const reason = parseReason(input.reason);
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.vacancy.updateMany({ where: { id, archived_at: { not: null } }, data: { archived_at: null } });
+    if (count !== 1) throw CONFLICT("This vacancy isn't archived.");
+    await audit.record({ actor: auditActor(actor), action: "recruitment.vacancy_unarchived", target: { type: "Vacancy", id }, reason, details: auditDetails(actor), req }, tx);
+  });
+  return vacancy(actor, String(id));
+}
+
+/**
+ * Re-issue the public notice after a meaningful update: people who dismissed the earlier notice
+ * see it again. Only for a published, public, unarchived vacancy.
+ */
+export async function announceVacancy(actor, rawId, input = {}, req = null) {
+  owner(actor);
+  const id = parseId(rawId, "Vacancy");
+  const reason = parseReason(input.reason);
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.vacancy.updateMany({ where: { id, status: "PUBLISHED", visibility: "PUBLIC", archived_at: null }, data: { announced_at: new Date() } });
+    if (count !== 1) throw CONFLICT("Only a published public vacancy can be announced.");
+    await audit.record({ actor: auditActor(actor), action: "recruitment.vacancy_announced", target: { type: "Vacancy", id }, reason, details: auditDetails(actor), req }, tx);
+  });
+  return vacancy(actor, String(id));
+}
+
+// ── Vacancy documents (owner manages; recruitment.view may read) ──
+// Files live in private storage (random names, signature-checked by the route before this runs).
+// The public can download one only while it is marked public and the vacancy is publicly listed
+// (careers.js). Removal is soft so the record of what was published stays.
+const MAX_ATTACHMENTS = 10;
+
+function attachmentFields(input, { partial = false } = {}) {
+  const d = {};
+  if (!partial || input.title !== undefined) d.title = cleanText(input.title, { field: "Title", min: 2, max: 120 });
+  if (!partial || input.description !== undefined) d.description = cleanText(input.description, { field: "Description", max: 500, optional: true });
+  if (input.isPublic !== undefined) d.is_public = input.isPublic === true || input.isPublic === "true";
+  if (input.position !== undefined) d.position = Number.parseInt(input.position, 10) || 0;
+  return d;
+}
+
+export async function addAttachment(actor, rawId, input = {}, file, req = null) {
+  owner(actor);
+  const id = parseId(rawId, "Vacancy");
+  if (!file) throw new AppError("Choose a file (PDF, JPG or PNG, up to 5 MB).", 400, "VALIDATION");
+  const data = attachmentFields(input);
+  const a = await prisma.$transaction(async (tx) => {
+    const v = await tx.vacancy.findUnique({ where: { id }, select: { id: true, archived_at: true } });
+    if (!v) throw NOT_FOUND("Vacancy");
+    if (v.archived_at) throw CONFLICT("Unarchive the vacancy before changing its documents.");
+    const count = await tx.vacancyAttachment.count({ where: { vacancy_id: id, removed_at: null } });
+    if (count >= MAX_ATTACHMENTS) throw new AppError(`A vacancy can have up to ${MAX_ATTACHMENTS} documents.`, 400, "VALIDATION");
+    const a = await tx.vacancyAttachment.create({
+      data: { ...data, position: data.position ?? count, vacancy_id: id, stored_name: file.filename, original_name: String(file.originalname).slice(0, 200), mime_type: file.mimetype, size_bytes: file.size, uploaded_by_id: auditActor(actor).id },
+    });
+    await audit.record({ actor: auditActor(actor), action: "recruitment.vacancy_document_added", target: { type: "Vacancy", id }, details: auditDetails(actor, { attachment_id: a.id, title: a.title, public: a.is_public }), req }, tx);
+    return a;
+  });
+  return { attachment: { id: a.id }, ...(await vacancy(actor, String(id))) };
+}
+
+export async function updateAttachment(actor, rawId, rawAttachmentId, input = {}, req = null) {
+  owner(actor);
+  const id = parseId(rawId, "Vacancy");
+  const aid = parseId(rawAttachmentId, "Document");
+  const data = attachmentFields(input, { partial: true });
+  if (!Object.keys(data).length) throw new AppError("Nothing to change.", 400, "VALIDATION");
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.vacancyAttachment.updateMany({ where: { id: aid, vacancy_id: id, removed_at: null }, data });
+    if (count !== 1) throw NOT_FOUND("Document");
+    await audit.record({ actor: auditActor(actor), action: "recruitment.vacancy_document_updated", target: { type: "Vacancy", id }, details: auditDetails(actor, { attachment_id: aid, fields: Object.keys(data) }), req }, tx);
+  });
+  return vacancy(actor, String(id));
+}
+
+export async function removeAttachment(actor, rawId, rawAttachmentId, input = {}, req = null) {
+  owner(actor);
+  const id = parseId(rawId, "Vacancy");
+  const aid = parseId(rawAttachmentId, "Document");
+  const reason = parseReason(input.reason);
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.vacancyAttachment.updateMany({ where: { id: aid, vacancy_id: id, removed_at: null }, data: { removed_at: new Date(), is_public: false } });
+    if (count !== 1) throw NOT_FOUND("Document");
+    await audit.record({ actor: auditActor(actor), action: "recruitment.vacancy_document_removed", target: { type: "Vacancy", id }, reason, details: auditDetails(actor, { attachment_id: aid }), req }, tx);
+  });
+  return vacancy(actor, String(id));
+}
+
+export async function attachmentFile(actor, rawId, rawAttachmentId) {
+  view(actor);
+  const a = await prisma.vacancyAttachment.findFirst({ where: { id: parseId(rawAttachmentId, "Document"), vacancy_id: parseId(rawId, "Vacancy"), removed_at: null } });
+  if (!a) throw NOT_FOUND("Document");
+  const file = privatePath(a.stored_name);
+  if (!fs.existsSync(file)) throw NOT_FOUND("Document");
+  return { file, name: a.original_name, mime: a.mime_type };
 }

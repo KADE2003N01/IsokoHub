@@ -5,7 +5,13 @@
 const BREVO_URL = "https://api.brevo.com/v3/smtp/email";
 const TIMEOUT_MS = 10_000;
 
-export class EmailDeliveryError extends Error {}
+export class EmailDeliveryError extends Error {
+  constructor(message, code) {
+    super(message);
+    this.name = "EmailDeliveryError";
+    this.code = code;
+  }
+}
 
 /**
  * Hands one message to Brevo. Resolves with Brevo's messageId when Brevo ACCEPTS it.
@@ -27,14 +33,20 @@ export async function sendWithBrevo({ apiKey, sender, to, subject, html, text })
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch (err) {
-    const reason = err.name === "TimeoutError" ? `no answer within ${TIMEOUT_MS / 1000}s` : "network error";
-    throw new EmailDeliveryError(`Brevo unreachable (${reason})`);
+    const timedOut = err.name === "TimeoutError";
+    throw new EmailDeliveryError(
+      timedOut ? `Brevo did not respond within ${TIMEOUT_MS / 1000}s` : "Brevo network request failed",
+      timedOut ? "BREVO_TIMEOUT" : "BREVO_NETWORK_ERROR",
+    );
   }
 
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
-    // Brevo's error body has { code, message }; it never echoes the API key.
-    throw new EmailDeliveryError(`Brevo rejected the email (HTTP ${response.status}${body.code ? `, ${body.code}` : ""}${body.message ? `: ${body.message}` : ""})`);
+    const providerCode = typeof body.code === "string" && /^[A-Za-z0-9_-]{1,60}$/.test(body.code) ? body.code : null;
+    throw new EmailDeliveryError(
+      `Brevo rejected the email (HTTP ${response.status}${providerCode ? `, ${providerCode}` : ""})`,
+      providerCode ? `BREVO_${providerCode.toUpperCase()}` : `BREVO_HTTP_${response.status}`,
+    );
   }
-  return body.messageId;
+  return typeof body.messageId === "string" ? body.messageId : null;
 }

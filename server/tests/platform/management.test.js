@@ -4,17 +4,41 @@
 // the "as recorded" financial labels.
 import { test, after } from "node:test";
 import {
-  Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, ordinaryToken, PW, cleanup, createdIds,
+  Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, ordinaryToken, PW, cleanup, createdIds, trackCleanup, TEST_RUN_ID,
 } from "./harness.js";
 
 const api = new Api();
-after(async () => {
+const categoryIds = [];
+const ORDERING_KEY = "marketplace.ordering_enabled";
+let orderingSettingBefore;
+let orderingSettingRead = false;
+let orderingSettingTouched = false;
+let testOwnerId = null;
+trackCleanup(async (db) => {
   const ids = createdIds();
-  await prisma.order.deleteMany({ where: { OR: [{ customer_id: { in: ids } }, { vendor: { user_id: { in: ids } } }] } });
-  await prisma.category.deleteMany({ where: { slug: { startsWith: "pt-cat-" } } });
-  await prisma.platformSetting.deleteMany({ where: { key: "marketplace.ordering_enabled" } });
-  await cleanup(api);
+  if (ids.length) {
+    await db.order.deleteMany({ where: { OR: [{ customer_id: { in: ids } }, { vendor: { user_id: { in: ids } } }] } });
+  }
+  if (categoryIds.length) await db.category.deleteMany({ where: { id: { in: categoryIds } } });
+  if (orderingSettingRead && orderingSettingTouched) {
+    if (orderingSettingBefore) {
+      await db.platformSetting.update({
+        where: { key: ORDERING_KEY },
+        data: {
+          value: orderingSettingBefore.value,
+          updated_by_id: orderingSettingBefore.updated_by_id,
+          updated_at: orderingSettingBefore.updated_at,
+        },
+      });
+    } else if (testOwnerId) {
+      const current = await db.platformSetting.findUnique({ where: { key: ORDERING_KEY } });
+      if (current?.updated_by_id === testOwnerId) {
+        await db.platformSetting.delete({ where: { key: ORDERING_KEY } });
+      }
+    }
+  }
 });
+after(() => cleanup(api));
 
 async function adminWith(n, responsibilities, permissions = []) {
   const u = await makeAdmin(n, { permissions });
@@ -31,8 +55,11 @@ const pickup = () => new Date(Date.now() + 30 * 60_000).toISOString();
 
 test("management API, permissions, approval, visibility, settings, moderation", async (t) => {
   await prepareDatabase();
+  orderingSettingBefore = await prisma.platformSetting.findUnique({ where: { key: ORDERING_KEY } });
+  orderingSettingRead = true;
   await api.start();
   const owner = await makeUser("m-owner", { role: "PLATFORM_OWNER" });
+  testOwnerId = owner.id;
   const ownerSession = await signIn(api, owner, await enrolDirectly(owner));
   const support = await adminWith("m-support", ["customer_support"]);
   const verifier = await adminWith("m-verify", ["business_verification"]);
@@ -165,10 +192,12 @@ test("management API, permissions, approval, visibility, settings, moderation", 
   await check(t, r.status >= 400 && r.status < 500, "a locked setting can't be changed, even by the owner", r.status);
   r = await api.call("PUT", "/platform/settings/marketplace.ordering_enabled", { token: ownerSession, body: { value: false, reason: "Maintenance window" } });
   await check(t, r.status === 200, "the owner pauses ordering", r.data);
+  if (r.status === 200) orderingSettingTouched = true;
   r = await api.call("POST", "/orders", { token: buyerToken, body: { vendor_id: legacy.v.id, pickup_time: pickup(), items: [{ menu_item_id: legacy.item.id, quantity: 1 }] } });
   await check(t, r.status === 503 && r.data?.code === "ORDERING_PAUSED", "…orders are refused while paused", r.data);
   r = await api.call("PUT", "/platform/settings/marketplace.ordering_enabled", { token: ownerSession, body: { value: true, reason: "Maintenance finished" } });
   await check(t, r.status === 200 && (await prisma.auditLog.count({ where: { action: "settings.changed", target_id: "marketplace.ordering_enabled" } })) >= 2, "resumed; both changes audited", r.status);
+  if (r.status === 200) orderingSettingTouched = true;
 
   // ── Review moderation ──
   const order = await prisma.order.create({ data: { code: `PT${Date.now().toString(36)}`, customer_id: buyer.id, vendor_id: legacy.v.id, status: "COMPLETED", pickup_time: new Date(), subtotal: 1500, total_amount: 1500 } });
@@ -182,7 +211,12 @@ test("management API, permissions, approval, visibility, settings, moderation", 
   await check(t, (await prisma.vendor.findUnique({ where: { id: legacy.v.id } })).rating_count === 0, "…and don't count in the rating");
   r = await post(`/platform/marketplace/reviews/${review.id}/restore`, S.market, { reason: "Appeal accepted" });
   await check(t, r.status === 200 && (await prisma.vendor.findUnique({ where: { id: legacy.v.id } })).rating_count === 1, "restored → counted again", r.status);
-  r = await api.call("POST", "/platform/marketplace/categories", { token: S.market, body: { name: `pt-cat-${Date.now().toString(36)}` } });
+  const categoryName = `pt-cat-${TEST_RUN_ID}`;
+  r = await api.call("POST", "/platform/marketplace/categories", { token: S.market, body: { name: categoryName } });
+  if (r.status === 201) {
+    const category = await prisma.category.findUnique({ where: { name: categoryName }, select: { id: true } });
+    if (category) categoryIds.push(category.id);
+  }
   await check(t, r.status === 201, "marketplace admin creates a category", r.data);
   r = await api.call("POST", "/platform/marketplace/categories", { token: S.support, body: { name: "pt-cat-nope" } });
   await check(t, r.status === 403, "support can't create categories", r.status);

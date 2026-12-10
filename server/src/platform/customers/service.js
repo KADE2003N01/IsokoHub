@@ -10,7 +10,7 @@ import * as audit from "../audit.js";
 import * as tokens from "../../services/authTokens.js";
 import * as email from "../../services/email/emailService.js";
 import { AppError } from "../../utils/errors.js";
-import { authorize, auditActor, auditDetails, parseId, parseReason, paging, pageResult, NOT_FOUND, CONFLICT } from "../actors.js";
+import { authorize, can, auditActor, auditDetails, parseId, parseReason, paging, pageResult, NOT_FOUND, CONFLICT } from "../actors.js";
 import { auditFor } from "../auditQuery.js";
 
 const KIND = "Customer";
@@ -61,7 +61,7 @@ export async function list(actor, query = {}) {
 async function load(id) {
   const u = await prisma.user.findFirst({
     where: { id, role: "CUSTOMER" },
-    select: { ...LIST_SELECT, suspended_reason: true, token_version: true, candidate_profile: { select: { id: true, _count: { select: { applications: true } } } }, _count: { select: { orders: true, reviews: true, favorites: true } } },
+    select: { ...LIST_SELECT, suspended_reason: true, token_version: true, avatar_url: true, address: true, totp_enabled_at: true, password_hash: true, pending_email: true, candidate_profile: { select: { id: true, _count: { select: { applications: true } } } }, _count: { select: { orders: true, reviews: true, favorites: true } } },
   });
   if (!u) throw NOT_FOUND(KIND);
   return u;
@@ -77,10 +77,18 @@ export async function get(actor, rawId) {
     prisma.order.findMany({ where: { customer_id: id }, orderBy: { created_at: "desc" }, take: 10, select: { id: true, code: true, status: true, total_amount: true, payment_status: true, payment_method: true, created_at: true, vendor: { select: { id: true, shop_name: true } } } }),
     prisma.supportCase.count({ where: { opened_by_id: id } }),
   ]);
+  const caseList = can(actor, { permission: "support.view" })
+    ? await prisma.supportCase.findMany({ where: { opened_by_id: id }, orderBy: { created_at: "desc" }, take: 20, select: { id: true, reference: true, subject: true, category: true, status: true, created_at: true, resolved_at: true } })
+    : null;
   return {
     customer: {
       ...row(u),
       suspendedReason: u.suspended_reason,
+      // Profile the customer chose to share. Security state only as yes/no: no hashes, codes or tokens.
+      avatarUrl: u.avatar_url,
+      address: u.address,
+      security: { hasPassword: !!u.password_hash, twoFactor: !!u.totp_enabled_at, emailChangePending: !!u.pending_email },
+      supportCaseList: caseList,
       reviews: u._count.reviews,
       favorites: u._count.favorites,
       supportCases: cases,

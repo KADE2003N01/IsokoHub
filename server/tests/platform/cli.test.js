@@ -7,7 +7,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { test, after } from "node:test";
 import {
-  prisma, totp, bcrypt, check, prepareDatabase, makeUser, enrolDirectly, fresh, TEST_URL, SERVER_DIR, cleanup, mail, remember,
+  prisma, totp, bcrypt, check, prepareDatabase, makeUser, enrolDirectly, fresh, TEST_URL, SERVER_DIR, cleanup, mail, remember, trackUser,
 } from "./harness.js";
 
 const { run, COMMANDS, helpText } = await import("../../scripts/ops/cli.js");
@@ -28,10 +28,7 @@ const svc = {
   staff: await import("../../src/platform/businessStaffManagement.js"),
 };
 
-after(async () => {
-  await prisma.user.deleteMany({ where: { email: { startsWith: "platformtest+" } } });
-  await cleanup();
-});
+after(() => cleanup());
 
 const deps = {
   svc,
@@ -118,6 +115,7 @@ test("terminal CLI", async (t) => {
   io = term({ answers: ["APPOINT", "Test Operator", "Hiring support help"], hidden: [await fresh(owner.id, ownerKey)] });
   code = await ops(["admin:appoint", "--direct", "--from", cust.email, "--platform-email", staffEmail, "--responsibilities", "customer_support", "--employment", "VOLUNTEER"], io);
   const staff = await prisma.user.findUnique({ where: { email: staffEmail }, include: { platform_admin: true } });
+  if (staff) trackUser(staff);
   await check(t, code === 0 && staff?.platform_admin?.status === "PENDING_ONBOARDING" && staff.platform_admin.linked_user_id === cust.id && !io.out.includes("token="), "admin:appoint --direct → a PENDING_ONBOARDING platform account; no link printed", io.err || io.out.slice(-300));
   io = term({ answers: ["APPOINT", "Test Operator", "Hiring again"], hidden: [] });
   code = await ops(["admin:appoint", "--from", cust.email, "--platform-email", mail("cli-x"), "--responsibilities", "customer_support", "--employment", "VOLUNTEER"], io);

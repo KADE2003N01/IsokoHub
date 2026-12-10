@@ -22,6 +22,7 @@
  */
 import readline from "node:readline/promises";
 import prisma from "../../src/utils/prisma.js";
+import { maskReadlineInput } from "./hidden-input.js";
 import { args, fail, emailArg, hostLabel } from "./common.js";
 
 const USAGE = "npm run owner:recover -- --email owner@example.com [--with-password]";
@@ -40,17 +41,13 @@ const { assertPreflight, Refused } = await import("../../src/platform/admins/pro
 const withPassword = opts["with-password"] === true;
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 const ask = async (q) => (await rl.question(q)).trim();
-/** Hidden answer (nothing echoed). */
+/** Secret input is redrawn as asterisks; the entered characters are never written. */
 async function askHidden(q) {
-  const original = rl._writeToOutput;
-  rl._writeToOutput = (str) => {
-    if (str.includes(q)) process.stdout.write(q);
-  };
+  const restore = maskReadlineInput(rl, q);
   try {
     return await rl.question(q);
   } finally {
-    rl._writeToOutput = original;
-    process.stdout.write("\n");
+    restore();
   }
 }
 
@@ -120,7 +117,9 @@ try {
   );
 } catch (err) {
   rl.close();
-  fail(err instanceof RecoveryRefused || err instanceof Refused || err?.statusCode === 400 ? err.message : "Recovery failed. Nothing was changed.");
+  if (err instanceof RecoveryRefused || err instanceof Refused || err?.statusCode === 400) fail(err.message);
+  const identifier = typeof err?.code === "string" && /^[A-Z0-9_]+$/.test(err.code) ? err.code : err?.name;
+  fail(`Recovery failed${identifier ? ` (${identifier})` : ""}. Nothing was changed.`);
 } finally {
   await prisma.$disconnect();
 }

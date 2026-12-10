@@ -4,6 +4,7 @@
 import prisma from "../../utils/prisma.js";
 import * as audit from "../audit.js";
 import { recomputeRating } from "../../utils/helpers.js";
+import { businessCode, parseBusinessCode } from "../../utils/marketplace.js";
 import { AppError } from "../../utils/errors.js";
 import { authorize, auditActor, auditDetails, parseId, parseReason, cleanText, paging, pageResult, NOT_FOUND, CONFLICT } from "../actors.js";
 
@@ -13,14 +14,22 @@ export async function listings(actor, query = {}) {
   const where = {};
   if (query.q) where.OR = [{ name: { contains: String(query.q), mode: "insensitive" } }, { category: { contains: String(query.q), mode: "insensitive" } }];
   if (query.vendorId && /^\d+$/.test(query.vendorId)) where.vendor_id = Number(query.vendorId);
+  const code = parseBusinessCode(query.q);
+  if (code) {
+    // "SHOP-000124": that business's listings.
+    delete where.OR;
+    where.vendor_id = code;
+  }
+  if (query.kind === "PRODUCT" || query.kind === "SERVICE") where.kind = query.kind;
   if (query.state === "archived") where.is_archived = true;
+  else if (query.state === "removed") where.removed_at = { not: null };
   else if (query.state === "unavailable") Object.assign(where, { is_archived: false, is_available: false });
   else if (query.state !== "all") where.is_archived = false;
   const [items, total] = await Promise.all([
-    prisma.menuItem.findMany({ where, orderBy: { id: "desc" }, take: p.take, skip: p.skip, select: { id: true, name: true, price: true, category: true, is_available: true, is_archived: true, created_at: true, image_url: true, vendor: { select: { id: true, shop_name: true, approval_status: true, suspended_at: true } } } }),
+    prisma.menuItem.findMany({ where, orderBy: { id: "desc" }, take: p.take, skip: p.skip, select: { id: true, name: true, description: true, price: true, category: true, kind: true, is_available: true, is_archived: true, removed_at: true, removed_reason: true, created_at: true, image_url: true, vendor: { select: { id: true, shop_name: true, cuisine: true, approval_status: true, suspended_at: true } } } }),
     prisma.menuItem.count({ where }),
   ]);
-  return pageResult(items, total, p);
+  return pageResult(items.map((i) => ({ ...i, vendor: { ...i.vendor, business_code: businessCode(i.vendor.id) } })), total, p);
 }
 
 export async function promotions(actor, query = {}) {
@@ -131,3 +140,27 @@ async function setHidden(actor, rawId, rawReason, req, hide) {
 
 export const hideReview = (actor, id, reason, req) => setHidden(actor, id, reason, req, true);
 export const restoreReview = (actor, id, reason, req) => setHidden(actor, id, reason, req, false);
+
+// ── Listing removal (moderation) ──
+// Owner only. Removal hides a listing from the marketplace and blocks new orders for it, and the
+// business can't switch it back on. Nothing is deleted: past orders keep their lines and the
+// listing can be restored. Both directions are audited with a reason.
+async function setRemoved(actor, rawId, rawReason, req, remove) {
+  authorize(actor, { ownerOnly: true, kind: remove ? "remove" : "grant" });
+  const id = parseId(rawId, "Listing");
+  const reason = parseReason(rawReason);
+  await prisma.$transaction(async (tx) => {
+    const [i] = await tx.$queryRaw`SELECT id, vendor_id, removed_at FROM "MenuItem" WHERE id = ${id} FOR UPDATE`;
+    if (!i) throw NOT_FOUND("Listing");
+    const { count } = await tx.menuItem.updateMany({
+      where: { id, removed_at: remove ? null : { not: null } },
+      data: remove ? { removed_at: new Date(), removed_reason: reason } : { removed_at: null, removed_reason: null },
+    });
+    if (count !== 1) throw CONFLICT(remove ? "This listing is already removed." : "This listing isn't removed.");
+    await audit.record({ actor: auditActor(actor), action: remove ? "listing.removed" : "listing.restored", target: { type: "MenuItem", id }, reason, details: auditDetails(actor, { vendor_id: i.vendor_id }), req }, tx);
+  });
+  return { listing: await prisma.menuItem.findUnique({ where: { id }, select: { id: true, name: true, removed_at: true, removed_reason: true, vendor_id: true } }) };
+}
+
+export const removeListing = (actor, id, reason, req) => setRemoved(actor, id, reason, req, true);
+export const restoreListing = (actor, id, reason, req) => setRemoved(actor, id, reason, req, false);
