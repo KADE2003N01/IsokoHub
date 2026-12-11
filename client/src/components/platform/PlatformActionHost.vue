@@ -68,8 +68,9 @@ async function stepConfirm(useKey = false) {
   if (!useKey && code.value.length !== 6) return (stepError.value = "Enter the 6-digit code from your authenticator app.");
   stepBusy.value = true;
   try {
-    if (useKey) await platform.stepUpWithSecurityKey();
-    else await platform.stepUp(code.value);
+    const kind = stepUpState.value?.kind || null;
+    if (useKey) await platform.stepUpWithSecurityKey(kind);
+    else await platform.stepUp(code.value, kind);
     const s = stepUpState.value;
     stepUpState.value = null;
     s?.resolve(true);
@@ -119,7 +120,14 @@ async function stepConfirm(useKey = false) {
   </Modal>
 
   <Modal :open="!!stepUpState" title="Confirm it's you" width="max-w-sm" @close="stepCancel">
-    <p class="text-sm text-ink-2">This action needs two-factor from the last 10 minutes. Enter the current code from your authenticator app.</p>
+    <template v-if="stepUpState?.kindLabel">
+      <p class="text-sm font-semibold text-ink">{{ stepUpState.kindLabel }}</p>
+      <p v-if="stepUpState.always" class="mt-1 text-sm text-ink-2">This action always asks for a fresh code. Enter the current code from your authenticator app.</p>
+      <p v-else class="mt-1 text-sm text-ink-2">
+        Enter the current code from your authenticator app. This kind of action then stays unlocked for {{ stepUpState.hours || 6 }} hours (until you lock it or sign out). Other kinds of action still ask.
+      </p>
+    </template>
+    <p v-else class="text-sm text-ink-2">Enter the current code from your authenticator app to continue.</p>
     <form class="mt-4" @submit.prevent="stepConfirm(false)">
       <label class="sr-only" for="stepup-code">6-digit code</label>
       <CodeInput id="stepup-code" v-model="code" :disabled="stepBusy" @complete="stepConfirm(false)" />

@@ -3,6 +3,7 @@ import { reactive, ref, watch, computed } from "vue";
 import { assetUrl } from "../../lib/urls.js";
 import Modal from "../ui/Modal.vue";
 import FoodImage from "../ui/FoodImage.vue";
+import { exampleItemPhoto } from "../../lib/marketplace.js";
 import api, { errMsg } from "../../composables/useApi.js";
 import { useToast } from "../../composables/useToast.js";
 
@@ -78,7 +79,7 @@ async function save() {
   <Modal :open="open" :title="item ? 'Edit item' : 'New item'" @close="emit('close')">
     <form id="menu-item-form" class="space-y-4" @submit.prevent="save">
       <div class="flex gap-4">
-        <FoodImage :src="shownImage" :alt="form.name || 'New item'" class="h-24 w-24 shrink-0 text-sm" />
+        <FoodImage :src="shownImage" :example="exampleItemPhoto(form)" compact-tag :alt="form.name || 'New item'" class="h-24 w-24 shrink-0 text-sm" />
         <div class="flex flex-col justify-center gap-2 text-sm">
           <label class="btn btn-outline btn-sm w-fit cursor-pointer">
             {{ shownImage ? "Replace photo" : "Add photo" }}

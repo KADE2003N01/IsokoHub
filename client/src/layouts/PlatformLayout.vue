@@ -8,10 +8,11 @@ import { useRoute, useRouter } from "vue-router";
 import {
   LayoutDashboard, Users, Store, ShieldCheck, ShoppingBag, ReceiptText, LifeBuoy, BarChart3, Settings, ScrollText, BriefcaseBusiness,
   Bell, LogOut, Menu as MenuIcon, X, UserRound,
-  LibraryBig,
+  LibraryBig, MonitorPlay,
 } from "lucide-vue-next";
 import Logo from "../components/ui/Logo.vue";
 import PlatformActionHost from "../components/platform/PlatformActionHost.vue";
+import UnlockBadge from "../components/platform/UnlockBadge.vue";
 import { usePlatformStore } from "../stores/platform.js";
 import { menuSections } from "../lib/platformNav.js";
 import { assetUrl } from "../lib/urls.js";
@@ -20,7 +21,7 @@ const platform = usePlatformStore();
 const route = useRoute();
 const router = useRouter();
 
-const ICONS = { overview: LayoutDashboard, customers: Users, businesses: Store, admins: ShieldCheck, marketplace: ShoppingBag, orders: ReceiptText, support: LifeBuoy, analytics: BarChart3, settings: Settings, security: ScrollText, recruitment: BriefcaseBusiness, collections: LibraryBig };
+const ICONS = { overview: LayoutDashboard, customers: Users, businesses: Store, admins: ShieldCheck, marketplace: ShoppingBag, orders: ReceiptText, support: LifeBuoy, analytics: BarChart3, settings: Settings, security: ScrollText, recruitment: BriefcaseBusiness, collections: LibraryBig, website: MonitorPlay };
 
 const base = computed(() => (platform.isOwner ? "/owner" : "/admin"));
 const sections = computed(() => menuSections(platform.me));
@@ -97,6 +98,9 @@ async function signOut() {
       <header class="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-line bg-card/95 px-4 backdrop-blur sm:px-6">
         <button class="rounded-md p-2 text-ink-2 hover:bg-paper-2 lg:hidden" aria-label="Open menu" @click="drawer = true"><MenuIcon class="h-5 w-5" /></button>
         <p class="min-w-0 flex-1 truncate font-semibold">{{ route.meta.title || workspace }}</p>
+
+        <!-- Kinds of sensitive action unlocked by a two-factor check, with "Lock now" -->
+        <UnlockBadge />
 
         <!-- Notifications: none exist yet, said plainly -->
         <div class="relative">

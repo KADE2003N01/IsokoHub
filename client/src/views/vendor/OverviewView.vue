@@ -6,6 +6,7 @@ import { rwf, num, ago, STATUS } from "../../lib/format.js";
 import { assetUrl } from "../../lib/urls.js";
 import KpiCard from "../../components/vendor/KpiCard.vue";
 import FoodImage from "../../components/ui/FoodImage.vue";
+import { exampleItemPhoto } from "../../lib/marketplace.js";
 import Stars from "../../components/ui/Stars.vue";
 
 const toast = useToast();
@@ -139,7 +140,7 @@ function dayName(date) {
         <ol v-if="stats.top_items.length" class="divide-y divide-line border-t border-line">
           <li v-for="(it, i) in stats.top_items" :key="it.id" class="flex items-center gap-3 px-4 py-2.5 sm:px-5">
             <span class="num w-4 text-sm text-muted">{{ i + 1 }}</span>
-            <FoodImage :src="it.image_url" :alt="it.name" class="h-10 w-10 shrink-0 text-[0.55rem]" rounded="rounded-md" />
+            <FoodImage :src="it.image_url" :example="exampleItemPhoto(it)" compact-tag :alt="it.name" class="h-10 w-10 shrink-0 text-[0.55rem]" rounded="rounded-md" />
             <span class="min-w-0 flex-1 truncate text-sm font-medium">{{ it.name }}</span>
             <span class="num text-right text-sm">
               <span class="font-semibold">{{ it.qty }}</span> <span class="text-muted">sold</span>

@@ -8,9 +8,9 @@ import AuthShell from "./AuthShell.vue";
 import AuthAlert from "../../components/auth/AuthAlert.vue";
 import GoogleButton from "../../components/auth/GoogleButton.vue";
 import PasswordInput from "../../components/auth/PasswordInput.vue";
-// The owner's own photos (src/assets/marketplace, web-sized copies of src/assets/brand).
-import sellerPhoto from "../../assets/marketplace/general-store.jpg";
-import shopperPhoto from "../../assets/marketplace/fashion-boutique.jpg";
+// Site images "auth.register.sell" / "auth.register.shop" (built-in: the owner's own photos;
+// replaceable in the Admin Portal → Marketplace → Site images).
+import { siteImage } from "../../lib/siteImages.js";
 
 const auth = useAuthStore();
 const router = useRouter();
@@ -73,7 +73,7 @@ async function submit() {
 
 <template>
   <AuthShell
-    :image="role === 'VENDOR' ? sellerPhoto : shopperPhoto"
+    :image="siteImage(role === 'VENDOR' ? 'auth.register.sell' : 'auth.register.shop')"
   >
     <h1 class="display text-[2.1rem] font-semibold">{{ isCandidateSignup ? "Create your candidate account" : "Create your account" }}</h1>
 

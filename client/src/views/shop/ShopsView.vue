@@ -5,10 +5,11 @@ import { computed, onMounted, ref, watch } from "vue";
 import ChipRail from "../../components/ui/ChipRail.vue";
 import { useRoute, useRouter } from "vue-router";
 import { withinHours } from "../../lib/format.js";
-import { SECTORS, OTHER_SECTOR, sectorByKey, sectorOf } from "../../lib/marketplace.js";
+import { SECTORS, OTHER_SECTOR, sectorByKey, sectorOf, sectorImage } from "../../lib/marketplace.js";
 import { useMarketplace } from "../../composables/useMarketplace.js";
 import { useAuthStore } from "../../stores/auth.js";
 import ShopCard from "../../components/shop/ShopCard.vue";
+import PageSpot from "../../components/site/PageSpot.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -65,7 +66,7 @@ watch(sector, (s) => (document.title = `${s ? s.label : "Shops & businesses"} ·
   <div>
     <!-- Category banner (when a category is chosen) -->
     <section v-if="sector" class="relative overflow-hidden bg-brand-navy text-white">
-      <img v-if="sector.image" :src="sector.image" alt="" class="absolute inset-0 h-full w-full object-cover opacity-35" />
+      <img v-if="sectorImage(sector)" :src="sectorImage(sector)" alt="" class="absolute inset-0 h-full w-full object-cover opacity-35" />
       <div class="absolute inset-0 bg-gradient-to-r from-brand-navy via-brand-navy/85 to-brand-navy/30" aria-hidden="true" />
       <div class="relative mx-auto max-w-7xl px-4 py-10 sm:px-6 sm:py-14">
         <RouterLink :to="{ name: 'categories' }" class="text-sm text-white/75 underline-offset-4 hover:text-white hover:underline">← All categories</RouterLink>
@@ -77,6 +78,8 @@ watch(sector, (s) => (document.title = `${s ? s.label : "Shops & businesses"} ·
         </p>
       </div>
     </section>
+
+    <PageSpot spot="shops.top" class="mx-auto max-w-7xl px-4 sm:px-6 pt-8" />
 
     <div class="mx-auto max-w-7xl px-4 sm:px-6" :class="sector ? 'pt-8' : 'pt-10'">
       <template v-if="!sector">
@@ -157,8 +160,9 @@ watch(sector, (s) => (document.title = `${s ? s.label : "Shops & businesses"} ·
             <RouterLink :to="{ name: 'shops' }" class="btn btn-outline">See all businesses</RouterLink>
           </div>
         </div>
-        <img v-if="sector?.image" :src="sector.image" :alt="sector.alt" class="h-48 w-full object-cover md:h-full" />
+        <img v-if="sectorImage(sector)" :src="sectorImage(sector)" :alt="sector.alt" class="h-48 w-full object-cover md:h-full" />
       </div>
     </div>
+    <PageSpot spot="shops.bottom" class="mx-auto max-w-7xl px-4 sm:px-6 pt-12" />
   </div>
 </template>

@@ -20,6 +20,7 @@ const PAGES = {
   settings: defineAsyncComponent(() => import("./sections/SettingsView.vue")),
   security: defineAsyncComponent(() => import("./sections/SecurityView.vue")),
   collections: defineAsyncComponent(() => import("./sections/CollectionsView.vue")),
+  website: defineAsyncComponent(() => import("./sections/WebsiteView.vue")),
   // Full-page records (route meta.detail)
   business: defineAsyncComponent(() => import("./details/BusinessDetailView.vue")),
   customer: defineAsyncComponent(() => import("./details/CustomerDetailView.vue")),

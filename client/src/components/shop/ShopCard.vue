@@ -4,7 +4,7 @@
 // open/closed state, number of items and lowest price. No invented badges or figures.
 import { computed } from "vue";
 import { rwf, withinHours } from "../../lib/format.js";
-import { sectorOf } from "../../lib/marketplace.js";
+import { sectorOf, exampleShopPhoto } from "../../lib/marketplace.js";
 import FoodImage from "../ui/FoodImage.vue";
 import FavButton from "./FavButton.vue";
 
@@ -18,7 +18,7 @@ const photo = computed(() => v.value.cover_url || v.value.image_url || null);
 
 <template>
   <RouterLink :to="`/shops/${v.id}`" class="group block min-w-0">
-    <FoodImage :src="photo" :alt="v.shop_name" class="aspect-[16/10] text-4xl" rounded="rounded-2xl">
+    <FoodImage :src="photo" :example="exampleShopPhoto(v)" :alt="v.shop_name" class="aspect-[16/10] text-4xl" rounded="rounded-2xl">
       <div class="absolute left-2.5 top-2.5">
         <span class="tag bg-card/95 text-ink shadow-sm backdrop-blur">{{ sector.short }}</span>
       </div>

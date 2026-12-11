@@ -22,11 +22,14 @@ export function runAction(options) {
   });
 }
 
-/** Asks for fresh two-factor. Resolves true when the session was refreshed. */
-export function requestStepUp() {
+/**
+ * Asks for two-factor. `info` comes from the server's STEP_UP_REQUIRED answer: { kind,
+ * kindLabel, always, hours }. Resolves true when that kind was unlocked (or confirmed).
+ */
+export function requestStepUp(info = {}) {
   stepUpState.value?.resolve(false);
   return new Promise((resolve) => {
-    stepUpState.value = { resolve };
+    stepUpState.value = { ...info, resolve };
   });
 }
 
@@ -35,8 +38,9 @@ export async function withStepUp(fn) {
   try {
     return await fn();
   } catch (e) {
-    if (e?.response?.data?.code !== "STEP_UP_REQUIRED") throw e;
-    if (!(await requestStepUp())) throw Object.assign(new Error("cancelled"), { cancelled: true });
+    const d = e?.response?.data;
+    if (d?.code !== "STEP_UP_REQUIRED") throw e;
+    if (!(await requestStepUp({ kind: d.kind || null, kindLabel: d.kindLabel || "", always: !!d.always, hours: d.hours || null }))) throw Object.assign(new Error("cancelled"), { cancelled: true });
     return fn();
   }
 }

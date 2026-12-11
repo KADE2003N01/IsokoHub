@@ -86,7 +86,7 @@ const base = computed(() => (platform.isOwner ? "/owner" : "/admin"));
 
 <template>
   <div>
-    <PageHeader eyebrow="Catalogue" title="Marketplace" description="What customers can browse: listings, categories, promotions and reviews." />
+    <PageHeader eyebrow="Catalogue" title="Marketplace" description="What customers can browse: listings, categories, promotions, reviews and the site's own pictures." />
     <Tabs v-model="tab" :tabs="tabs" />
 
     <template v-if="tab === 'listings'">
@@ -150,6 +150,7 @@ const base = computed(() => (platform.isOwner ? "/owner" : "/admin"));
         <Pager :page="promos.page" :pages="promos.pages" :total="promos.total" @go="promos.load" />
       </LoadState>
     </template>
+
 
     <template v-else>
       <select v-model="reviewState" class="field mb-4 w-auto" aria-label="Review filter"><option value="">All reviews</option><option value="visible">Visible</option><option value="hidden">Hidden</option></select>

@@ -4,7 +4,7 @@
 // business it belongs to. `sold_30d` appears only when the API sent real sales.
 import { computed } from "vue";
 import { rwf } from "../../lib/format.js";
-import { sectorByKey } from "../../lib/marketplace.js";
+import { sectorByKey, exampleItemPhoto } from "../../lib/marketplace.js";
 import FoodImage from "../ui/FoodImage.vue";
 
 const props = defineProps({ item: Object, showSales: Boolean });
@@ -15,7 +15,7 @@ const kindLabel = computed(() => ({ PRODUCT: "Product", SERVICE: "Service" })[i.
 
 <template>
   <RouterLink :to="{ name: 'product', params: { id: i.id } }" class="group flex min-w-0 flex-col">
-    <FoodImage :src="i.image_url" :alt="i.name" class="aspect-square text-3xl" rounded="rounded-xl">
+    <FoodImage :src="i.image_url" :example="exampleItemPhoto(i)" :alt="i.name" class="aspect-square text-3xl" rounded="rounded-xl">
       <span v-if="kindLabel" class="tag absolute left-2 top-2 bg-card/95 text-ink shadow-sm">{{ kindLabel }}</span>
       <span v-if="!i.is_available" class="absolute inset-x-2 bottom-2 rounded-md bg-black/65 px-2 py-1 text-center text-xs font-semibold text-white">Currently unavailable</span>
     </FoodImage>

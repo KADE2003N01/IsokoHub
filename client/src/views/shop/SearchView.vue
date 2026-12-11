@@ -11,7 +11,7 @@ import { rwf } from "../../lib/format.js";
 import FoodImage from "../../components/ui/FoodImage.vue";
 import ShopCard from "../../components/shop/ShopCard.vue";
 import { useMarketplace } from "../../composables/useMarketplace.js";
-import { matchVendors } from "../../lib/marketplace.js";
+import { matchVendors, exampleItemPhoto } from "../../lib/marketplace.js";
 
 const route = useRoute();
 const router = useRouter();
@@ -173,7 +173,7 @@ const categories = computed(() => market.categories.value.slice(0, 14));
 
     <ul v-else-if="results.length" class="mt-2 divide-y divide-line">
       <li v-for="item in results" :key="item.id" class="flex items-center gap-4 py-4">
-        <FoodImage :src="item.image_url" :alt="item.name" class="h-16 w-16 shrink-0 text-lg sm:h-20 sm:w-20" rounded="rounded-md" />
+        <FoodImage :src="item.image_url" :example="exampleItemPhoto(item, item.vendor)" compact-tag :alt="item.name" class="h-16 w-16 shrink-0 text-lg sm:h-20 sm:w-20" rounded="rounded-md" />
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-2">
             <p class="font-semibold">{{ item.name }}</p>

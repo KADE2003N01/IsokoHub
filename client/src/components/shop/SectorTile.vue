@@ -3,6 +3,7 @@
 // has no suitable photo), name and the live number of businesses in it.
 // `count`: a number from the live vendor list, or null while loading (no number shown).
 import { computed } from "vue";
+import { sectorImage } from "../../lib/marketplace.js";
 
 const props = defineProps({
   sector: { type: Object, required: true },
@@ -24,8 +25,8 @@ const countLabel = computed(() => {
     :class="size === 'lg' ? 'aspect-[4/5]' : 'aspect-[4/3]'"
   >
     <img
-      v-if="sector.image"
-      :src="sector.image"
+      v-if="sectorImage(sector)"
+      :src="sectorImage(sector)"
       alt=""
       loading="lazy"
       class="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"

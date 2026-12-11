@@ -1,8 +1,9 @@
 <script setup>
 import { rwf } from "../../lib/format.js";
 import FoodImage from "../ui/FoodImage.vue";
+import { exampleItemPhoto } from "../../lib/marketplace.js";
 
-defineProps({ item: Object, qty: { type: Number, default: 0 }, disabled: Boolean });
+defineProps({ item: Object, vendor: Object, qty: { type: Number, default: 0 }, disabled: Boolean });
 const emit = defineEmits(["add", "dec"]);
 </script>
 
@@ -21,7 +22,7 @@ const emit = defineEmits(["add", "dec"]);
       </div>
     </div>
     <div class="relative shrink-0">
-      <FoodImage :src="item.image_url" :alt="item.name" class="h-28 w-28 text-2xl sm:h-32 sm:w-36" />
+      <FoodImage :src="item.image_url" :example="exampleItemPhoto(item, vendor)" :alt="item.name" class="h-28 w-28 text-2xl sm:h-32 sm:w-36" />
       <div v-if="item.is_available && !disabled" class="absolute -bottom-3 left-1/2 -translate-x-1/2">
         <button
           v-if="!qty"

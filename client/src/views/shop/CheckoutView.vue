@@ -8,6 +8,7 @@ import { useToast } from "../../composables/useToast.js";
 import { rwf, withinHours } from "../../lib/format.js";
 import PickupSlots from "../../components/shop/PickupSlots.vue";
 import FoodImage from "../../components/ui/FoodImage.vue";
+import { exampleItemPhoto } from "../../lib/marketplace.js";
 
 const cart = useCartStore();
 const auth = useAuthStore();
@@ -185,7 +186,7 @@ async function place() {
             <h2 class="display text-xl font-semibold">{{ cart.vendor.shop_name }}</h2>
             <ul class="mt-4 divide-y divide-line">
               <li v-for="i in cart.items" :key="i.menu_item_id" class="flex items-center gap-3 py-3">
-                <FoodImage :src="i.image_url" :alt="i.name" class="h-12 w-12 shrink-0 text-xs" rounded="rounded-md" />
+                <FoodImage :src="i.image_url" :example="exampleItemPhoto(i, cart.vendor)" compact-tag :alt="i.name" class="h-12 w-12 shrink-0 text-xs" rounded="rounded-md" />
                 <div class="min-w-0 flex-1">
                   <p class="truncate text-sm font-medium">{{ i.name }}</p>
                   <div class="mt-0.5 inline-flex items-center rounded border border-line-2 text-xs">

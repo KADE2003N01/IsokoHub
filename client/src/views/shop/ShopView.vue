@@ -13,7 +13,7 @@ import Stars from "../../components/ui/Stars.vue";
 import Lightbox from "../../components/ui/Lightbox.vue";
 import ConfirmDialog from "../../components/ui/ConfirmDialog.vue";
 import FoodImage from "../../components/ui/FoodImage.vue";
-import { sectorOf, listLabel } from "../../lib/marketplace.js";
+import { sectorOf, listLabel, exampleShopPhoto } from "../../lib/marketplace.js";
 
 const route = useRoute();
 const cart = useCartStore();
@@ -146,7 +146,7 @@ watch(() => route.params.id, (id) => id && load(), { immediate: true });
   <div v-else-if="vendor">
     <!-- Cover -->
     <div class="mx-auto max-w-7xl sm:px-6 sm:pt-5">
-      <FoodImage :src="vendor.cover_url" :alt="vendor.shop_name" eager class="h-52 text-6xl sm:h-72" rounded="sm:rounded-xl" />
+      <FoodImage :src="vendor.cover_url || vendor.image_url" :example="exampleShopPhoto(vendor)" :alt="vendor.shop_name" eager class="h-52 text-6xl sm:h-72" rounded="sm:rounded-xl" />
     </div>
 
     <div class="mx-auto max-w-7xl px-4 sm:px-6">
@@ -218,6 +218,7 @@ watch(() => route.params.id, (id) => id && load(), { immediate: true });
                 :id="cat === 'Most ordered' ? undefined : `item-${item.id}`"
                 :key="`${cat}-${item.id}`"
                 :item="item"
+                :vendor="vendor"
                 :qty="inBasketHere ? cart.qtyOf(item.id) : 0"
                 :disabled="!canOrder"
                 class="scroll-mt-36"

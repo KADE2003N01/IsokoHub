@@ -189,3 +189,65 @@ export function matchSectors(term) {
   if (!t) return [];
   return SECTORS.filter((s) => `${s.label} ${s.short}`.toLowerCase().includes(t));
 }
+
+// ---------------------------------------------------------------------------------------
+// Example photos for empty image slots (owner decision 2026-12-11).
+// A shop or item with no photo of its own shows an illustrative photo from
+// src/assets/marketplace instead of an empty tile. FoodImage ALWAYS labels it "Example photo"
+// so it is never taken for the business's real photo (rule D-3). A real upload always wins.
+import fashionDresses from "../assets/marketplace/fashion-dresses.jpg";
+import watchPhoto from "../assets/marketplace/watch.jpg";
+import armchair from "../assets/marketplace/furniture-armchair.jpg";
+import bedroom from "../assets/marketplace/furniture-bedroom.jpg";
+import clothingRack from "../assets/marketplace/clothing-rack.jpg";
+import heels from "../assets/marketplace/shoes-heels.jpg";
+import buffet from "../assets/marketplace/food-buffet.jpg";
+import { siteImage, GENERAL_PHOTO } from "./siteImages.js";
+
+/** Item-level words that have a closer photo than their sector's. First match wins. */
+const ITEM_PHOTOS = [
+  [["watch", "clock"], watchPhoto],
+  [["heel", "sandal", "women shoe", "ladies shoe"], heels],
+  [["dress", "gown", "skirt"], fashionDresses],
+  [["chair", "sofa", "couch", "armchair"], armchair],
+  [["bed", "mattress", "wardrobe"], bedroom],
+  [["shirt", "t-shirt", "trouser", "jean", "jacket", "cloth", "suit"], clothingRack],
+  [["buffet", "catering", "platter"], buffet],
+];
+
+/**
+ * A sector's photo: the Admin Portal replacement (site image "category.<key>") when there is
+ * one, else its built-in photo. May be null (Beauty, Other): tiles then use a colour panel.
+ */
+export const sectorImage = (sector) => (sector ? siteImage(`category.${sector.key}`) : null);
+
+const sectorPhoto = (text) => {
+  const s = SECTORS.find((x) => sectorImage(x) && x.keywords.some((k) => text.includes(k)));
+  return s ? sectorImage(s) : null;
+};
+
+/**
+ * The example photo for an empty image slot.
+ * `text`: what the thing is (item name + category, or a business type);
+ * `vendor`: the business it belongs to, used when the text says nothing useful.
+ */
+export function examplePhoto({ text = "", vendor = null } = {}) {
+  const t = String(text || "").toLowerCase();
+  if (t) {
+    const hit = ITEM_PHOTOS.find(([words]) => words.some((w) => t.includes(w)));
+    if (hit) return hit[1];
+    const s = sectorPhoto(t);
+    if (s) return s;
+  }
+  return sectorImage(vendorSector(vendor)) || siteImage("category.other") || GENERAL_PHOTO;
+}
+
+/** A business's sector: the API's `sector` key when sent, else worked out from its type. */
+const vendorSector = (vendor) => (vendor?.sector && sectorByKey(vendor.sector)) || sectorOf(vendor);
+
+/** Example photo for a business card / cover. */
+export const exampleShopPhoto = (vendor) => sectorImage(vendorSector(vendor)) || siteImage("category.other") || GENERAL_PHOTO;
+
+/** Example photo for an item, using its own name/category first, then its business. */
+export const exampleItemPhoto = (item, vendor) =>
+  examplePhoto({ text: [item?.name, item?.category].filter(Boolean).join(" "), vendor: vendor || item?.vendor || null });

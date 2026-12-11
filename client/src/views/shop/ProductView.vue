@@ -10,7 +10,7 @@ import { useAuthStore } from "../../stores/auth.js";
 import { useToast } from "../../composables/useToast.js";
 import { confirmDialog } from "../../composables/useConfirm.js";
 import { rwf, withinHours } from "../../lib/format.js";
-import { sectorByKey, listLabel } from "../../lib/marketplace.js";
+import { sectorByKey, listLabel, exampleItemPhoto, exampleShopPhoto } from "../../lib/marketplace.js";
 import FoodImage from "../../components/ui/FoodImage.vue";
 import ProductCard from "../../components/shop/ProductCard.vue";
 
@@ -97,7 +97,7 @@ async function add() {
       </nav>
 
       <div class="mt-4 grid gap-8 md:grid-cols-2 md:gap-12">
-        <FoodImage :src="item.image_url" :alt="item.name" eager class="aspect-square text-6xl" rounded="rounded-2xl" />
+        <FoodImage :src="item.image_url" :example="exampleItemPhoto(item, vendor)" :alt="item.name" eager class="aspect-square text-6xl" rounded="rounded-2xl" />
 
         <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-2">
@@ -122,7 +122,7 @@ async function add() {
           <p class="mt-3 text-xs text-muted">Orders are paid for and collected at the business. Pickup details are confirmed at checkout.</p>
 
           <RouterLink :to="`/shops/${vendor.id}`" class="mt-8 flex items-center gap-3 rounded-xl border border-line p-4 hover:border-line-3">
-            <FoodImage :src="vendor.image_url" :alt="vendor.shop_name" class="h-12 w-12 shrink-0 text-lg" rounded="rounded-lg" />
+            <FoodImage :src="vendor.image_url" :example="exampleShopPhoto(vendor)" compact-tag :alt="vendor.shop_name" class="h-12 w-12 shrink-0 text-lg" rounded="rounded-lg" />
             <span class="min-w-0">
               <span class="block text-xs text-muted">Offered by</span>
               <span class="block truncate font-semibold">{{ vendor.shop_name }}</span>

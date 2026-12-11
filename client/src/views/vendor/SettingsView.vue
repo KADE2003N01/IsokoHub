@@ -7,6 +7,7 @@ import { useToast } from "../../composables/useToast.js";
 import { errMsg } from "../../composables/useApi.js";
 import ShopForm from "../../components/vendor/ShopForm.vue";
 import FoodImage from "../../components/ui/FoodImage.vue";
+import { exampleShopPhoto } from "../../lib/marketplace.js";
 import PasswordInput from "../../components/auth/PasswordInput.vue";
 import UserRef from "../../components/ui/UserRef.vue";
 
@@ -109,7 +110,7 @@ async function changePassword() {
           </label>
         </div>
         <div class="flex items-center gap-4 p-4 sm:p-5">
-          <FoodImage :src="shop.profile?.image_url" :alt="shop.profile?.shop_name || 'Shop'" class="h-16 w-16 shrink-0 text-base" rounded="rounded-lg" />
+          <FoodImage :src="shop.profile?.image_url" :example="exampleShopPhoto(shop.profile)" compact-tag :alt="shop.profile?.shop_name || 'Shop'" class="h-16 w-16 shrink-0 text-base" rounded="rounded-lg" />
           <div class="min-w-0 flex-1">
             <p class="font-semibold">Logo</p>
             <p class="text-sm text-muted">Shown next to your name. Square images work best. The cover appears at the top of your shop page.</p>

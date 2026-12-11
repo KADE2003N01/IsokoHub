@@ -11,6 +11,7 @@ import { assetUrl } from "../../lib/urls.js";
 import StatusPill from "../../components/ui/StatusPill.vue";
 import Stars from "../../components/ui/Stars.vue";
 import FoodImage from "../../components/ui/FoodImage.vue";
+import { exampleShopPhoto } from "../../lib/marketplace.js";
 import ConfirmDialog from "../../components/ui/ConfirmDialog.vue";
 import Lightbox from "../../components/ui/Lightbox.vue";
 import OrderTimeline from "../../components/shop/OrderTimeline.vue";
@@ -217,7 +218,7 @@ function reviewed(review) {
         <aside class="space-y-4">
           <section class="card p-5">
             <RouterLink :to="`/shops/${order.vendor.id}`" class="flex items-center gap-3">
-              <FoodImage :src="order.vendor.cover_url" :alt="order.vendor.shop_name" class="h-11 w-11 shrink-0 text-sm" rounded="rounded-md" />
+              <FoodImage :src="order.vendor.cover_url" :example="exampleShopPhoto(order.vendor)" compact-tag :alt="order.vendor.shop_name" class="h-11 w-11 shrink-0 text-sm" rounded="rounded-md" />
               <div class="min-w-0">
                 <p class="truncate font-semibold hover:underline">{{ order.vendor.shop_name }}</p>
                 <p class="truncate text-xs text-muted">{{ order.vendor.location }}</p>

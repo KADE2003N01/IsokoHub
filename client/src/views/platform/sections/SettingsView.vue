@@ -27,13 +27,13 @@ async function load() {
 onMounted(load);
 const groups = computed(() => [...new Set(settings.value.map((s) => s.group))].map((g) => ({ g, items: settings.value.filter((s) => s.group === g) })));
 async function edit(s) {
-  const field = s.type === "boolean" ? { key: "value", label: s.label, type: "select", options: [{ value: "true", label: "On" }, { value: "false", label: "Off" }], value: String(s.value), required: true } : { key: "value", label: s.label, type: s.type === "email" ? "email" : "text", value: s.value || "", hint: s.max ? `At most ${s.max} characters. Empty = none.` : "Empty = none." };
+  const field = s.type === "boolean" ? { key: "value", label: s.label, type: "select", options: [{ value: "true", label: "On" }, { value: "false", label: "Off" }], value: String(s.value), required: true } : s.type === "number" ? { key: "value", label: s.label, type: "number", value: String(s.value ?? ""), required: true, hint: `From ${s.min} to ${s.max}.` } : { key: "value", label: s.label, type: s.type === "email" ? "email" : "text", value: s.value || "", hint: s.max ? `At most ${s.max} characters. Empty = none.` : "Empty = none." };
   const res = await runAction({
     title: `Change “${s.label}”`,
     body: s.description,
     confirmLabel: "Save",
     fields: [field],
-    request: (v) => platformApi.put(`/settings/${s.key}`, { value: s.type === "boolean" ? v.value === "true" : v.value, reason: v.reason }),
+    request: (v) => platformApi.put(`/settings/${s.key}`, { value: s.type === "boolean" ? v.value === "true" : s.type === "number" ? Number(v.value) : v.value, reason: v.reason }),
   });
   if (res) {
     settings.value = res.settings;

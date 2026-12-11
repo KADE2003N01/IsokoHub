@@ -4,6 +4,7 @@ import api, { errMsg } from "../../composables/useApi.js";
 import { useToast } from "../../composables/useToast.js";
 import { rwf, num } from "../../lib/format.js";
 import FoodImage from "../../components/ui/FoodImage.vue";
+import { exampleItemPhoto } from "../../lib/marketplace.js";
 import ConfirmDialog from "../../components/ui/ConfirmDialog.vue";
 import EmptyState from "../../components/ui/EmptyState.vue";
 import MenuItemModal from "../../components/vendor/MenuItemModal.vue";
@@ -123,7 +124,7 @@ async function confirmRemove() {
         <h2 class="eyebrow mb-2">{{ name }} <span class="num">· {{ list.length }}</span></h2>
         <ul class="card divide-y divide-line">
           <li v-for="item in list" :key="item.id" class="flex items-center gap-3 p-3 sm:gap-4" :class="!item.is_available && 'bg-paper/70'">
-            <FoodImage :src="item.image_url" :alt="item.name" class="h-14 w-14 shrink-0 text-xs sm:h-16 sm:w-16" :class="!item.is_available && 'opacity-50 grayscale'" rounded="rounded-md" />
+            <FoodImage :src="item.image_url" :example="exampleItemPhoto(item)" compact-tag :alt="item.name" class="h-14 w-14 shrink-0 text-xs sm:h-16 sm:w-16" :class="!item.is_available && 'opacity-50 grayscale'" rounded="rounded-md" />
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-baseline gap-x-2">
                 <p class="font-semibold" :class="!item.is_available && 'text-muted'">{{ item.name }}</p>

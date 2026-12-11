@@ -17,6 +17,9 @@ export const usePlatformStore = defineStore("platform", () => {
   const isOwner = computed(() => !!me.value?.isOwner);
   const permissions = computed(() => me.value?.permissions || []);
   const can = (key) => isOwner.value || permissions.value.includes(key);
+  /** Kinds of sensitive action unlocked right now: [{ kind, label, until }] (server-computed). */
+  const unlocks = ref([]);
+  const setUnlocks = (list) => (unlocks.value = Array.isArray(list) ? list : []);
 
   function setToken(t) {
     token.value = t;
@@ -25,6 +28,7 @@ export const usePlatformStore = defineStore("platform", () => {
   function clear() {
     token.value = null;
     me.value = null;
+    unlocks.value = [];
     writePlatformToken(null);
   }
 
@@ -67,17 +71,30 @@ export const usePlatformStore = defineStore("platform", () => {
   async function acknowledgeRecoveryCodes(ticket) {
     return (await platformApi.post("/auth/onboarding/acknowledge", { ticket, confirmed: true })).data;
   }
-  /** Fresh two-factor for sensitive actions: an authenticator code, or a security key. */
-  async function stepUp(code) {
-    const data = (await platformApi.post("/auth/step-up", { code })).data;
+  /**
+   * Two-factor for a sensitive action: an authenticator code, or a security key. `kind` is the
+   * kind of action being unlocked (from the server's STEP_UP_REQUIRED answer); that kind stays
+   * unlocked for the set time, other kinds still ask.
+   */
+  async function stepUp(code, kind = null) {
+    const data = (await platformApi.post("/auth/step-up", { code, ...(kind && { kind }) })).data;
     if (data.token) setToken(data.token);
+    if (data.unlocks) setUnlocks(data.unlocks);
     return data;
   }
-  async function stepUpWithSecurityKey() {
+  async function stepUpWithSecurityKey(kind = null) {
     const { options } = (await platformApi.post("/auth/step-up/security-key/options")).data;
     const response = await startAuthentication({ optionsJSON: options });
-    const data = (await platformApi.post("/auth/step-up/security-key", { response })).data;
+    const data = (await platformApi.post("/auth/step-up/security-key", { response, ...(kind && { kind }) })).data;
     if (data.token) setToken(data.token);
+    if (data.unlocks) setUnlocks(data.unlocks);
+    return data;
+  }
+  /** "Lock now": every unlocked kind of action asks for two-factor again. */
+  async function lock() {
+    const data = (await platformApi.post("/auth/lock")).data;
+    if (data.token) setToken(data.token);
+    setUnlocks([]);
     return data;
   }
 
@@ -86,6 +103,7 @@ export const usePlatformStore = defineStore("platform", () => {
     if (!token.value) return null;
     try {
       me.value = (await platformApi.get("/auth/me")).data;
+      setUnlocks(me.value?.unlocks);
       meLoadedAt = Date.now();
       return me.value;
     } catch (e) {
@@ -109,5 +127,5 @@ export const usePlatformStore = defineStore("platform", () => {
     }
   }
 
-  return { token, me, meAge, isSignedIn, isOwner, permissions, can, clear, login, startSetup, confirmSetup, verify, useRecoveryCode, verifyWithSecurityKey, acknowledgeRecoveryCodes, stepUp, stepUpWithSecurityKey, regenerateRecoveryCodes, loadMe, logout };
+  return { token, me, meAge, isSignedIn, isOwner, permissions, can, clear, login, startSetup, confirmSetup, verify, useRecoveryCode, verifyWithSecurityKey, acknowledgeRecoveryCodes, stepUp, stepUpWithSecurityKey, lock, unlocks, regenerateRecoveryCodes, loadMe, logout };
 });

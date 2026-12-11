@@ -15,11 +15,13 @@ import api from "../../composables/useApi.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { useMarketplace } from "../../composables/useMarketplace.js";
 import { clock, withinHours, STATUS } from "../../lib/format.js";
-import { sectorOf, sectorByKey, heroFashion, heroWatch, heroArmchair, sellClothing, sellHeels, sellBedroom } from "../../lib/marketplace.js";
+import { sectorOf, sectorByKey } from "../../lib/marketplace.js";
+import { siteImage } from "../../lib/siteImages.js";
 import ShopCard from "../../components/shop/ShopCard.vue";
 import SectorTile from "../../components/shop/SectorTile.vue";
 import SectionHeader from "../../components/shop/SectionHeader.vue";
 import ProductCard from "../../components/shop/ProductCard.vue";
+import PageSpot from "../../components/site/PageSpot.vue";
 
 const auth = useAuthStore();
 const router = useRouter();
@@ -203,9 +205,9 @@ onMounted(async () => {
         <!-- Illustrative collage (large screens) -->
         <div class="relative hidden lg:block" aria-hidden="true">
           <div class="grid grid-cols-5 grid-rows-2 gap-3">
-            <img :src="heroFashion" alt="" class="col-span-2 row-span-2 h-[360px] w-full rounded-2xl object-cover" />
-            <img :src="heroWatch" alt="" class="col-span-3 h-[174px] w-full rounded-2xl object-cover" />
-            <img :src="heroArmchair" alt="" class="col-span-3 h-[174px] w-full rounded-2xl object-cover object-[50%_60%]" />
+            <img :src="siteImage('home.hero.1')" alt="" class="col-span-2 row-span-2 h-[360px] w-full rounded-2xl object-cover" />
+            <img :src="siteImage('home.hero.2')" alt="" class="col-span-3 h-[174px] w-full rounded-2xl object-cover" />
+            <img :src="siteImage('home.hero.3')" alt="" class="col-span-3 h-[174px] w-full rounded-2xl object-cover object-[50%_60%]" />
           </div>
           <div v-if="market.loaded.value && market.vendors.value.length" class="absolute -bottom-5 left-5 rounded-xl bg-card px-4 py-3 shadow-[var(--shadow-pop)]">
             <p class="num display text-2xl font-semibold leading-none">{{ market.vendors.value.length }} <span class="text-base font-normal text-muted">approved businesses</span></p>
@@ -214,6 +216,9 @@ onMounted(async () => {
         </div>
       </div>
     </section>
+
+    <!-- Website blocks (Admin Portal → Website → Page content); nothing renders when empty -->
+    <PageSpot spot="home.top" class="mx-auto max-w-7xl px-4 sm:px-6 pb-8" />
 
     <!-- How it works (visitors) -->
     <section v-if="!auth.isAuthenticated" class="mx-auto max-w-7xl px-4 pb-4 sm:px-6" aria-labelledby="how-title">
@@ -234,6 +239,8 @@ onMounted(async () => {
         <SectorTile v-for="s in tiles" :key="s.key" :sector="s" :count="market.loaded.value ? market.counts.value[s.key] || 0 : null" />
       </div>
     </section>
+
+    <PageSpot spot="home.after_categories" class="mx-auto max-w-7xl px-4 sm:px-6 pt-14" />
 
     <p v-if="market.error.value" class="mx-auto mt-8 max-w-7xl px-4 sm:px-6" role="alert">
       <span class="block rounded-md bg-danger-soft px-4 py-3 text-sm text-danger">{{ market.error.value }} <button class="link ml-1" @click="market.load(true)">Try again</button></span>
@@ -263,6 +270,8 @@ onMounted(async () => {
       </div>
       <p v-else-if="market.loaded.value" class="mt-6 rounded-xl border border-dashed border-line-3 px-6 py-10 text-center text-muted">No businesses are listed yet.</p>
     </section>
+
+    <PageSpot spot="home.after_businesses" class="mx-auto max-w-7xl px-4 sm:px-6 pt-14" />
 
     <!-- 5. Collections the Owner published for the homepage -->
     <section v-for="c in collections" :key="c.id" class="mx-auto max-w-7xl px-4 pt-14 sm:px-6" :aria-labelledby="`col-${c.id}`">
@@ -343,11 +352,12 @@ onMounted(async () => {
           </div>
         </div>
         <div class="grid grid-cols-2 grid-rows-2 gap-2 p-2 md:p-3" aria-hidden="true">
-          <img :src="sellClothing" alt="" class="col-span-2 h-40 w-full rounded-xl object-cover md:h-full" />
-          <img :src="sellHeels" alt="" class="h-32 w-full rounded-xl object-cover md:h-full" />
-          <img :src="sellBedroom" alt="" class="h-32 w-full rounded-xl object-cover md:h-full" />
+          <img :src="siteImage('home.sell.1')" alt="" class="col-span-2 h-40 w-full rounded-xl object-cover md:h-full" />
+          <img :src="siteImage('home.sell.2')" alt="" class="h-32 w-full rounded-xl object-cover md:h-full" />
+          <img :src="siteImage('home.sell.3')" alt="" class="h-32 w-full rounded-xl object-cover md:h-full" />
         </div>
       </div>
     </section>
+    <PageSpot spot="home.bottom" class="mx-auto max-w-7xl px-4 sm:px-6 pt-14" />
   </div>
 </template>

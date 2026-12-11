@@ -5,6 +5,7 @@ import api, { errMsg } from "../../composables/useApi.js";
 import { rwf, when, PAYMENT } from "../../lib/format.js";
 import StatusPill from "../../components/ui/StatusPill.vue";
 import FoodImage from "../../components/ui/FoodImage.vue";
+import { exampleItemPhoto, exampleShopPhoto } from "../../lib/marketplace.js";
 import EmptyState from "../../components/ui/EmptyState.vue";
 
 const orders = ref([]);
@@ -63,7 +64,7 @@ onMounted(async () => {
     <ul v-else-if="list.length" class="mt-6 space-y-3">
       <li v-for="o in list" :key="o.id">
         <RouterLink :to="`/orders/${o.id}`" class="card flex gap-4 p-4 transition hover:shadow-[var(--shadow-pop)]">
-          <FoodImage :src="o.items[0]?.menu_item.image_url || o.vendor.cover_url" :alt="o.vendor.shop_name" class="h-20 w-20 shrink-0 text-xl" rounded="rounded-md" />
+          <FoodImage :src="o.items[0]?.menu_item.image_url || o.vendor.cover_url" :example="o.items[0]?.menu_item ? exampleItemPhoto(o.items[0].menu_item, o.vendor) : exampleShopPhoto(o.vendor)" compact-tag :alt="o.vendor.shop_name" class="h-20 w-20 shrink-0 text-xl" rounded="rounded-md" />
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <p class="font-semibold">{{ o.vendor.shop_name }}</p>

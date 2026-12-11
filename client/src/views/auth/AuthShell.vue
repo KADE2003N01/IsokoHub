@@ -1,10 +1,12 @@
 <script setup>
+import { computed } from "vue";
 import Logo from "../../components/ui/Logo.vue";
-// The smaller auth pages (verify, forgot, reset) use the default artwork.
-// The photo is illustrative only: it is not a listed shop or one of its products.
-defineProps({
-  image: { type: String, default: "https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=1400&q=72&auto=format&fit=crop" },
-});
+import { siteImage } from "../../lib/siteImages.js";
+// The smaller auth pages (verify, forgot, reset) use the log in photo (site image "auth.login",
+// replaceable in the Admin Portal). The photo is illustrative only: it is not a listed shop or
+// one of its products.
+const props = defineProps({ image: { type: String, default: null } });
+const shown = computed(() => props.image || siteImage("auth.login"));
 </script>
 
 <template>
@@ -17,7 +19,7 @@ defineProps({
       <p class="text-xs text-muted">IsokoHub · Development preview</p>
     </div>
     <div class="relative hidden lg:block">
-      <img :src="image" alt="" class="absolute inset-0 h-full w-full object-cover" />
+      <img :src="shown" alt="" class="absolute inset-0 h-full w-full object-cover" />
       <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent p-10 pt-32">
         <p class="display max-w-md text-2xl font-medium leading-snug text-white">Local shops and businesses, all in one marketplace.</p>
         <p class="mt-3 text-sm text-white/75">Browse what they sell, order online and collect from the shop.</p>

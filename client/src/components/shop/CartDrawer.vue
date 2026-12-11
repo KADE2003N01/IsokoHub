@@ -5,6 +5,7 @@ import { useCartStore } from "../../stores/cart.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { rwf } from "../../lib/format.js";
 import FoodImage from "../ui/FoodImage.vue";
+import { exampleItemPhoto } from "../../lib/marketplace.js";
 
 const cart = useCartStore();
 const auth = useAuthStore();
@@ -48,7 +49,7 @@ function checkout() {
         <template v-else>
           <ul class="flex-1 divide-y divide-line overflow-y-auto px-5">
             <li v-for="item in cart.items" :key="item.menu_item_id" class="flex gap-3 py-4">
-              <FoodImage :src="item.image_url" :alt="item.name" class="h-16 w-16 shrink-0 text-xs" />
+              <FoodImage :src="item.image_url" :example="exampleItemPhoto(item, cart.vendor)" compact-tag :alt="item.name" class="h-16 w-16 shrink-0 text-xs" />
               <div class="min-w-0 flex-1">
                 <div class="flex items-start justify-between gap-2">
                   <p class="text-sm font-semibold leading-snug">{{ item.name }}</p>

@@ -8,6 +8,7 @@ import { useRoute, useRouter } from "vue-router";
 import api, { errMsg } from "../../composables/useApi.js";
 import { SECTORS, sectorByKey } from "../../lib/marketplace.js";
 import ProductCard from "../../components/shop/ProductCard.vue";
+import PageSpot from "../../components/site/PageSpot.vue";
 
 const PAGE = 24;
 const route = useRoute();
@@ -90,6 +91,8 @@ const applyPrice = () => setQuery({ min: String(minInput.value || "").replace(/\
       {{ sector ? sector.blurb : "Everything businesses on IsokoHub list, from furniture and phones to meals and repairs. Each listing links to the business that offers it." }}
     </p>
 
+    <PageSpot spot="products.top" class="mt-6" />
+
     <div class="mt-6 flex flex-col gap-2 lg:flex-row">
       <label class="relative flex-1">
         <span class="sr-only">Search products and services</span>
@@ -156,5 +159,6 @@ const applyPrice = () => setQuery({ min: String(minInput.value || "").replace(/\
         <button class="btn btn-outline" :disabled="loadingMore" @click="more">{{ loadingMore ? "Loading…" : `Show more (${total - items.length} left)` }}</button>
       </div>
     </template>
+    <PageSpot spot="products.bottom" class="mt-12" />
   </div>
 </template>

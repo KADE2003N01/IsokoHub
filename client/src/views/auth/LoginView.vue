@@ -60,7 +60,7 @@ async function submit() {
 </script>
 
 <template>
-  <AuthShell image="https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=1400&q=72&auto=format&fit=crop">
+  <AuthShell>
     <h1 class="display text-[2.1rem] font-semibold">Welcome back</h1>
     <p class="mt-1 text-sm text-muted">Log in to order, or to run your shop.</p>
 
@@ -97,10 +97,7 @@ async function submit() {
       <ul class="space-y-1.5">
         <li><strong class="font-semibold text-ink-2">Still being built.</strong> IsokoHub is a development preview. Features, shops and data may change or be reset.</li>
         <li>
-          <strong class="font-semibold text-ink-2">Photos.</strong> Illustrative photos on these pages come from
-          <a href="https://unsplash.com" target="_blank" rel="noopener noreferrer" class="hover:underline underline-offset-2 hover:text-ink">Unsplash</a>
-          and are used under the
-          <a href="https://unsplash.com/license" target="_blank" rel="noopener noreferrer" class="hover:underline underline-offset-2 hover:text-ink">Unsplash License</a>.
+          <strong class="font-semibold text-ink-2">Photos.</strong> Illustrative photos on these pages belong to IsokoHub.
           They are not photos of listed shops or their products.
         </li>
         <li><strong class="font-semibold text-ink-2">Sample data.</strong> Shops, people, reviews and orders are fictional demo data. Any resemblance to real people is coincidental.</li>
