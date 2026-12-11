@@ -219,6 +219,55 @@ export async function applications(actor, query = {}) {
   return pageResult(items, total, p);
 }
 
+/**
+ * People → Candidates: every account with a candidate profile (CANDIDATE accounts, and customers
+ * who also applied for a job), with their applications. Search: name, email, phone or Account ID.
+ */
+export async function candidates(actor, query = {}) {
+  view(actor);
+  const p = paging(query);
+  const s = typeof query.q === "string" ? query.q.trim() : "";
+  const userWhere = {};
+  if (s) userWhere.OR = [{ name: { contains: s, mode: "insensitive" } }, { email: { contains: s, mode: "insensitive" } }, { phone: { contains: s } }, ...(/^[1-9]\d{7}$/.test(s) ? [{ user_ref: s }] : [])];
+  if (query.status === "suspended") userWhere.suspended_at = { not: null };
+  if (query.status === "active") Object.assign(userWhere, { suspended_at: null, email_verified_at: { not: null } });
+  if (query.status === "unverified") userWhere.email_verified_at = null;
+  const where = Object.keys(userWhere).length ? { user: userWhere } : {};
+  const [rows, total] = await Promise.all([
+    prisma.candidateProfile.findMany({
+      where,
+      orderBy: { id: "desc" },
+      take: p.take,
+      skip: p.skip,
+      select: {
+        id: true,
+        headline: true,
+        location: true,
+        user: { select: { id: true, user_ref: true, name: true, email: true, phone: true, role: true, email_verified_at: true, suspended_at: true, suspended_reason: true, created_at: true } },
+        _count: { select: { applications: true } },
+        applications: { orderBy: { id: "desc" }, take: 1, select: { id: true, status: true, submitted_at: true, vacancy: { select: { id: true, title: true } } } },
+      },
+    }),
+    prisma.candidateProfile.count({ where }),
+  ]);
+  const items = rows.map((c) => ({
+    profileId: c.id,
+    id: c.user.id,
+    userRef: c.user.user_ref,
+    name: c.user.name,
+    email: c.user.email,
+    phone: c.user.phone,
+    role: c.user.role,
+    status: c.user.suspended_reason === "Account deleted" ? "DELETED" : c.user.suspended_at ? "SUSPENDED" : c.user.email_verified_at ? "ACTIVE" : "UNVERIFIED",
+    joinedAt: c.user.created_at,
+    headline: c.headline,
+    location: c.location,
+    applications: c._count.applications,
+    latest: c.applications[0] ? { id: c.applications[0].id, status: c.applications[0].status, submittedAt: c.applications[0].submitted_at, vacancy: c.applications[0].vacancy.title } : null,
+  }));
+  return pageResult(items, total, p);
+}
+
 export async function application(actor, rawId, req = null, { auditSensitive = true } = {}) {
   view(actor);
   const ownerView = actor.role === "PLATFORM_OWNER";

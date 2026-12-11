@@ -195,17 +195,17 @@ export async function enrichAdmins(actor, data) {
   };
 }
 
-// ── Any account by User Reference (user:find) ──
+// ── Any account by Account ID (user:find) ──
 /** Owner only: the reference spans every role, so the lookup is as wide as the owner's view. */
 export async function findByUserRef(actor, raw) {
   authorize(actor, { ownerOnly: true, kind: "read" });
   const ref = parseUserRef(raw);
-  if (!ref) throw new AppError("Give an eight-digit User Reference (for example 48271639).", 400, "VALIDATION");
+  if (!ref) throw new AppError("Give an eight-digit Account ID (for example 48271639).", 400, "VALIDATION");
   const u = await prisma.user.findUnique({
     where: { user_ref: ref },
     select: { id: true, user_ref: true, role: true, name: true, email: true, email_verified_at: true, suspended_at: true, created_at: true, vendor: { select: { id: true, shop_name: true } }, platform_admin: { select: { status: true } } },
   });
-  if (!u) throw new AppError("No account has that User Reference.", 404, "NOT_FOUND");
+  if (!u) throw new AppError("No account has that Account ID.", 404, "NOT_FOUND");
   const next = {
     CUSTOMER: `npm run ops -- customer:show --id ${u.id}`,
     VENDOR: u.vendor ? `npm run ops -- vendor:show --id ${u.vendor.id}` : "Vendor account without a business record.",

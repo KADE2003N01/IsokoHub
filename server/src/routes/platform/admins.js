@@ -19,6 +19,7 @@ router.post("/admins/:id/restore", ...ownerChange, handle((req) => admins.restor
 router.post("/admins/:id/revoke", ...ownerChange, handle((req) => admins.revoke(req.actor, req.params.id, body(req).reason, req)));
 router.post("/admins/:id/sessions/end", ...ownerChange, handle((req) => admins.endSessions(req.actor, req.params.id, body(req).reason, req)));
 router.post("/admins/:id/2fa/reset", ...ownerChange, handle((req) => admins.resetTwoFactor(req.actor, req.params.id, body(req).reason, req)));
+router.post("/admins/:id/email/confirm", ...ownerChange, handle((req) => admins.confirmEmail(req.actor, req.params.id, body(req).reason, req)));
 router.post("/admins/:id/password-reset", ...ownerChange, handle((req) => admins.passwordReset(req.actor, req.params.id, body(req).reason, req)));
 router.post("/admins/:id/activate", ...ownerChange, handle((req) => admins.activate(req.actor, req.params.id, body(req), req)));
 router.post("/admins/:id/invitation/resend", ...ownerChange, handle((req) => admins.resendInvitation(req.actor, req.params.id, body(req).reason, req)));

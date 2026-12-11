@@ -7,7 +7,13 @@ import { config } from "../config/env.js";
 // Prisma's own log lines can quote query arguments (emails, hashes, tokens): they are
 // received as events and only their first line is printed, without email addresses.
 const levels = config.isProduction ? ["error"] : ["warn", "error"];
-const prisma = new PrismaClient({ log: levels.map((level) => ({ emit: "event", level })) });
+// Interactive transactions ($transaction(async (tx) => …)) default to 2 s to start and 5 s to
+// finish. The database is remote (Neon, us-east-2), so a transaction of several queries can pass
+// 5 s and fail with P2028 "Transaction not found". These limits apply to every transaction.
+const prisma = new PrismaClient({
+  log: levels.map((level) => ({ emit: "event", level })),
+  transactionOptions: { maxWait: 15000, timeout: 30000 },
+});
 for (const level of levels) {
   prisma.$on(level, (e) => {
     const line = String(e?.message || "").split("\n").find((l) => l.trim()) || "";

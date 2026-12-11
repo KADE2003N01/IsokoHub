@@ -101,9 +101,9 @@ test("migrations 5–11 on a populated database preserve every existing row", as
   const cats = await populated.query(`SELECT name, slug FROM "Category" ORDER BY name`);
   await check(t, cats.map((c) => c.name).join() === "Breakfast,Drinks,Lunch,Snacks" && cats.every((c) => /^[a-z0-9-]+$/.test(c.slug)), "categories filled from menus already in use (MenuItem unchanged)", cats);
 
-  // User Reference numbers (migration h): every existing account backfilled, unique, 8 digits.
+  // Account ID numbers (migration h): every existing account backfilled, unique, 8 digits.
   const refs = await populated.query(`SELECT id, user_ref FROM "User" ORDER BY id`);
-  await check(t, refs.length === 39 && refs.every((r) => /^[1-9][0-9]{7}$/.test(r.user_ref)), "every existing account got an eight-digit User Reference", refs.slice(0, 3));
+  await check(t, refs.length === 39 && refs.every((r) => /^[1-9][0-9]{7}$/.test(r.user_ref)), "every existing account got an eight-digit Account ID", refs.slice(0, 3));
   await check(t, new Set(refs.map((r) => r.user_ref)).size === refs.length, "…all different (one scope for customers, vendors, admins and the owner)");
   const steps = refs.slice(1).map((r, i) => Number(r.user_ref) - Number(refs[i].user_ref));
   await check(t, !steps.every((s) => s === steps[0]), "…not a sequence (no fixed step between consecutive accounts)", steps.slice(0, 5));

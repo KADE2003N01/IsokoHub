@@ -123,8 +123,25 @@ async function latestInvitations(userIds) {
   return latest;
 }
 
-async function view(u, invitation = undefined) {
+/**
+ * Security facts for several administrators in ONE query (enrolment PIN pending, codes locked,
+ * last sign-in). Per-admin lookups made the list cost 5 queries per row.
+ */
+async function securityFacts(ids) {
+  if (!ids.length) return new Map();
+  const rows = await prisma.$queryRaw`
+    SELECT u.id,
+           (s."enrollment_pin_hash" IS NOT NULL) AS "pinPending",
+           (s."locked_until" IS NOT NULL AND s."locked_until" > (now() AT TIME ZONE 'UTC')) AS "locked",
+           (SELECT max(l."created_at") FROM "AuditLog" l WHERE l."actor_id" = u.id AND l."action" = 'platform.login.success') AS "lastSignInAt"
+    FROM "User" u LEFT JOIN "PlatformAuthState" s ON s."user_id" = u.id
+    WHERE u.id = ANY(${ids}::int[])`;
+  return new Map(rows.map((r) => [r.id, { pinPending: !!r.pinPending, locked: !!r.locked, lastSignInAt: r.lastSignInAt }]));
+}
+
+async function view(u, invitation = undefined, facts = undefined) {
   const a = u.platform_admin;
+  const f = facts ?? (await securityFacts([u.id])).get(u.id) ?? { pinPending: false, locked: false, lastSignInAt: null };
   if (invitation === undefined) {
     const [latest] = await prisma.platformInvitation.findMany({
       where: { admin_user_id: u.id },
@@ -145,6 +162,8 @@ async function view(u, invitation = undefined) {
     email: u.email,
     status: a.status,
     accountSuspended: !!u.suspended_at,
+    emailVerified: !!u.email_verified_at,
+    joinedAt: u.created_at,
     responsibilities: a.responsibilities.map((r) => ({ key: r.responsibility_key, name: r.responsibility.name, permissions: r.responsibility.permissions, assignedAt: r.assigned_at })),
     grants: a.permissions,
     permissions: effectivePermissions(u),
@@ -171,18 +190,19 @@ async function view(u, invitation = undefined) {
       twoFactorEnabledAt: u.totp_enabled_at,
       recoveryCodesLeft: u._count.recovery_codes,
       securityKeys: u._count.webauthn_credentials,
-      enrollmentPinPending: await pins.isPending(u.id),
-      codesLocked: await mfa.isLocked(u.id),
+      enrollmentPinPending: f.pinPending,
+      codesLocked: f.locked,
     },
     // Kept for older clients/tests.
     twoFactorEnabled: !!u.totp_enabled_at,
     twoFactorEnabledAt: u.totp_enabled_at,
     recoveryCodesLeft: u._count.recovery_codes,
-    enrollmentPinPending: await pins.isPending(u.id),
-    codesLocked: await mfa.isLocked(u.id),
+    enrollmentPinPending: f.pinPending,
+    codesLocked: f.locked,
     appointedAt: a.created_at,
     appointedBy: a.appointed_by,
     updatedAt: a.updated_at,
+    lastSignInAt: f.lastSignInAt,
   };
 }
 
@@ -199,9 +219,10 @@ export async function list(actor, query = {}) {
     prisma.user.findMany({ where, select: SELECT, orderBy: { id: "asc" }, take: p.take, skip: p.skip }),
     prisma.user.count({ where }),
   ]);
-  const invitations = await latestInvitations(rows.map((u) => u.id));
+  const ids = rows.map((u) => u.id);
+  const [invitations, facts] = await Promise.all([latestInvitations(ids), securityFacts(ids)]);
   return {
-    admins: await Promise.all(rows.map((u) => view(u, invitations.get(u.id) || null))),
+    admins: await Promise.all(rows.map((u) => view(u, invitations.get(u.id) || null, facts.get(u.id)))),
     total,
     page: p.page,
     pageSize: p.pageSize,
@@ -327,6 +348,24 @@ export async function resetTwoFactor(actor, rawId, rawReason, req) {
   return { enrollmentPin: result.pin, expiresAt: result.expiresAt, pinValidMinutes: pins.PIN_MINUTES, ...(await get(actor, id)) };
 }
 
+/**
+ * Owner confirms an administrator's email address by hand (for example after checking it in person),
+ * when the address can't receive the confirmation mail. Owner only, needs a reason, audited.
+ */
+export async function confirmEmail(actor, rawId, rawReason, req) {
+  ownerOnly(actor, "grant");
+  const id = parseId(rawId);
+  const reason = parseReason(rawReason);
+  await prisma.$transaction(async (tx) => {
+    const t = await lockTarget(tx, actor, id);
+    if (t.status === "REVOKED") throw CONFLICT("This administrator's access was permanently revoked. It can't be changed.");
+    const { count } = await tx.user.updateMany({ where: { id, email_verified_at: null }, data: { email_verified_at: new Date() } });
+    if (!count) throw CONFLICT("This administrator's email is already confirmed.");
+    await audit.record({ actor: auditActor(actor), action: "platform.admin.email_confirmed", target: { type: "User", id }, reason, details: auditDetails(actor, { email: t.email, status: t.status, method: "owner_manual" }), req }, tx);
+  });
+  return get(actor, id);
+}
+
 /** Owner-authorised password reset: a code goes to the administrator's own platform email. 2FA still applies. */
 export async function passwordReset(actor, rawId, rawReason, req) {
   ownerOnly(actor, "grant");
@@ -384,10 +423,19 @@ export async function removeResponsibility(actor, rawId, key, rawReason, req) {
     const { count } = await tx.adminResponsibility.deleteMany({ where: { admin_id: id, responsibility_key: String(key) } });
     if (count !== 1) throw CONFLICT("This administrator doesn't have that responsibility.");
     const after = await tx.user.findUnique({ where: { id }, select: { role: true, platform_admin: { select: { permissions: true, responsibilities: { select: { responsibility: { select: { permissions: true } } } } } } } });
+    if (!effectivePermissions(after).length) throw CONFLICT("This is the administrator's last responsibility. Add another one first, or suspend the administrator instead.");
     const lost = effectivePermissions(before).filter((p) => !effectivePermissions(after).includes(p));
     await audit.record({ actor: auditActor(actor), action: "admin.responsibility_removed", target: { type: "User", id }, reason, details: auditDetails(actor, { email: t.email, responsibility: String(key), permissions_removed: lost }), req }, tx);
   });
   return get(actor, id);
+}
+
+const PERMS_SELECT = { role: true, platform_admin: { select: { permissions: true, responsibilities: { select: { responsibility: { select: { permissions: true } } } } } } };
+
+/** Safeguard: an administrator always keeps at least one permission (checked inside the change's transaction). */
+async function assertKeepsPermissions(tx, id, message) {
+  const u = await tx.user.findUnique({ where: { id }, select: PERMS_SELECT });
+  if (!effectivePermissions(u).length) throw CONFLICT(message);
 }
 
 /** Replaces only individually assigned grants; responsibility-derived permissions are untouched. */
@@ -402,6 +450,7 @@ export async function updatePermissions(actor, rawId, rawPermissions, rawReason,
     const before = await tx.platformAdmin.findUnique({ where: { user_id: id }, select: { permissions: true } });
     const { count } = await tx.platformAdmin.updateMany({ where: { user_id: id, status: target.status }, data: { permissions: grants } });
     if (count !== 1) throw CONFLICT("This administrator changed meanwhile. Reload and try again.");
+    await assertKeepsPermissions(tx, id, "That would leave the administrator with no permissions. Give them a responsibility first.");
     await audit.record({
       actor: auditActor(actor),
       action: "admin.permissions_updated",
@@ -687,6 +736,7 @@ export async function activate(actor, rawId, input = {}, req = null) {
       await tx.adminResponsibility.deleteMany({ where: { admin_id: id } });
       await tx.adminResponsibility.createMany({ data: resp.map((k) => ({ admin_id: id, responsibility_key: k, assigned_by_id: auditActor(actor).id })) });
     }
+    await assertKeepsPermissions(tx, id, "This administrator has no responsibilities. Assign at least one before activating.");
     const { count } = await tx.platformAdmin.updateMany({ where: { user_id: id, status: "PENDING_ONBOARDING" }, data: { status: "ACTIVE", activated_at: new Date(), activated_by_id: auditActor(actor).id } });
     if (count !== 1) throw CONFLICT("This administrator was changed meanwhile. Reload and try again.");
     if (t.application_id) {

@@ -1,4 +1,4 @@
-// User Reference parsing (no database): only a well-formed eight-digit reference is recognised.
+// Account ID parsing (no database): only a well-formed eight-digit reference is recognised.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseUserRef, userRefClauses, USER_REF_PATTERN } from "../../src/platform/userRef.js";

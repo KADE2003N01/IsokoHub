@@ -292,6 +292,7 @@ export async function me(platform) {
     user: { id: u.id, userRef: u.user_ref, name: u.name, email: u.email, role: u.role, avatarUrl: u.avatar_url || null },
     isOwner: platform.isOwner,
     permissions: platform.permissions,
+    responsibilities: (u.platform_admin?.responsibilities || []).map((r) => r.responsibility.name),
     twoFactorEnabledAt: u.totp_enabled_at,
     recoveryCodesLeft: left,
     securityKeys: await prisma.webAuthnCredential.count({ where: { user_id: u.id, revoked_at: null } }),

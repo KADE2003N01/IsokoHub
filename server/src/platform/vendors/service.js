@@ -51,7 +51,7 @@ const LIST_SELECT = {
   id: true, shop_name: true, location: true, cuisine: true, phone: true, is_open: true, created_at: true, rating_avg: true, rating_count: true,
   approval_status: true, approval_basis: true, submitted_at: true, reviewed_at: true, rejection_reason: true, identity_verified_at: true, ownership_verified_at: true,
   suspended_at: true, suspended_reason: true,
-  user: { select: { id: true, user_ref: true, name: true, email: true, phone: true, suspended_at: true, email_verified_at: true } },
+  user: { select: { id: true, user_ref: true, name: true, email: true, phone: true, suspended_at: true, suspended_reason: true, email_verified_at: true, created_at: true } },
   _count: { select: { menu_items: true, orders: true, members: true } },
 };
 
@@ -70,7 +70,7 @@ const row = (v) => ({
   ownershipVerifiedAt: v.ownership_verified_at,
   businessSuspended: !!v.suspended_at,
   visible: isVendorVisible(v),
-  owner: { id: v.user.id, userRef: v.user.user_ref, name: v.user.name, email: v.user.email, accountSuspended: !!v.user.suspended_at, emailVerified: !!v.user.email_verified_at },
+  owner: { id: v.user.id, userRef: v.user.user_ref, name: v.user.name, email: v.user.email, phone: v.user.phone, deleted: v.user.suspended_reason === "Account deleted", accountSuspended: !!v.user.suspended_at, joinedAt: v.user.created_at, emailVerified: !!v.user.email_verified_at },
   counts: { menuItems: v._count.menu_items, orders: v._count.orders, staff: v._count.members },
   rating: { average: v.rating_avg, count: v.rating_count },
   submittedAt: v.submitted_at,
@@ -289,10 +289,10 @@ async function setAccountSuspension(actor, rawId, rawReason, req, suspend) {
     const [u] = await tx.$queryRaw`SELECT id, role, email, suspended_at FROM "User" WHERE id = ${userId} FOR UPDATE`;
     if (!u || u.role !== "VENDOR") throw NOT_FOUND("Vendor account");
     const { count } = await tx.user.updateMany({
-      where: { id: userId, role: "VENDOR", suspended_at: suspend ? null : { not: null } },
+      where: { id: userId, role: "VENDOR", suspended_at: suspend ? null : { not: null }, ...(!suspend && { OR: [{ suspended_reason: null }, { suspended_reason: { not: "Account deleted" } }] }) },
       data: suspend ? { suspended_at: new Date(), suspended_reason: reason, token_version: { increment: 1 } } : { suspended_at: null, suspended_reason: null },
     });
-    if (count !== 1) throw CONFLICT(suspend ? "This vendor account is already suspended." : "This vendor account isn't suspended.");
+    if (count !== 1) throw CONFLICT(suspend ? "This vendor account is already suspended." : "This vendor account isn't suspended, or it was deleted.");
     await audit.record({ actor: auditActor(actor), action: suspend ? "vendor.account_suspended" : "vendor.account_reinstated", target: { type: "User", id: userId }, reason, details: auditDetails(actor, { email: u.email, business_id: id, shop, ...(suspend && { sessions_ended: true }) }), req }, tx);
   });
   return get(actor, id).catch(() => ({ ok: true }));

@@ -39,6 +39,7 @@ router.post("/recruitment/vacancies/:id/publish", ...change, handle((req) => rec
 router.post("/recruitment/vacancies/:id/close", ...change, handle((req) => rec.closeVacancy(req.actor, req.params.id, req)));
 router.post("/recruitment/vacancies/:id/invitations", ...change, handle((req) => rec.inviteCandidate(req.actor, req.params.id, body(req), req), 201));
 
+router.get("/recruitment/candidates", ...signedIn, handle((req) => rec.candidates(req.actor, req.query)));
 router.get("/recruitment/applications", ...signedIn, handle((req) => rec.applications(req.actor, req.query)));
 router.get("/recruitment/applications/:id", ...signedIn, handle((req) => rec.application(req.actor, req.params.id, req)));
 router.post("/recruitment/applications/:id/shortlist", ...signedIn, handle((req) => rec.shortlist(req.actor, req.params.id, req)));

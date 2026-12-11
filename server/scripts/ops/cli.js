@@ -168,7 +168,7 @@ const pageQuery = (o) => ({ q: o.q ?? o.search, status: o.status, page: o.page, 
 
 // Customers
 const CUSTOMER_COLUMNS = [
-  ["ID", (r) => r.id], ["User Reference", (r) => dash(r.userRef)], ["Name", (r) => r.name], ["Email", (r) => r.email], ["Phone", (r) => dash(r.phone)], ["Address", (r) => dash(r.address)],
+  ["ID", (r) => r.id], ["Account ID", (r) => dash(r.userRef)], ["Name", (r) => r.name], ["Email", (r) => r.email], ["Phone", (r) => dash(r.phone)], ["Address", (r) => dash(r.address)],
   ["Pending email", (r) => dash(r.pendingEmail)], ["Status", (r) => r.status], ["Email verified", (r) => (r.emailVerifiedAt ? at(r.emailVerifiedAt) : "No")],
   ["Sign-in", (r) => r.signInMethods], ["Orders", (r) => r.orders], ["Spent (completed)", (r) => money(r.totalSpent)], ["Last order", (r) => at(r.lastOrderAt)],
   ["Reviews", (r) => r.reviews], ["Favourites", (r) => r.favorites],
@@ -178,7 +178,7 @@ const CUSTOMER_COLUMNS = [
 ];
 const customerPage = (d, c) => `${grid(d.items, CUSTOMER_COLUMNS, c, { title: (r) => `Customer #${r.id} · ${r.name}` })}\n  Page ${d.page}/${d.pages}, ${d.total} total\n${LEGEND}`;
 def("customer:list", { area: "Customers", kind: READ, summary: "List customers with every recorded detail (--status active|suspended|unverified, --page, --layout)", run: async (c) => c.svc.reports.enrichCustomers(c.reader, await c.svc.customers.list(c.reader, pageQuery(c.opts))), show: customerPage });
-def("customer:search", { area: "Customers", kind: READ, summary: "Search customers by name, email, phone, id or 8-digit User Reference (--q <text>)", run: async (c) => { if (!c.opts.q && !c.opts._[0]) throw new CliError("Give --q <text>"); return c.svc.reports.enrichCustomers(c.reader, await c.svc.customers.list(c.reader, { ...pageQuery(c.opts), q: c.opts.q ?? c.opts._[0] })); }, show: customerPage });
+def("customer:search", { area: "Customers", kind: READ, summary: "Search customers by name, email, phone, id or 8-digit Account ID (--q <text>)", run: async (c) => { if (!c.opts.q && !c.opts._[0]) throw new CliError("Give --q <text>"); return c.svc.reports.enrichCustomers(c.reader, await c.svc.customers.list(c.reader, { ...pageQuery(c.opts), q: c.opts.q ?? c.opts._[0] })); }, show: customerPage });
 def("customer:show", { area: "Customers", kind: READ, summary: "Customer profile, verification, registration and order summary (--id)", run: (c) => c.svc.customers.get(c.reader, idArg(c.opts)) });
 def("customer:orders", { area: "Customers", kind: READ, summary: "A customer's orders (--id, --page)", run: (c) => c.svc.customers.orders(c.reader, idArg(c.opts), pageQuery(c.opts)), show: (d) => table(d.items, [["Order", (r) => r.code], ["Shop", (r) => r.vendor.shop_name], ["Status", (r) => r.status], ["Total", (r) => r.total_amount], ["Payment", (r) => `${r.payment_method}/${r.payment_status}`], ["Placed", (r) => when(r.created_at)]]) });
 def("customer:audit", { area: "Customers", kind: READ, summary: "Audit history of a customer account (--id)", run: (c) => c.svc.customers.auditHistory(c.reader, idArg(c.opts), pageQuery(c.opts)), show: (d) => auditTable(d) });
@@ -190,7 +190,7 @@ def("customer:password-reset", { area: "Customers", kind: REMOVE, reason: true, 
 // Vendors / businesses
 const VENDOR_COLUMNS = [
   ["ID", (r) => r.id], ["Code", (r) => dash(r.businessCode)], ["Shop", (r) => r.shopName], ["Business type", (r) => dash(r.businessType)], ["Sector", (r) => dash(r.sector)],
-  ["Cuisine", (r) => dash(r.cuisineIfFood)], ["Owner", (r) => r.owner.name], ["Owner User Reference", (r) => dash(r.owner.userRef)], ["Owner email", (r) => r.owner.email], ["Owner phone", (r) => dash(r.owner.phone)],
+  ["Cuisine", (r) => dash(r.cuisineIfFood)], ["Owner", (r) => r.owner.name], ["Owner Account ID", (r) => dash(r.owner.userRef)], ["Owner email", (r) => r.owner.email], ["Owner phone", (r) => dash(r.owner.phone)],
   ["Shop phone", (r) => dash(r.shopPhone)], ["Location", (r) => dash(r.location)], ["Hours", (r) => dash(r.hours)], ["Accepting orders", (r) => yes(r.acceptingOrders)],
   ["Open now", (r) => yes(r.openNow)], ["Prep (min)", (r) => dash(r.prepMinutes)], ["Pickup slot capacity", (r) => dash(r.slotCapacity)],
   ["Items (active/all)", (r) => `${r.activeItems}/${r.counts.menuItems}`], ["Staff", (r) => r.counts.staff], ["Orders", (r) => r.counts.orders],
@@ -203,7 +203,7 @@ const VENDOR_COLUMNS = [
 ];
 const vendorPage = (d, c) => `${grid(d.items, VENDOR_COLUMNS, c, { title: (r) => `Business #${r.id} · ${r.shopName}` })}\n  Page ${d.page}/${d.pages}, ${d.total} total\n${LEGEND}`;
 def("vendor:list", { area: "Vendors and businesses", kind: READ, summary: "List businesses with every recorded detail (--approval PENDING|APPROVED|REJECTED, --status suspended|legacy, --layout)", run: async (c) => c.svc.reports.enrichVendors(c.reader, await c.svc.vendors.list(c.reader, pageQuery(c.opts))), show: vendorPage });
-def("vendor:search", { area: "Vendors and businesses", kind: READ, summary: "Search businesses by shop, owner, location, id or the owner's 8-digit User Reference (--q)", run: async (c) => { if (!c.opts.q && !c.opts._[0]) throw new CliError("Give --q <text>"); return c.svc.reports.enrichVendors(c.reader, await c.svc.vendors.list(c.reader, { ...pageQuery(c.opts), q: c.opts.q ?? c.opts._[0] })); }, show: vendorPage });
+def("vendor:search", { area: "Vendors and businesses", kind: READ, summary: "Search businesses by shop, owner, location, id or the owner's 8-digit Account ID (--q)", run: async (c) => { if (!c.opts.q && !c.opts._[0]) throw new CliError("Give --q <text>"); return c.svc.reports.enrichVendors(c.reader, await c.svc.vendors.list(c.reader, { ...pageQuery(c.opts), q: c.opts.q ?? c.opts._[0] })); }, show: vendorPage });
 def("vendor:show", { area: "Vendors and businesses", kind: READ, summary: "Business profile, owner/representatives, staff, approval and verification (--id = business id)", run: (c) => c.svc.vendors.get(c.reader, idArg(c.opts)) });
 def("vendor:audit", { area: "Vendors and businesses", kind: READ, summary: "Audit history of a business and its owner account (--id)", run: (c) => c.svc.vendors.auditHistory(c.reader, idArg(c.opts), pageQuery(c.opts)), show: (d) => auditTable(d) });
 def("vendor:applications", { area: "Vendors and businesses", kind: READ, summary: "Pending business applications, oldest first (--status REJECTED for rejected)", run: (c) => c.svc.vendors.applications(c.reader, { ...pageQuery(c.opts), status: c.opts.status }), show: (d, c) => COMMANDS["vendor:list"].show(d, c) });
@@ -226,7 +226,7 @@ def("vendor:password-reset", { area: "Vendors and businesses", kind: REMOVE, rea
 
 // Platform administrators
 const ADMIN_COLUMNS = [
-  ["ID", (r) => r.id], ["User Reference", (r) => dash(r.userRef)], ["Name", (r) => r.name], ["Email", (r) => r.email], ["Phone", (r) => dash(r.phone)], ["Status", (r) => r.status],
+  ["ID", (r) => r.id], ["Account ID", (r) => dash(r.userRef)], ["Name", (r) => r.name], ["Email", (r) => r.email], ["Phone", (r) => dash(r.phone)], ["Status", (r) => r.status],
   ["Title", (r) => dash(r.employment?.title)], ["Employment", (r) => dash(r.employment?.type)], ["Start date", (r) => (r.employment?.startDate ? String(r.employment.startDate).slice(0, 10) : NONE)],
   ["Linked account", (r) => (r.appointment.linkedAccount ? `#${r.appointment.linkedAccount.id} ${r.appointment.linkedAccount.role} ${r.appointment.linkedAccount.email}` : NONE)],
   ["Application", (r) => (r.appointment.applicationId ? `#${r.appointment.applicationId}` : NONE)], ["Source", (r) => r.appointment.source],
@@ -244,7 +244,7 @@ const adminRows = (d, c) => grid(d.admins, ADMIN_COLUMNS, c, { title: (r) => `Ad
 const adminPageRows = (d, c) => `${adminRows(d, c)}\n  Page ${d.page}/${d.pages}, ${d.total} total\n${LEGEND}`;
 const invitationRows = (d) => table(d.invitations, [["Email", (r) => r.email], ["Admin", (r) => r.adminName], ["Appointment", (r) => r.adminStatus], ["Invitation", (r) => r.status], ["Email status", (r) => r.emailStatus], ["Expires", (r) => when(r.expiresAt)], ["Provider ID", (r) => r.providerMessageId], ["Error", (r) => r.emailErrorCode]]);
 def("admin:list", { area: "Platform administrators", kind: READ, summary: "List administrators with every recorded detail (--status PENDING_ONBOARDING|ACTIVE|SUSPENDED|REVOKED, --page, --page-size, --layout)", run: async (c) => c.svc.reports.enrichAdmins(c.reader, await c.svc.admins.list(c.reader, { ...pageQuery(c.opts), status: c.opts.status })), show: adminPageRows });
-def("admin:search", { area: "Platform administrators", kind: READ, summary: "Search administrators by name, email, id or 8-digit User Reference (--q, --page, --page-size)", run: async (c) => c.svc.reports.enrichAdmins(c.reader, await c.svc.admins.list(c.reader, { ...pageQuery(c.opts), q: c.opts.q ?? c.opts._[0] })), show: adminPageRows });
+def("admin:search", { area: "Platform administrators", kind: READ, summary: "Search administrators by name, email, id or 8-digit Account ID (--q, --page, --page-size)", run: async (c) => c.svc.reports.enrichAdmins(c.reader, await c.svc.admins.list(c.reader, { ...pageQuery(c.opts), q: c.opts.q ?? c.opts._[0] })), show: adminPageRows });
 def("admin:journey", {
   area: "Platform administrators",
   kind: READ,
@@ -257,9 +257,9 @@ def("admin:journey", {
   },
   show: (d, c) => {
     const who = [
-      d.candidate && `  Candidate:     ${d.candidate.name} <${d.candidate.email}> (account #${d.candidate.id}, User Reference: ${dash(d.candidate.userRef)})`,
+      d.candidate && `  Candidate:     ${d.candidate.name} <${d.candidate.email}> (account #${d.candidate.id}, Account ID: ${dash(d.candidate.userRef)})`,
       d.application && `  Application:   #${d.application.id} for "${d.application.vacancy}", status ${d.application.status}`,
-      d.administrator ? `  Administrator: #${d.administrator.id} ${d.administrator.name} <${d.administrator.email}> (User Reference: ${dash(d.administrator.userRef)}), status ${d.administrator.status} (${d.administrator.source.toLowerCase()} appointment)` : "  Administrator: not appointed yet",
+      d.administrator ? `  Administrator: #${d.administrator.id} ${d.administrator.name} <${d.administrator.email}> (Account ID: ${dash(d.administrator.userRef)}), status ${d.administrator.status} (${d.administrator.source.toLowerCase()} appointment)` : "  Administrator: not appointed yet",
     ].filter(Boolean);
     const steps = grid(d.steps, [["#", (s) => s.step], ["Step", (s) => s.name], ["Result", (s) => s.status], ["Date (UTC)", (s) => at(s.at)], ["By", (s) => dash(s.by)], ["Waiting on", (s) => dash(s.waitingOn)], ["Note", (s) => dash(s.note)]], c, { title: (s) => `Step ${s.step} · ${s.name}` });
     return [...who, "", steps, "", `  Next action: ${d.nextAction}`, "  DONE = recorded as completed · WAITING = someone must act · NOT STARTED · FAILED = refused, expired or rejected · UNKNOWN = no record proves the result · N/A = not part of this path"].join("\n");
@@ -309,7 +309,7 @@ def("admin:responsibility:remove", { area: "Platform administrators", kind: REMO
 // Owner
 def("owner:status", { area: "Platform owner", kind: READ, summary: "Owner account and security state", run: (c) => c.svc.owner.status(c.reader) });
 const PEOPLE_COLUMNS = [
-  ["Role", (r) => r.role], ["ID", (r) => r.id], ["User Reference", (r) => dash(r.userRef)], ["Name", (r) => r.name], ["Email", (r) => r.email], ["Phone", (r) => dash(r.phone)],
+  ["Role", (r) => r.role], ["ID", (r) => r.id], ["Account ID", (r) => dash(r.userRef)], ["Name", (r) => r.name], ["Email", (r) => r.email], ["Phone", (r) => dash(r.phone)],
   ["Email verified", (r) => (r.emailVerifiedAt ? at(r.emailVerifiedAt) : "No")], ["Status", (r) => r.status], ["Account", (r) => (r.accountSuspended ? "SUSPENDED" : "active")],
   ["Created", (r) => at(r.createdAt)], ["2FA", (r) => (r.securityState?.twoFactorEnabled ? `on since ${at(r.securityState.twoFactorSince)}` : "not set up")],
   ["Recovery codes left", (r) => dash(r.securityState?.recoveryCodesLeft)], ["Security keys", (r) => dash(r.securityState?.securityKeys)],
@@ -320,10 +320,10 @@ const PEOPLE_COLUMNS = [
 def("user:find", {
   area: "Platform owner",
   kind: READ,
-  summary: "Find any account (customer, vendor, candidate, administrator, owner) by its 8-digit User Reference (--ref)",
+  summary: "Find any account (customer, vendor, candidate, administrator, owner) by its 8-digit Account ID (--ref)",
   run: (c) => c.svc.reports.findByUserRef(c.reader, c.opts.ref ?? c.opts._[0]),
   show: (d) => [
-    `  User Reference: ${d.userRef}`,
+    `  Account ID: ${d.userRef}`,
     `  Account:        #${d.id} ${d.name} <${d.email}>`,
     `  Role:           ${d.role}${d.business ? ` (business #${d.business.id} ${d.business.shopName})` : ""}`,
     `  Status:         ${d.status}`,
@@ -418,7 +418,7 @@ def("recruitment:pipeline", {
   summary: "Every candidate and how far they got, one row each (--vacancy-id, --status, --stage review|interview|decision|offer|onboarding|appointed|closed, --from/--to YYYY-MM-DD, --page)",
   run: (c) => c.svc.reports.pipeline(c.reader, { vacancyId: c.opts["vacancy-id"], status: c.opts.status, stage: c.opts.stage, from: c.opts.from, to: c.opts.to, page: c.opts.page, pageSize: c.opts["page-size"] }),
   show: (d, c) => `${grid(d.items, [
-    ["App", (r) => r.applicationId], ["User Reference", (r) => dash(r.userRef)], ["Applicant", (r) => r.name], ["Email", (r) => r.email], ["Position", (r) => r.vacancy], ["Applied", (r) => at(r.submittedAt)],
+    ["App", (r) => r.applicationId], ["Account ID", (r) => dash(r.userRef)], ["Applicant", (r) => r.name], ["Email", (r) => r.email], ["Position", (r) => r.vacancy], ["Applied", (r) => at(r.submittedAt)],
     ["Shortlisted", (r) => stepCell(r.shortlisted)], ["Interview", (r) => stepCell(r.interview)], ["Assessment", (r) => stepCell(r.assessment)],
     ["Identity", (r) => stepCell(r.identity)], ["References", (r) => stepCell(r.references)],
     ["Decision", (r) => (r.decision.status === "DONE" ? "✓ approved" : r.decision.status === "FAILED" ? `✗ ${/withdrawn/i.test(r.decision.note || "") ? "withdrawn" : "rejected"}` : stepCell(r.decision))],

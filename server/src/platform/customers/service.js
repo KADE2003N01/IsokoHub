@@ -13,6 +13,7 @@ import { AppError } from "../../utils/errors.js";
 import { authorize, can, auditActor, auditDetails, parseId, parseReason, paging, pageResult, NOT_FOUND, CONFLICT } from "../actors.js";
 import { auditFor } from "../auditQuery.js";
 import { userRefClauses } from "../userRef.js";
+import { DELETED_REASON } from "../accounts/deleteService.js";
 
 const KIND = "Customer";
 
@@ -26,12 +27,13 @@ function searchWhere(q) {
 }
 
 export function statusOf(u) {
+  if (u.suspended_reason === DELETED_REASON) return "DELETED";
   if (u.suspended_at) return "SUSPENDED";
   if (!u.email_verified_at) return "UNVERIFIED";
   return "ACTIVE";
 }
 
-const LIST_SELECT = { id: true, user_ref: true, name: true, email: true, phone: true, email_verified_at: true, google_id: true, suspended_at: true, created_at: true, _count: { select: { orders: true } } };
+const LIST_SELECT = { id: true, user_ref: true, name: true, email: true, phone: true, email_verified_at: true, google_id: true, suspended_at: true, suspended_reason: true, created_at: true, _count: { select: { orders: true } } };
 
 const row = (u) => ({
   id: u.id,
@@ -148,8 +150,8 @@ export async function reinstate(actor, rawId, rawReason, req = null) {
   const reason = parseReason(rawReason);
   await prisma.$transaction(async (tx) => {
     const u = await lock(tx, id);
-    const { count } = await tx.user.updateMany({ where: { id, role: "CUSTOMER", suspended_at: { not: null } }, data: { suspended_at: null, suspended_reason: null } });
-    if (count !== 1) throw CONFLICT("This customer isn't suspended.");
+    const { count } = await tx.user.updateMany({ where: { id, role: "CUSTOMER", suspended_at: { not: null }, OR: [{ suspended_reason: null }, { suspended_reason: { not: DELETED_REASON } }] }, data: { suspended_at: null, suspended_reason: null } });
+    if (count !== 1) throw CONFLICT("This customer isn't suspended, or the account was deleted.");
     await audit.record({ actor: auditActor(actor), action: "customer.reinstated", target: { type: "User", id }, reason, details: auditDetails(actor, { email: u.email, suspended_since: u.suspended_at }), req }, tx);
   });
   return get(actor, id).catch(() => ({ ok: true }));

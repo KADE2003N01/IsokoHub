@@ -1,4 +1,4 @@
-// User Reference numbers: permanent eight-digit identifiers, one scope for every role.
+// Account ID numbers: permanent eight-digit identifiers, one scope for every role.
 // They are generated and protected by the database (migration h_user_reference_numbers);
 // this module only recognises them in search input. Never shown on public pages.
 
@@ -11,7 +11,7 @@ export function parseUserRef(input) {
   return USER_REF_PATTERN.test(s) ? s : null;
 }
 
-/** Prisma OR-clause additions for a search box: matches a User Reference exactly. */
+/** Prisma OR-clause additions for a search box: matches an Account ID exactly. */
 export function userRefClauses(q, path = (ref) => ({ user_ref: ref })) {
   const ref = parseUserRef(q);
   return ref ? [path(ref)] : [];
