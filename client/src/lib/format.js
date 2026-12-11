@@ -3,8 +3,28 @@ const rwfFmt = new Intl.NumberFormat("en-US");
 export const rwf = (n) => `${rwfFmt.format(Math.round(n || 0))} RWF`;
 export const num = (n) => rwfFmt.format(Math.round(n || 0));
 
+const valid = (d) => d !== null && d !== undefined && d !== "" && !Number.isNaN(new Date(d).getTime());
+
+// The one timestamp style for the whole app: "Tue, Dec 8, 2026, 09:19 PM".
+const STAMP = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true });
+const DATE_ONLY = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+const CLOCK = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hour12: true });
+
+/** Full timestamp: "Tue, Dec 8, 2026, 09:19 PM" ("" when there is no date). */
+export function stamp(d) {
+  return valid(d) ? STAMP.format(new Date(d)) : "";
+}
+
+/** For values that are a calendar day with no time (e.g. "2026-12-20"): "Sun, Dec 20, 2026". */
+export function dateOnly(d) {
+  if (!valid(d)) return "";
+  const x = typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(`${d}T00:00:00`) : new Date(d);
+  return DATE_ONLY.format(x);
+}
+
+/** Time of day: "09:19 PM". */
 export function clock(d) {
-  return new Date(d).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return valid(d) ? CLOCK.format(new Date(d)) : "";
 }
 
 export function shortDate(d) {
@@ -22,8 +42,11 @@ export function dayLabel(d) {
 }
 
 export function when(d) {
-  return `${dayLabel(d)}, ${clock(d)}`;
+  return stamp(d);
 }
+
+/** Reference ID for a job application, shown instead of the raw database number. */
+export const appRef = (id) => `APP-${String(id).padStart(6, "0")}`;
 
 export function ago(d) {
   const s = Math.round((Date.now() - new Date(d).getTime()) / 1000);

@@ -257,7 +257,7 @@ function logout() {
         </div>
         <div v-else-if="application && !application.visible" class="mb-4 rounded-lg border px-4 py-3 text-sm" :class="application.status === 'REJECTED' || application.business_suspended ? 'border-danger/40 bg-danger-soft' : 'border-line bg-paper-2'">
           <template v-if="application.business_suspended">
-            <strong>Your business is suspended.</strong> Customers can't see your shop. <span v-if="application.suspended_reason">Reason: {{ application.suspended_reason }}</span> Contact <RouterLink to="/vendor/support" class="underline">support</RouterLink>.
+            <strong>Your business is suspended.</strong> Customers can't see your shop. <span v-if="application.suspended_reason">Reason: {{ application.suspended_reason }}</span> Contact <RouterLink to="/vendor/support" class="hover:underline">support</RouterLink>.
           </template>
           <template v-else-if="application.status === 'PENDING'">
             <strong>Your business is waiting for IsokoHub's approval.</strong> You can set up your shop now; customers will see it once it's approved.

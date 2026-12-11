@@ -40,7 +40,7 @@ async function create() {
   try {
     const { data } = await api.post("/support/cases", { ...form.value, orderId: form.value.orderId || undefined });
     form.value = { category: "", subject: "", message: "", orderId: "" };
-    toast.success(`Case ${data.case.reference} opened. We'll reply here.`);
+    toast.success(`Case opened. Your Reference ID is ${data.case.reference}. We'll reply here.`);
     await load();
     open.value = data.case;
     creating.value = false;
@@ -82,7 +82,7 @@ const LABEL = { OPEN: "Open", IN_PROGRESS: "In progress", ESCALATED: "In progres
         <li v-for="c in cases || []" :key="c.id">
           <button class="w-full rounded-xl border p-3 text-left text-sm" :class="open?.id === c.id ? 'border-forest bg-forest-soft' : 'border-line bg-card'" @click="show(c.id)">
             <p class="font-medium">{{ c.subject }}</p>
-            <p class="text-xs text-muted">{{ c.reference }} · {{ LABEL[c.status] }} · {{ when(c.updated_at) }}</p>
+            <p class="text-xs text-muted">Reference ID {{ c.reference }} · {{ LABEL[c.status] }} · {{ when(c.updated_at) }}</p>
           </button>
         </li>
       </ul>
@@ -99,7 +99,7 @@ const LABEL = { OPEN: "Open", IN_PROGRESS: "In progress", ESCALATED: "In progres
 
       <section v-else-if="open" class="card p-5">
         <div class="flex flex-wrap items-start justify-between gap-2">
-          <div><h2 class="text-lg font-semibold">{{ open.subject }}</h2><p class="text-xs text-muted">{{ open.reference }} · {{ categories[open.category] }}<template v-if="open.order"> · order {{ open.order.code }}</template></p></div>
+          <div><h2 class="text-lg font-semibold">{{ open.subject }}</h2><p class="text-xs text-muted">Reference ID <span class="font-mono font-semibold text-ink">{{ open.reference }}</span> · {{ categories[open.category] }}<template v-if="open.order"> · order {{ open.order.code }}</template></p></div>
           <span class="tag bg-forest-soft text-forest">{{ LABEL[open.status] }}</span>
         </div>
         <p v-if="open.resolution" class="mt-3 rounded-lg bg-forest-soft p-3 text-sm"><strong>Resolution:</strong> {{ open.resolution }}</p>

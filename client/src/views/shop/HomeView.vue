@@ -166,7 +166,7 @@ onMounted(async () => {
           · {{ o.vendor.shop_name }} · {{ STATUS[o.status].label }}
           <span class="hidden sm:inline">· pickup {{ clock(o.pickup_time) }}</span>
         </span>
-        <span class="shrink-0 font-semibold underline underline-offset-4">Track</span>
+        <span class="shrink-0 font-semibold hover:underline underline-offset-4">Track</span>
       </RouterLink>
     </div>
 

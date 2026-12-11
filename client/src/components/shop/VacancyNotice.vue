@@ -3,6 +3,7 @@
 // opening soon). Dismissing hides that announcement only for this person: on the server for
 // signed-in accounts (all their devices), in this browser for visitors. It never changes the
 // vacancy. When the Owner re-announces a vacancy (a newer announced_at) it can show again.
+import { stamp } from "../../lib/format.js";
 import { ref, watch, computed } from "vue";
 import { useRoute } from "vue-router";
 import api from "../../composables/useApi.js";
@@ -67,8 +68,8 @@ async function dismiss() {
         <strong>{{ current.title }}</strong>
         <span v-if="current.summary" class="hidden text-white/80 md:inline"> — {{ current.summary }}</span>
         <span class="text-white/70">
-          · {{ VACANCY_STATES[current.state]?.label }}<template v-if="current.state === 'UPCOMING' && current.applications_open_at">, applications from {{ new Date(current.applications_open_at).toLocaleDateString() }}</template><template v-else-if="current.deadline">, apply by {{ new Date(current.deadline).toLocaleDateString() }}</template>
-          · posted {{ new Date(current.announced_at).toLocaleDateString() }}
+          · {{ VACANCY_STATES[current.state]?.label }}<template v-if="current.state === 'UPCOMING' && current.applications_open_at">, applications from {{ stamp(current.applications_open_at) }}</template><template v-else-if="current.deadline">, apply by {{ stamp(current.deadline) }}</template>
+          · posted {{ stamp(current.announced_at) }}
         </span>
       </RouterLink>
       <RouterLink :to="`/careers/${current.id}`" class="font-semibold text-[#F4A340] hover:underline">View role</RouterLink>

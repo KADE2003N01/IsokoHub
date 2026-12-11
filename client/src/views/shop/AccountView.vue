@@ -7,7 +7,7 @@ import { useToast } from "../../composables/useToast.js";
 import PasswordInput from "../../components/auth/PasswordInput.vue";
 import CodeInput from "../../components/auth/CodeInput.vue";
 import { assetUrl } from "../../lib/urls.js";
-import { initials } from "../../lib/format.js";
+import { initials, stamp } from "../../lib/format.js";
 import UserRef from "../../components/ui/UserRef.vue";
 import AvatarCropper from "../../components/ui/AvatarCropper.vue";
 
@@ -142,7 +142,7 @@ async function signOutEverywhere() {
 <template>
   <div class="mx-auto max-w-5xl px-4 py-10 sm:px-6">
     <h1 class="display text-[2.2rem] font-semibold">Account</h1>
-    <p class="mt-1 text-sm text-muted"><span class="font-medium text-[#159B83]">{{ auth.user.email }}</span> · member since {{ new Date(auth.user.created_at).toLocaleDateString("en-GB", { month: "long", year: "numeric" }) }}</p>
+    <p class="mt-1 text-sm text-muted"><span class="font-medium text-[#159B83]">{{ auth.user.email }}</span> · member since {{ stamp(auth.user.created_at) }}</p>
     <p v-if="auth.user.user_ref" class="mt-1"><UserRef :value="auth.user.user_ref" copy /> <span class="text-xs text-muted">· quote it when you contact support</span></p>
 
     <form class="card mt-8 space-y-4 p-6" @submit.prevent="save">

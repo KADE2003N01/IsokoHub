@@ -2,6 +2,7 @@
 // /admin/onboarding?token=… — the link a newly appointed administrator receives at their
 // platform email. Shows who it's for, sets the password, then sends them to /admin/login to
 // set up two-factor and save recovery codes. Their access starts only when the owner activates it.
+import { stamp } from "../../lib/format.js";
 import { ref, onMounted } from "vue";
 import { useRoute } from "vue-router";
 import Logo from "../../components/ui/Logo.vue";
@@ -66,7 +67,7 @@ async function submit() {
           (separate from any marketplace account you have).
         </p>
         <p v-if="info.responsibilities.length" class="mt-2 text-sm text-ink-2">Responsibilities: {{ info.responsibilities.join(", ") }}.</p>
-        <p class="mt-1 text-xs text-muted">Link valid until {{ new Date(info.expiresAt).toLocaleString() }}.</p>
+        <p class="mt-1 text-xs text-muted">Link valid until {{ stamp(info.expiresAt) }}.</p>
         <form class="mt-5 space-y-4" novalidate @submit.prevent="submit">
           <div>
             <label class="label" for="ob-password">Choose a password</label>

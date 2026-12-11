@@ -2,6 +2,7 @@
 // /candidate/settings: sign-in email, password and sessions for the signed-in account.
 // Same server flows as the customer Account page (/auth/me/email, /auth/me/password,
 // sign out everywhere); nothing here changes the account's role or permissions.
+import { stamp } from "../../lib/format.js";
 import { ref, computed } from "vue";
 import { useRouter } from "vue-router";
 import { errMsg } from "../../composables/useApi.js";
@@ -111,8 +112,8 @@ function signOut() {
       <h2 id="acct-h" class="display text-lg font-semibold">Account</h2>
       <dl class="grid gap-3 text-sm sm:grid-cols-2">
         <div><dt class="text-xs text-muted">Account type</dt><dd>{{ ROLE[auth.user.role] || auth.user.role }}</dd></div>
-        <div><dt class="text-xs text-muted">User Reference</dt><dd><UserRef v-if="auth.user.user_ref" :value="auth.user.user_ref" copy /></dd></div>
-        <div><dt class="text-xs text-muted">Member since</dt><dd>{{ new Date(auth.user.created_at).toLocaleDateString() }}</dd></div>
+        <div><dt class="text-xs text-muted">Account ID</dt><dd><UserRef v-if="auth.user.user_ref" :value="auth.user.user_ref" copy /></dd></div>
+        <div><dt class="text-xs text-muted">Member since</dt><dd>{{ stamp(auth.user.created_at) }}</dd></div>
         <div><dt class="text-xs text-muted">Email confirmed</dt><dd>{{ auth.user.email_verified ? "Yes" : "Not yet" }}</dd></div>
       </dl>
     </section>

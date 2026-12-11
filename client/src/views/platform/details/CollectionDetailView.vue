@@ -141,7 +141,7 @@ async function destroy() {
 
 <template>
   <div>
-    <RouterLink to="/owner/collections" class="link text-sm">← Collections</RouterLink>
+    <RouterLink to="/owner/collections" class="inline-flex items-center gap-1 text-sm font-medium text-ink-2 no-underline hover:text-ink">← Collections</RouterLink>
 
     <LoadState :loading="loading" :error="error" :empty="!c" empty-text="Collection not found." @retry="load">
       <template v-if="c">

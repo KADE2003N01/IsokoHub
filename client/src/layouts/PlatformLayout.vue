@@ -13,7 +13,7 @@ import {
 import Logo from "../components/ui/Logo.vue";
 import PlatformActionHost from "../components/platform/PlatformActionHost.vue";
 import { usePlatformStore } from "../stores/platform.js";
-import { visibleSections } from "../lib/platformNav.js";
+import { menuSections } from "../lib/platformNav.js";
 import { assetUrl } from "../lib/urls.js";
 
 const platform = usePlatformStore();
@@ -23,7 +23,7 @@ const router = useRouter();
 const ICONS = { overview: LayoutDashboard, customers: Users, businesses: Store, admins: ShieldCheck, marketplace: ShoppingBag, orders: ReceiptText, support: LifeBuoy, analytics: BarChart3, settings: Settings, security: ScrollText, recruitment: BriefcaseBusiness, collections: LibraryBig };
 
 const base = computed(() => (platform.isOwner ? "/owner" : "/admin"));
-const sections = computed(() => visibleSections(platform.me));
+const sections = computed(() => menuSections(platform.me));
 const roleLabel = computed(() => (platform.isOwner ? "Platform Owner" : "Platform Admin"));
 const workspace = computed(() => (platform.isOwner ? "Owner Control Room" : "Admin workspace"));
 const initials = computed(() => (platform.me?.user?.name || "?").split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase());
@@ -38,7 +38,7 @@ watch(() => route.fullPath, () => {
 });
 
 const linkTo = (s) => (s.path ? `${base.value}/${s.path}` : base.value);
-const isActive = (s) => (s.path ? route.path.startsWith(`${base.value}/${s.path}`) : route.path === base.value);
+const isActive = (s) => (s.path ? [s.path, ...(s.alsoActive || [])].some((p) => route.path.startsWith(`${base.value}/${p}`)) : route.path === base.value);
 
 const signingOut = ref(false);
 async function signOut() {
@@ -128,7 +128,7 @@ async function signOut() {
             <div class="px-3 py-2">
               <p class="truncate font-semibold">{{ platform.me?.user?.name }}</p>
               <p class="truncate text-xs text-muted">{{ platform.me?.user?.email }}</p>
-              <p v-if="platform.me?.user?.userRef" class="mt-0.5 text-xs text-muted">User Reference: <span class="num font-semibold text-ink">{{ platform.me.user.userRef }}</span></p>
+              <p v-if="platform.me?.user?.userRef" class="mt-0.5 text-xs text-muted">Account ID: <span class="num font-semibold text-ink">{{ platform.me.user.userRef }}</span></p>
               <p class="mt-1 text-xs" :class="platform.isOwner ? 'text-[#c27716]' : 'text-[#159B83]'">{{ roleLabel }}</p>
             </div>
             <RouterLink :to="`${base}/profile`" class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left hover:bg-paper-2"><UserRound class="h-4 w-4" /> My profile</RouterLink>
@@ -139,7 +139,7 @@ async function signOut() {
         </div>
       </header>
 
-      <main class="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+      <main class="mx-auto min-w-0 max-w-7xl px-4 py-8 sm:px-6">
         <RouterView />
       </main>
       <PlatformActionHost />

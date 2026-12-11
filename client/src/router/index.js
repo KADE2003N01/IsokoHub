@@ -7,8 +7,14 @@ import { SECTIONS } from "../lib/platformNav.js";
 
 // Admin Portal sections: the same pages under /owner and /admin. The server decides what
 // each account may actually see or do; these routes only decide which page to show.
+// Customers and Administrators now live inside People (tabs); their old addresses still work.
+const PEOPLE_TAB = { customers: "customers", administrators: "administrators" };
 const platformChildren = (prefix) => [
-  ...SECTIONS.map((s) => ({
+  ...SECTIONS.filter((s) => PEOPLE_TAB[s.key]).map((s) => ({
+    path: s.path,
+    redirect: (to) => ({ path: `/${prefix}/people`, query: { ...to.query, tab: PEOPLE_TAB[s.key] } }),
+  })),
+  ...SECTIONS.filter((s) => !PEOPLE_TAB[s.key]).map((s) => ({
     path: s.path,
     name: `${prefix}-${s.key}`,
     component: s.key === "overview" ? () => import("../views/platform/PlatformOverviewView.vue") : () => import("../views/platform/PlatformSectionView.vue"),
@@ -141,7 +147,9 @@ router.beforeEach(async (to) => {
   if (portal) {
     const platform = usePlatformStore();
     if (!platform.token) return { name: "admin-login" };
-    if (!platform.me) {
+    // Permissions can change while someone is signed in (the owner adds or removes a
+    // responsibility): reload them at most every 30 seconds while moving around the portal.
+    if (!platform.me || platform.meAge() > 30000) {
       try {
         await platform.loadMe();
       } catch {

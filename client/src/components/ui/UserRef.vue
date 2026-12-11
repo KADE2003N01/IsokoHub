@@ -1,11 +1,11 @@
 <script setup>
-// "User Reference: 48271639" — the permanent eight-digit account number (set by the server).
+// "Account ID: 48271639" — the permanent eight-digit account number (set by the server).
 // Only for the account holder, administrators and the owner: never on public storefront pages.
 import { ref } from "vue";
 
 const props = defineProps({
   value: { type: String, default: "" },
-  label: { type: String, default: "User Reference" },
+  label: { type: String, default: "Account ID" },
   copy: { type: Boolean, default: false },
 });
 const copied = ref(false);

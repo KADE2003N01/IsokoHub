@@ -2,6 +2,7 @@
 // /careers/:id (?invite=… for invite-only roles): the vacancy details only. After reading, the
 // applicant chooses "Complete application", which opens the form on its own page
 // (/careers/:id/apply, ApplyView.vue).
+import { stamp } from "../../lib/format.js";
 import { ref, onMounted, computed, nextTick } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import api, { errMsg } from "../../composables/useApi.js";
@@ -70,7 +71,7 @@ const type = (t) => ({ EMPLOYEE: "Employee", CONTRACTOR: "Contractor", VOLUNTEER
       <div class="mt-4">
         <div class="min-w-0">
           <h1 class="display text-3xl font-semibold sm:text-4xl">{{ vacancy.title }}</h1>
-          <p class="mt-2 text-sm text-muted">{{ type(vacancy.employment_type) }}<template v-if="vacancy.location"> · {{ vacancy.location }}</template><template v-if="vacancy.deadline"> · apply by {{ new Date(vacancy.deadline).toLocaleDateString() }}</template><template v-if="vacancy.visibility === 'INVITE_ONLY'"> · personal invitation</template></p>
+          <p class="mt-2 text-sm text-muted">{{ type(vacancy.employment_type) }}<template v-if="vacancy.location"> · {{ vacancy.location }}</template><template v-if="vacancy.deadline"> · apply by {{ stamp(vacancy.deadline) }}</template><template v-if="vacancy.visibility === 'INVITE_ONLY'"> · personal invitation</template></p>
         </div>
       </div>
 
@@ -122,7 +123,7 @@ const type = (t) => ({ EMPLOYEE: "Employee", CONTRACTOR: "Contractor", VOLUNTEER
 
       <section v-if="vacancy.state === 'UPCOMING'" class="card mt-8 p-5">
         <h2 class="font-semibold">Applications open soon</h2>
-        <p class="mt-1 text-sm text-ink-2">You can apply from <strong>{{ new Date(vacancy.applications_open_at).toLocaleString() }}</strong>. Read the details now and come back then.</p>
+        <p class="mt-1 text-sm text-ink-2">You can apply from <strong>{{ stamp(vacancy.applications_open_at) }}</strong>. Read the details now and come back then.</p>
       </section>
       <section v-else-if="vacancy.state === 'CLOSED'" class="card mt-8 p-5">
         <h2 class="font-semibold">Applications are closed</h2>

@@ -68,16 +68,19 @@ async function show(id) {
     <template v-if="tab === 'orders'">
       <LoadState :loading="orders.loading" :error="orders.error" :empty="!orders.items.length" empty-text="No orders match." @retry="orders.load()">
         <div class="overflow-x-auto rounded-xl border border-line bg-card">
-          <table class="w-full min-w-[720px] text-left text-sm">
-            <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted"><tr><th class="px-4 py-2.5">Order</th><th class="px-4 py-2.5">Customer → Shop</th><th class="px-4 py-2.5">Status</th><th class="px-4 py-2.5">Payment (as recorded)</th><th class="px-4 py-2.5">Total</th><th /></tr></thead>
+          <table class="w-full min-w-[1150px] text-left text-sm">
+            <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted"><tr><th class="whitespace-nowrap px-4 py-2.5">Order</th><th class="whitespace-nowrap px-4 py-2.5">Placed</th><th class="whitespace-nowrap px-4 py-2.5">Customer</th><th class="whitespace-nowrap px-4 py-2.5">Shop</th><th class="whitespace-nowrap px-4 py-2.5">Status</th><th class="whitespace-nowrap px-4 py-2.5">Payment status</th><th class="whitespace-nowrap px-4 py-2.5">Payment method</th><th class="whitespace-nowrap px-4 py-2.5">Total</th><th class="whitespace-nowrap px-4 py-2.5">Actions</th></tr></thead>
             <tbody>
               <tr v-for="o in orders.items" :key="o.id" class="border-b border-line last:border-0">
-                <td class="px-4 py-3"><p class="num font-medium">{{ o.code }}</p><p class="text-xs text-muted">{{ when(o.created_at) }}</p></td>
-                <td class="px-4 py-3">{{ o.customer?.name }} → {{ o.vendor?.shop_name }}</td>
+                <td class="whitespace-nowrap px-4 py-3 num font-medium">{{ o.code }}</td>
+                <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ when(o.created_at) }}</td>
+                <td class="whitespace-nowrap px-4 py-3">{{ o.customer?.name || "—" }}</td>
+                <td class="whitespace-nowrap px-4 py-3">{{ o.vendor?.shop_name || "—" }}</td>
                 <td class="px-4 py-3"><Badge :value="o.status" /></td>
-                <td class="px-4 py-3"><Badge :value="o.payment_status" /> <span class="text-xs text-muted">{{ o.payment_method }}</span></td>
-                <td class="px-4 py-3 num">{{ rwf(o.total_amount) }}</td>
-                <td class="px-4 py-3 text-right"><button class="btn btn-sm btn-outline" @click="show(o.id)">Open</button></td>
+                <td class="px-4 py-3"><Badge :value="o.payment_status" /></td>
+                <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ o.payment_method || "—" }}</td>
+                <td class="whitespace-nowrap px-4 py-3 num">{{ rwf(o.total_amount) }}</td>
+                <td class="px-4 py-3"><div class="acts"><button class="act" @click="show(o.id)">Details</button></div></td>
               </tr>
             </tbody>
           </table>

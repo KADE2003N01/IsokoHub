@@ -102,7 +102,7 @@ onMounted(() => {
 
       <AuthAlert v-if="error">
         {{ error }}
-        <RouterLink v-if="errorCode === 'ALREADY_VERIFIED'" :to="{ name: 'login', query: { email, redirect } }" class="font-semibold underline">Log in</RouterLink>
+        <RouterLink v-if="errorCode === 'ALREADY_VERIFIED'" :to="{ name: 'login', query: { email, redirect } }" class="font-semibold hover:underline">Log in</RouterLink>
       </AuthAlert>
 
       <button class="btn btn-primary btn-lg w-full" :disabled="busy" :aria-busy="busy">

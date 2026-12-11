@@ -7,7 +7,7 @@ import api, { errMsg } from "../../composables/useApi.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { useToast } from "../../composables/useToast.js";
 import { assetUrl } from "../../lib/urls.js";
-import { initials, when } from "../../lib/format.js";
+import { initials, when, appRef } from "../../lib/format.js";
 import AvatarCropper from "../../components/ui/AvatarCropper.vue";
 import { readStoredFile, downloadStoredFile } from "../../composables/useStoredFile.js";
 import { useCandidatePortal } from "../../composables/useCandidatePortal.js";
@@ -152,7 +152,7 @@ async function downloadCv() {
       <section class="card min-w-0 space-y-4 p-5 sm:p-6 lg:col-span-2" aria-labelledby="latest-h">
         <div>
           <h2 id="latest-h" class="display text-lg font-semibold">Education, experience and CV</h2>
-          <p class="text-xs text-muted">Read-only, from your latest application<template v-if="latest"> (#{{ latest.id }}, {{ latest.vacancy.title }}, {{ when(latest.submitted_at) }})</template>. Each application keeps its own details.</p>
+          <p class="text-xs text-muted">Read-only, from your latest application<template v-if="latest"> ({{ appRef(latest.id) }}, {{ latest.vacancy.title }}, {{ when(latest.submitted_at) }})</template>. Each application keeps its own details.</p>
         </div>
         <div v-if="applications && !applications.length" class="rounded-lg border border-dashed border-line-3 p-4 text-sm text-ink-2">
           Nothing yet. These details come from your applications.

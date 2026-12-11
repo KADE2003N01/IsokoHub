@@ -115,9 +115,9 @@ async function submit() {
       <AuthAlert v-if="error">
         {{ error }}
         <template v-if="emailTaken">
-          <RouterLink :to="{ name: 'login', query: { ...route.query, email: form.email.trim().toLowerCase() } }" class="font-semibold underline">Go to sign in</RouterLink>
+          <RouterLink :to="{ name: 'login', query: { ...route.query, email: form.email.trim().toLowerCase() } }" class="font-semibold hover:underline">Go to sign in</RouterLink>
           or
-          <RouterLink :to="{ name: 'forgot-password', query: { email: form.email.trim().toLowerCase() } }" class="font-semibold underline">reset your password</RouterLink>.
+          <RouterLink :to="{ name: 'forgot-password', query: { email: form.email.trim().toLowerCase() } }" class="font-semibold hover:underline">reset your password</RouterLink>.
         </template>
       </AuthAlert>
       <button class="btn btn-primary btn-lg w-full" :disabled="busy" :aria-busy="busy">

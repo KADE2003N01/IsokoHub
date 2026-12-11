@@ -13,6 +13,7 @@ import { rwf, when, initials } from "../../../lib/format.js";
 import { assetUrl } from "../../../lib/urls.js";
 import Badge from "../../../components/platform/Badge.vue";
 import Facts from "../../../components/platform/Facts.vue";
+import AccountIdentity from "../../../components/platform/AccountIdentity.vue";
 import Tabs from "../../../components/platform/Tabs.vue";
 import LoadState from "../../../components/platform/LoadState.vue";
 import Pager from "../../../components/platform/Pager.vue";
@@ -35,7 +36,7 @@ async function load() {
   error.value = "";
   try {
     c.value = (await platformApi.get(`/customers/${route.params.id}`)).data.customer;
-    document.title = `${c.value.name} · Customer #${c.value.id} · IsokoHub`;
+    document.title = `${c.value.name} · Customer · IsokoHub`;
   } catch (e) {
     error.value = platformError(e);
   } finally {
@@ -81,7 +82,7 @@ async function act(kind) {
 
 <template>
   <div>
-    <RouterLink :to="`${base}/customers`" class="link text-sm">← Customers</RouterLink>
+    <RouterLink :to="`${base}/people?tab=customers`" class="inline-flex items-center gap-1 text-sm font-medium text-ink-2 no-underline hover:text-ink">← People · Customers</RouterLink>
 
     <LoadState :loading="loading" :error="error" :empty="!c" empty-text="Customer not found." @retry="load">
       <template v-if="c">
@@ -91,12 +92,9 @@ async function act(kind) {
               <img v-if="c.avatarUrl" :src="assetUrl(c.avatarUrl)" alt="" class="h-full w-full object-cover" />
               <span v-else class="flex h-full w-full items-center justify-center text-lg font-semibold">{{ initials(c.name) }}</span>
             </div>
-            <div class="min-w-0 flex-1">
-              <p class="font-mono text-xs font-semibold text-[#159B83]">Customer #{{ c.id }}<template v-if="c.userRef"> · User Reference: {{ c.userRef }}</template></p>
-              <h1 class="display text-2xl font-semibold">{{ c.name }}</h1>
-              <p class="text-sm text-ink-2">{{ c.email }} · joined {{ new Date(c.createdAt).toLocaleDateString() }}</p>
-              <div class="mt-2 flex flex-wrap gap-1.5"><Badge :value="c.status" /><Badge v-if="c.candidate" tone="info">Also a job candidate</Badge></div>
-            </div>
+            <AccountIdentity class="flex-1" size="lg" :name="c.name" :account-id="c.userRef" :email="c.email" :status="c.status" :joined="c.createdAt">
+              <Badge v-if="c.candidate" tone="info">Also a job candidate</Badge>
+            </AccountIdentity>
           </div>
           <div class="mt-4 flex flex-wrap gap-2 border-t border-line pt-3">
             <button v-if="platform.can('customers.suspend') && !c.suspended" class="btn btn-sm btn-danger" @click="act('suspend')">Suspend account</button>
@@ -112,7 +110,7 @@ async function act(kind) {
           <div class="rounded-xl border border-line bg-card p-5">
             <Facts
               :rows="[
-                ['Customer ID', `#${c.id}`], ['User Reference', c.userRef], ['Name', c.name], ['Email', c.email], ['Phone', c.phone], ['Address', c.address],
+                ['Name', c.name], ['Account ID', c.userRef], ['Email', c.email], ['Phone', c.phone], ['Address', c.address],
                 ['Registered', when(c.createdAt)], ['Status', c.status.toLowerCase()], ['Suspension reason', c.suspendedReason],
                 ['Completed order value', rwf(c.completedOrderValue)], ['Reviews written', c.reviews], ['Saved shops', c.favorites],
                 ['Job applications', c.candidate ? c.candidate.applications : 'None'],
@@ -144,8 +142,8 @@ async function act(kind) {
         <section v-else-if="tab === 'orders'">
           <LoadState :loading="orders.loading" :error="orders.error" :empty="!orders.items.length" empty-text="This customer hasn't ordered anything." @retry="orders.load()">
             <div class="overflow-x-auto rounded-xl border border-line bg-card">
-              <table class="w-full min-w-[720px] text-left text-sm">
-                <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted"><tr><th class="px-4 py-2.5">Order</th><th class="px-4 py-2.5">Business</th><th class="px-4 py-2.5">Items</th><th class="px-4 py-2.5">Status</th><th class="px-4 py-2.5">Payment</th><th class="px-4 py-2.5">Total</th><th class="px-4 py-2.5">Placed</th></tr></thead>
+              <table class="w-full min-w-[980px] text-left text-sm">
+                <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted"><tr><th class="px-4 py-2.5">Order</th><th class="px-4 py-2.5">Business</th><th class="px-4 py-2.5">Items</th><th class="px-4 py-2.5">Status</th><th class="px-4 py-2.5">Cancel reason</th><th class="px-4 py-2.5">Payment status</th><th class="px-4 py-2.5">Payment method</th><th class="px-4 py-2.5">Total</th><th class="px-4 py-2.5">Placed</th></tr></thead>
                 <tbody>
                   <tr v-for="o in orders.items" :key="o.id" class="border-b border-line last:border-0">
                     <td class="px-4 py-3 font-mono text-xs">{{ o.code }}</td>
@@ -154,8 +152,10 @@ async function act(kind) {
                       <span v-else>{{ o.vendor?.shop_name || "—" }}</span>
                     </td>
                     <td class="num px-4 py-3">{{ o._count.items }}</td>
-                    <td class="px-4 py-3"><Badge :value="o.status" /><p v-if="o.cancel_reason" class="mt-1 text-xs text-muted">{{ o.cancel_reason }}</p></td>
-                    <td class="px-4 py-3"><Badge :value="o.payment_status" /> <span class="text-xs text-muted">{{ o.payment_method }}</span></td>
+                    <td class="px-4 py-3"><Badge :value="o.status" /></td>
+                    <td class="px-4 py-3 text-ink-2">{{ o.cancel_reason || "—" }}</td>
+                    <td class="px-4 py-3"><Badge :value="o.payment_status" /></td>
+                    <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ o.payment_method || "—" }}</td>
                     <td class="num px-4 py-3">{{ rwf(o.total_amount) }}</td>
                     <td class="px-4 py-3 text-ink-2">{{ when(o.created_at) }}</td>
                   </tr>

@@ -2,21 +2,26 @@
 // Owner only. Administrators: appointment (direct), onboarding progress, activation,
 // responsibilities, suspension/restore/revocation, sessions, 2FA reset (one-time PIN shown
 // once), password reset and history. Revoked appointments are final.
-import { ref, onMounted, computed } from "vue";
+import { ref, reactive, watch, onMounted, computed } from "vue";
+import { PAGE_SIZES } from "../../../composables/usePlatformList.js";
 import { useRoute } from "vue-router";
 import platformApi from "../../../lib/platformApi.js";
 import { runAction, platformError } from "../../../lib/platformActions.js";
 import { PERMISSION_LABELS, EMPLOYMENT_TYPES } from "../../../lib/platformPermissions.js";
 import { useToast } from "../../../composables/useToast.js";
+import { deleteAccount } from "../../../lib/deleteAccount.js";
 import { when } from "../../../lib/format.js";
 import PageHeader from "../../../components/platform/PageHeader.vue";
 import Badge from "../../../components/platform/Badge.vue";
-import LoadState from "../../../components/platform/LoadState.vue";
+import AccountIdentity from "../../../components/platform/AccountIdentity.vue";
+import DataTable from "../../../components/platform/DataTable.vue";
 import Drawer from "../../../components/platform/Drawer.vue";
 import Facts from "../../../components/platform/Facts.vue";
 import Tabs from "../../../components/platform/Tabs.vue";
 import Modal from "../../../components/ui/Modal.vue";
 
+/** `embedded`: shown as a tab inside People (no page header of its own). */
+defineProps({ embedded: { type: Boolean, default: false } });
 const toast = useToast();
 const admins = ref([]);
 const resp = ref([]);
@@ -24,12 +29,21 @@ const invitations = ref([]);
 const loading = ref(false);
 const error = ref("");
 const filter = ref("");
+/** Every administrator: the server pages its answer (100 at most per request). */
+async function loadAllAdmins() {
+  const all = [];
+  for (let page = 1; ; page++) {
+    const { data } = await platformApi.get("/admins", { params: { page, pageSize: 100 } });
+    all.push(...data.admins);
+    if (page >= data.pages) return all;
+  }
+}
 async function load() {
   loading.value = true;
   error.value = "";
   try {
-    const [a, r, i] = await Promise.all([platformApi.get("/admins"), platformApi.get("/admins/responsibilities"), platformApi.get("/admins/invitations")]);
-    admins.value = a.data.admins;
+    const [a, r, i] = await Promise.all([loadAllAdmins(), platformApi.get("/admins/responsibilities"), platformApi.get("/admins/invitations")]);
+    admins.value = a;
     resp.value = r.data.responsibilities;
     invitations.value = i.data.invitations || [];
   } catch (e) {
@@ -45,6 +59,37 @@ onMounted(() => {
   if (Number(route.query.open) > 0) show(Number(route.query.open));
 });
 const shown = computed(() => (filter.value ? admins.value.filter((a) => a.status === filter.value) : admins.value));
+// Paged in the browser (all administrators are loaded): the same controls as the other tables.
+const pageSize = ref(savedRows());
+const page = ref(1);
+function savedRows() {
+  try {
+    const n = Number(localStorage.getItem("isokohub.rows:/admins"));
+    return PAGE_SIZES.includes(n) ? n : 25;
+  } catch {
+    return 25;
+  }
+}
+watch(filter, () => (page.value = 1));
+const table = reactive({
+  items: computed(() => shown.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value)),
+  total: computed(() => shown.value.length),
+  page,
+  pages: computed(() => Math.max(1, Math.ceil(shown.value.length / pageSize.value))),
+  pageSize,
+  loading,
+  error,
+  load: (p) => (typeof p === "number" ? (page.value = p) : load()),
+  setPageSize: (n) => {
+    pageSize.value = n;
+    page.value = 1;
+    try {
+      localStorage.setItem("isokohub.rows:/admins", String(n));
+    } catch {
+      /* storage unavailable */
+    }
+  },
+});
 const counts = computed(() => Object.fromEntries(["PENDING_ONBOARDING", "ACTIVE", "SUSPENDED", "REVOKED"].map((s) => [s, admins.value.filter((a) => a.status === s).length])));
 
 const open = ref(null);
@@ -127,6 +172,7 @@ async function act(kind, extra = {}) {
     },
     sessions: { title: `End ${a.name}'s sessions`, body: "Every Admin Portal session of this administrator ends.", confirmLabel: "End sessions", path: "sessions/end" },
     reset2fa: { title: `Reset ${a.name}'s two-factor`, body: "Removes their authenticator, recovery codes and security keys, ends their sessions and gives you a one-time enrolment PIN (30 minutes) to pass to them over a trusted channel.", confirmLabel: "Reset two-factor", danger: true, path: "2fa/reset" },
+    confirmEmail: { title: `Confirm ${a.name}'s email`, body: `Marks ${a.email} as confirmed without a confirmation email. Do this only if you have checked that this address belongs to them. It is recorded in the audit log with your reason.`, confirmLabel: "Confirm email", path: "email/confirm" },
     password: { title: `Send ${a.name} a password reset`, body: "A reset code goes to their platform email. Two-factor stays required.", confirmLabel: "Send reset email", path: "password-reset" },
     addResp: { title: "Add a responsibility", confirmLabel: "Add", path: "responsibilities", fields: [{ key: "key", label: "Responsibility", type: "select", options: respOptions.value.filter((o) => !a.responsibilities.some((r) => r.key === o.value)), required: true }] },
   };
@@ -138,6 +184,13 @@ async function act(kind, extra = {}) {
   else toast.success(res.message || "Done.");
   await Promise.all([show(a.id), load()]);
 }
+async function removeAdmin(a) {
+  const res = await deleteAccount(a, { admin: true });
+  if (!res) return;
+  toast.success(res.message || "Done.");
+  await load();
+}
+
 async function removeResp(r) {
   const a = open.value;
   const res = await runAction({
@@ -155,53 +208,67 @@ async function removeResp(r) {
 
 <template>
   <div>
-    <PageHeader eyebrow="Owner only" title="Administrators" description="Every administrator has a dedicated platform account, explicit responsibilities and two-factor. Only you can appoint, activate, change or revoke them.">
+    <PageHeader v-if="!embedded" eyebrow="Owner only" title="Administrators" description="Every administrator has a dedicated platform account, explicit responsibilities and two-factor. Only you can appoint, activate, change or revoke them.">
       <button class="btn bg-[#159B83] text-white hover:bg-[#12866f]" @click="appoint">Appoint administrator</button>
     </PageHeader>
+    <div v-else class="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <p class="max-w-3xl text-sm text-ink-2">Owner only. Every administrator has a dedicated platform account, explicit responsibilities and two-factor.</p>
+      <button class="btn bg-[#159B83] text-white hover:bg-[#12866f]" @click="appoint">Appoint administrator</button>
+    </div>
     <Tabs
       v-model="filter"
       :tabs="[{ key: '', label: 'All', count: admins.length }, { key: 'PENDING_ONBOARDING', label: 'Onboarding', count: counts.PENDING_ONBOARDING }, { key: 'ACTIVE', label: 'Active', count: counts.ACTIVE }, { key: 'SUSPENDED', label: 'Suspended', count: counts.SUSPENDED }, { key: 'REVOKED', label: 'Revoked', count: counts.REVOKED }]"
     />
-    <LoadState :loading="loading" :error="error" :empty="!shown.length" empty-text="No administrators here." @retry="load">
-      <div class="grid gap-3 md:grid-cols-2">
-        <button v-for="a in shown" :key="a.id" class="rounded-xl border border-line bg-card p-4 text-left hover:border-[#159B83]/60" @click="show(a.id)">
-          <div class="flex items-start justify-between gap-3">
-            <div class="min-w-0">
-              <p class="truncate font-semibold">{{ a.name }}</p>
-              <p class="truncate text-xs text-muted">{{ a.email }}</p>
-              <p><span v-if="a.userRef" class="font-mono text-xs text-muted">User Reference: <span class="font-semibold text-ink">{{ a.userRef }}</span></span></p>
-            </div>
-            <Badge :value="a.status" />
-          </div>
-          <p class="mt-2 text-sm text-ink-2">{{ a.responsibilities.map((r) => r.name).join(", ") || (a.grants.length ? "Individual permissions only" : "No responsibilities") }}</p>
-          <p class="mt-1 text-xs text-muted">
-            {{ a.employment?.title || "—" }} · 2FA {{ a.security.twoFactorEnabled ? "on" : "off" }} · {{ a.security.recoveryCodesLeft }} codes<template v-if="a.security.securityKeys"> · {{ a.security.securityKeys }} keys</template>
-            <template v-if="a.onboarding.readyForActivation"> · <strong class="text-[#c27716]">ready for activation</strong></template>
-          </p>
-          <p v-if="a.invitation" class="mt-1 text-xs text-muted">
-            Invitation {{ invitationStateLabel(a.invitation.status) }} · {{ emailStateLabel(a.invitation.emailStatus) }}
-          </p>
-        </button>
-      </div>
-    </LoadState>
+    <DataTable :state="table" title="Administrators" empty-text="No administrators here.">
+        <table class="w-full min-w-[2200px] text-left text-sm">
+          <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted">
+            <tr>
+              <th class="whitespace-nowrap px-4 py-2.5">Name</th><th class="whitespace-nowrap px-4 py-2.5">Job title</th><th class="whitespace-nowrap px-4 py-2.5">Account ID</th><th class="whitespace-nowrap px-4 py-2.5">Email</th><th class="whitespace-nowrap px-4 py-2.5">Status</th><th class="whitespace-nowrap px-4 py-2.5">Email confirmed</th><th class="whitespace-nowrap px-4 py-2.5">Ready to activate</th><th class="whitespace-nowrap px-4 py-2.5">Responsibilities</th><th class="whitespace-nowrap px-4 py-2.5">Appointed</th><th class="whitespace-nowrap px-4 py-2.5">Appointed by</th><th class="whitespace-nowrap px-4 py-2.5">Activated</th><th class="whitespace-nowrap px-4 py-2.5">Activated by</th><th class="whitespace-nowrap px-4 py-2.5">Last sign-in</th><th class="whitespace-nowrap px-4 py-2.5">Two-factor</th><th class="whitespace-nowrap px-4 py-2.5">Recovery codes left</th><th class="whitespace-nowrap px-4 py-2.5">Security keys</th><th class="whitespace-nowrap px-4 py-2.5">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="a in table.items" :key="a.id" class="border-b border-line last:border-0 hover:bg-paper-2/40">
+              <td class="px-4 py-3"><p class="min-w-[9rem] font-medium">{{ a.name }}</p></td>
+              <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ a.employment?.title || "—" }}</td>
+              <td class="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold">{{ a.userRef }}</td>
+              <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ a.email }}</td>
+              <td class="px-4 py-3"><Badge :value="a.accountSuspended ? 'SUSPENDED' : a.status" /></td>
+              <td class="whitespace-nowrap px-4 py-3" :class="a.emailVerified === false ? 'font-semibold text-[#c27716]' : 'text-ink-2'">{{ a.emailVerified === false ? "No" : "Yes" }}</td>
+              <td class="whitespace-nowrap px-4 py-3" :class="a.onboarding.readyForActivation ? 'font-semibold text-[#c27716]' : 'text-ink-2'">{{ a.status !== "PENDING_ONBOARDING" ? "—" : a.onboarding.readyForActivation ? "Yes" : "No" }}</td>
+              <td class="px-4 py-3"><p class="min-w-[12rem]" :class="a.responsibilities.length || a.grants.length ? 'text-ink-2' : 'font-semibold text-danger'">{{ a.responsibilities.length ? a.responsibilities.map((r) => r.name).join(", ") : a.grants.length ? "Individual permissions only" : "None" }}</p></td>
+              <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ when(a.appointedAt) }}</td>
+              <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ a.appointedBy?.name || "—" }}</td>
+              <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ a.onboarding.activatedAt ? when(a.onboarding.activatedAt) : "Not yet" }}</td>
+              <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ a.onboarding.activatedBy?.name || "—" }}</td>
+              <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ a.lastSignInAt ? when(a.lastSignInAt) : "Never" }}</td>
+              <td class="whitespace-nowrap px-4 py-3" :class="a.security.twoFactorEnabled ? 'text-ink-2' : 'font-semibold text-[#c27716]'">{{ a.security.twoFactorEnabled ? "On" : "Not set up" }}</td>
+              <td class="px-4 py-3 num" :class="a.security.twoFactorEnabled && a.security.recoveryCodesLeft <= 3 ? 'font-semibold text-danger' : 'text-ink-2'">{{ a.security.twoFactorEnabled ? a.security.recoveryCodesLeft : "—" }}</td>
+              <td class="px-4 py-3 num text-ink-2">{{ a.security.securityKeys || 0 }}</td>
+              <td class="px-4 py-3"><div class="acts"><button class="act" @click="show(a.id)">Details</button><button v-if="a.status !== 'REVOKED'" class="act act-danger" @click="removeAdmin(a)">Delete</button></div></td>
+            </tr>
+          </tbody>
+        </table>
+    </DataTable>
 
     <section class="mt-8">
       <h2 class="text-lg font-semibold">Invitation history</h2>
       <p class="mt-1 text-sm text-muted">Brevo acceptance means the provider accepted the message; it does not confirm delivery to the inbox. Check Brevo Transactional Logs using the message ID for delivery or bounce details.</p>
       <div v-if="invitations.length" class="mt-3 overflow-x-auto rounded-xl border border-line bg-card">
-        <table class="w-full min-w-[760px] text-left text-sm">
+        <table class="w-full min-w-[1100px] text-left text-sm">
           <thead class="border-b border-line bg-paper-2 text-xs uppercase text-muted">
-            <tr><th class="px-3 py-2">Recipient</th><th class="px-3 py-2">Appointment</th><th class="px-3 py-2">Invitation</th><th class="px-3 py-2">Email status</th><th class="px-3 py-2">Expires</th><th class="px-3 py-2">Provider ID</th><th class="px-3 py-2"></th></tr>
+            <tr><th class="px-3 py-2">Recipient</th><th class="px-3 py-2">Administrator</th><th class="px-3 py-2">Administrator status</th><th class="px-3 py-2">Invitation</th><th class="px-3 py-2">Email status</th><th class="px-3 py-2">Email error</th><th class="px-3 py-2">Expires</th><th class="px-3 py-2">Provider ID</th><th class="px-3 py-2">Actions</th></tr>
           </thead>
           <tbody>
             <tr v-for="inv in invitations" :key="inv.id" class="border-b border-line last:border-0">
               <td class="px-3 py-2">{{ inv.email }}</td>
-              <td class="px-3 py-2">{{ inv.adminName || "Account unavailable" }}<span v-if="inv.adminStatus" class="block text-xs text-muted">{{ inv.adminStatus }}</span></td>
+              <td class="px-3 py-2">{{ inv.adminName || "Account unavailable" }}</td>
+              <td class="px-3 py-2">{{ inv.adminStatus || "—" }}</td>
               <td class="px-3 py-2">{{ invitationStateLabel(inv.status) }}</td>
-              <td class="px-3 py-2">{{ emailStateLabel(inv.emailStatus) }}<span v-if="inv.emailErrorCode" class="block text-xs text-danger">{{ inv.emailErrorCode }}</span></td>
+              <td class="px-3 py-2">{{ emailStateLabel(inv.emailStatus) }}</td>
+              <td class="px-3 py-2" :class="inv.emailErrorCode ? 'text-danger' : 'text-muted'">{{ inv.emailErrorCode || "—" }}</td>
               <td class="px-3 py-2">{{ when(inv.expiresAt) }}</td>
               <td class="px-3 py-2 font-mono text-xs">{{ inv.providerMessageId || "—" }}</td>
-              <td class="px-3 py-2"><button v-if="inv.adminId" class="link text-sm" @click="show(inv.adminId)">Manage</button></td>
+              <td class="px-3 py-2"><button v-if="inv.adminId" class="act" @click="show(inv.adminId)">Manage</button></td>
             </tr>
           </tbody>
         </table>
@@ -211,7 +278,8 @@ async function removeResp(r) {
 
     <Drawer :open="!!open" :title="open?.name" @close="open = null">
       <template v-if="open">
-        <div class="mb-4 flex flex-wrap items-center gap-2"><Badge :value="open.status" /><span class="text-sm text-muted">{{ open.email }}</span><span v-if="open.userRef" class="font-mono text-xs text-muted">User Reference: <span class="font-semibold text-ink">{{ open.userRef }}</span></span></div>
+        <AccountIdentity class="mb-4" :name="open.name" :account-id="open.userRef" :email="open.email" :status="open.accountSuspended ? 'SUSPENDED' : open.status" :joined="open.joinedAt"><Badge v-if="open.emailVerified === false" tone="warn">Email not confirmed</Badge></AccountIdentity>
+        <p v-if="open.emailVerified === false && open.status !== 'REVOKED'" class="mb-4 rounded-lg border border-[#F4A340]/50 bg-[#F4A340]/10 p-3 text-sm">This administrator can't sign in until their email is confirmed. If the address can't receive mail, use <strong>Confirm email</strong> below after checking it belongs to them.</p>
         <Tabs :model-value="tab" :tabs="[{ key: 'profile', label: 'Profile' }, { key: 'permissions', label: 'Permissions', count: open.permissions.length }, { key: 'history', label: 'History' }]" @update:model-value="(v) => (v === 'history' ? loadHistory() : (tab = v))" />
         <template v-if="tab === 'profile'">
           <div v-if="open.status === 'PENDING_ONBOARDING'" class="mb-5 rounded-lg border border-[#F4A340]/50 bg-[#F4A340]/10 p-4 text-sm">
@@ -232,7 +300,7 @@ async function removeResp(r) {
           <Facts
             :rows="[
               ['Appointment', `${open.appointment.source.replace('_', ' ').toLowerCase()} · ${when(open.appointment.appointedAt)}`], ['Appointed by', open.appointment.appointedBy?.name],
-              ['Reason', open.appointment.reason], ['Linked marketplace account', open.appointment.linkedAccount && `${open.appointment.linkedAccount.name} (${open.appointment.linkedAccount.role.toLowerCase()} #${open.appointment.linkedAccount.id})`],
+              ['Reason', open.appointment.reason], ['Linked marketplace account', open.appointment.linkedAccount && `${open.appointment.linkedAccount.name} (${open.appointment.linkedAccount.role.toLowerCase()})`],
               ['Employment', open.employment && `${open.employment.title} · ${open.employment.type.toLowerCase()}`], ['Activated', open.onboarding.activatedAt && `${when(open.onboarding.activatedAt)}${open.onboarding.activatedBy ? ` by ${open.onboarding.activatedBy.name}` : ''}`],
               ['Two-factor', open.security.twoFactorEnabled ? `On since ${when(open.security.twoFactorEnabledAt)}` : 'Off'], ['Recovery codes left', open.security.recoveryCodesLeft],
               ['Security keys', open.security.securityKeys], ['Enrolment PIN pending', open.security.enrollmentPinPending ? 'Yes' : 'No'], ['Codes locked', open.security.codesLocked ? 'Yes (too many wrong codes)' : 'No'],
@@ -274,6 +342,7 @@ async function removeResp(r) {
       </template>
       <template #actions>
         <template v-if="open">
+          <button v-if="open.emailVerified === false && open.status !== 'REVOKED'" class="btn btn-sm bg-[#159B83] text-white hover:bg-[#12866f]" @click="act('confirmEmail')">Confirm email</button>
           <template v-if="open.status === 'PENDING_ONBOARDING'">
             <button class="btn btn-sm bg-[#159B83] text-white hover:bg-[#12866f] disabled:opacity-50" :disabled="!open.onboarding.readyForActivation" @click="act('activate')">Activate</button>
             <button v-if="!open.onboarding.invitationAccepted" class="btn btn-sm btn-outline" @click="act('resend')">Resend invitation</button>

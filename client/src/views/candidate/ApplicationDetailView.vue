@@ -9,7 +9,7 @@ import { Check, ArrowLeft } from "lucide-vue-next";
 import api, { errMsg } from "../../composables/useApi.js";
 import { useToast } from "../../composables/useToast.js";
 import { confirmDialog } from "../../composables/useConfirm.js";
-import { when } from "../../lib/format.js";
+import { when, dateOnly, stamp, appRef } from "../../lib/format.js";
 import { readStoredFile, downloadStoredFile } from "../../composables/useStoredFile.js";
 import { STATUS, STATUS_TONE, STAGES, CLOSED, reachedStage, loadApplications } from "../../composables/useCandidatePortal.js";
 
@@ -126,7 +126,7 @@ const accountAtSubmission = (data) => {
 };
 const availabilityAtSubmission = (data) => {
   if (data?.availableImmediately === true) return "Available immediately";
-  if (data?.availableFrom) return new Date(`${data.availableFrom}T00:00:00`).toLocaleDateString();
+  if (data?.availableFrom) return dateOnly(data.availableFrom);
   return unavailable;
 };
 const docLabel = (d) => d.requirement_label || (d.category ? d.category.replaceAll("_", " ").toLowerCase() : d.kind === "CV" ? "CV" : "Document");
@@ -142,7 +142,7 @@ const docLabel = (d) => d.requirement_label || (d.category ? d.category.replaceA
       <header class="mt-4 flex flex-wrap items-start justify-between gap-3">
         <div class="min-w-0">
           <h1 class="display text-2xl font-semibold sm:text-3xl">{{ a.vacancy.title }}</h1>
-          <p class="mt-1 text-sm text-muted">Application #{{ a.id }} · applied {{ when(a.submitted_at) }} · updated {{ when(a.updated_at) }}</p>
+          <p class="mt-1 text-sm text-muted">Reference ID {{ appRef(a.id) }} · applied {{ when(a.submitted_at) }} · updated {{ when(a.updated_at) }}</p>
         </div>
         <span class="tag text-sm" :class="STATUS_TONE[a.status]">{{ STATUS[a.status] || a.status }}</span>
       </header>
@@ -178,13 +178,13 @@ const docLabel = (d) => d.requirement_label || (d.category ? d.category.replaceA
           <div v-for="o in a.offers.filter((o) => o.status === 'ISSUED')" :key="o.id" class="rounded-xl border border-[#F4A340]/60 bg-[#F4A340]/10 p-5">
             <h2 class="font-semibold">Offer: {{ o.title }}</h2>
             <p class="mt-1 whitespace-pre-line text-sm [overflow-wrap:anywhere]">{{ o.terms }}</p>
-            <p class="mt-1 text-xs text-muted">{{ o.employment_type.toLowerCase() }}<template v-if="o.start_date"> · starts {{ new Date(o.start_date).toLocaleDateString() }}</template><template v-if="o.expires_at"> · answer by {{ new Date(o.expires_at).toLocaleDateString() }}</template></p>
+            <p class="mt-1 text-xs text-muted">{{ o.employment_type.toLowerCase() }}<template v-if="o.start_date"> · starts {{ stamp(o.start_date) }}</template><template v-if="o.expires_at"> · answer by {{ stamp(o.expires_at) }}</template></p>
             <div class="mt-3 flex flex-wrap gap-2"><button class="btn btn-primary btn-sm" @click="offer(o, 'accept')">Accept offer</button><button class="btn btn-outline btn-sm" @click="offer(o, 'decline')">Decline</button></div>
           </div>
 
           <!-- Information requests -->
           <div v-for="r in a.requests" :key="r.id" class="rounded-xl border p-5" :class="r.responded_at ? 'border-line bg-card' : 'border-[#F4A340]/60 bg-card'">
-            <p class="text-xs font-semibold uppercase tracking-wide text-muted">Information request · {{ when(r.created_at) }}<template v-if="r.due_at"> · due {{ new Date(r.due_at).toLocaleDateString() }}</template></p>
+            <p class="text-xs font-semibold uppercase tracking-wide text-muted">Information request · {{ when(r.created_at) }}<template v-if="r.due_at"> · due {{ stamp(r.due_at) }}</template></p>
             <p class="mt-1 text-sm [overflow-wrap:anywhere]">{{ r.message }}</p>
             <template v-if="r.responded_at">
               <p class="mt-2 text-sm text-ink-2 [overflow-wrap:anywhere]">Your answer: {{ r.response_text || "(files only)" }}</p>

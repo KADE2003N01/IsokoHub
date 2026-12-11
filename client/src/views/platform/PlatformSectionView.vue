@@ -8,6 +8,7 @@ import { usePlatformStore } from "../../stores/platform.js";
 import { sectionByKey, visibleSections } from "../../lib/platformNav.js";
 
 const PAGES = {
+  people: defineAsyncComponent(() => import("./people/PeopleView.vue")),
   customers: defineAsyncComponent(() => import("./sections/CustomersView.vue")),
   businesses: defineAsyncComponent(() => import("./sections/BusinessesView.vue")),
   administrators: defineAsyncComponent(() => import("./sections/AdministratorsView.vue")),

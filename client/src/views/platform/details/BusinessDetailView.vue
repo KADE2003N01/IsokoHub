@@ -10,10 +10,11 @@ import platformApi from "../../../lib/platformApi.js";
 import { runAction, platformError } from "../../../lib/platformActions.js";
 import { usePlatformStore } from "../../../stores/platform.js";
 import { useToast } from "../../../composables/useToast.js";
-import { rwf, when } from "../../../lib/format.js";
+import { rwf, when, stamp } from "../../../lib/format.js";
 import { assetUrl } from "../../../lib/urls.js";
 import { sectorByKey } from "../../../lib/marketplace.js";
 import Badge from "../../../components/platform/Badge.vue";
+import AccountIdentity from "../../../components/platform/AccountIdentity.vue";
 import Facts from "../../../components/platform/Facts.vue";
 import Tabs from "../../../components/platform/Tabs.vue";
 import LoadState from "../../../components/platform/LoadState.vue";
@@ -108,7 +109,7 @@ const kindLabel = (k) => ({ PRODUCT: "Product", SERVICE: "Service" })[k] || "Not
 
 <template>
   <div>
-    <RouterLink :to="`${base}/businesses`" class="link text-sm">← Businesses &amp; vendors</RouterLink>
+    <RouterLink :to="`${base}/businesses`" class="inline-flex items-center gap-1 text-sm font-medium text-ink-2 no-underline hover:text-ink">← Businesses &amp; vendors</RouterLink>
 
     <LoadState :loading="loading" :error="error" :empty="!b" empty-text="Business not found." @retry="load">
       <template v-if="b">
@@ -125,7 +126,7 @@ const kindLabel = (k) => ({ PRODUCT: "Product", SERVICE: "Service" })[k] || "Not
             <div class="min-w-0 flex-1 pt-3">
               <p class="font-mono text-xs font-semibold text-[#159B83]">{{ b.businessCode }}</p>
               <h1 class="display text-2xl font-semibold sm:text-3xl">{{ b.shopName }}</h1>
-              <p class="text-sm text-ink-2">{{ sector?.label || "Other" }}<template v-if="b.cuisine"> · {{ b.cuisine }}</template> · joined {{ new Date(b.createdAt).toLocaleDateString() }}</p>
+              <p class="text-sm text-ink-2">{{ sector?.label || "Other" }}<template v-if="b.cuisine"> · {{ b.cuisine }}</template> · joined {{ stamp(b.createdAt) }}</p>
               <div class="mt-2 flex flex-wrap gap-1.5">
                 <Badge :value="b.approvalStatus" />
                 <Badge :value="String(b.visible)">{{ b.visible ? "Visible in marketplace" : "Not visible" }}</Badge>
@@ -163,7 +164,7 @@ const kindLabel = (k) => ({ PRODUCT: "Product", SERVICE: "Service" })[k] || "Not
           <div class="rounded-xl border border-line bg-card p-5">
             <Facts
               :rows="[
-                ['Business ID', b.businessCode], ['Database id', b.id], ['Category', sector?.label || 'Other'], ['Business type (as entered)', b.cuisine],
+                ['Business ID', b.businessCode], ['Category', sector?.label || 'Other'], ['Business type (as entered)', b.cuisine],
                 ['Registered', when(b.createdAt)], ['Application submitted', b.submittedAt && when(b.submittedAt)],
                 ['Location', b.location], ['Business phone', b.phone], ['Hours', `${b.hours.opens} – ${b.hours.closes}`], ['Usual preparation time', `${b.hours.prepMinutes} min`],
                 ['Reviewed', b.reviewedAt && `${when(b.reviewedAt)}${b.reviewedBy ? ` by ${b.reviewedBy.name}` : ''}`], ['Rejection reason', b.rejectionReason],
@@ -188,10 +189,9 @@ const kindLabel = (k) => ({ PRODUCT: "Product", SERVICE: "Service" })[k] || "Not
             </div>
             <div class="rounded-xl border border-line bg-card p-5 text-sm">
               <p class="text-xs font-semibold uppercase tracking-wide text-muted">Owner (authorised representative)</p>
-              <p class="mt-2 font-semibold">{{ b.owner.name }}</p>
-              <p class="text-ink-2">{{ b.owner.email }}</p>
-              <p><span v-if="b.owner.userRef" class="font-mono text-xs text-muted">User Reference: <span class="font-semibold text-ink">{{ b.owner.userRef }}</span></span></p>
-              <p class="mt-1 text-xs text-muted">{{ b.owner.emailVerified ? "Email confirmed" : "Email not confirmed" }} · account {{ b.owner.accountSuspended ? "suspended" : "active" }}</p>
+              <AccountIdentity class="mt-2" :name="b.owner.name" :account-id="b.owner.userRef" :email="b.owner.email" :status="b.owner.accountSuspended ? 'SUSPENDED' : 'ACTIVE'" :joined="b.owner.joinedAt">
+                <Badge :tone="b.owner.emailVerified ? 'good' : 'warn'">{{ b.owner.emailVerified ? "Email confirmed" : "Email not confirmed" }}</Badge>
+              </AccountIdentity>
             </div>
           </div>
         </section>
@@ -208,26 +208,28 @@ const kindLabel = (k) => ({ PRODUCT: "Product", SERVICE: "Service" })[k] || "Not
           </div>
           <p v-if="!b.listings.items.length" class="rounded-lg border border-dashed border-line-3 px-4 py-10 text-center text-sm text-muted">This business hasn't listed anything.</p>
           <div v-else class="overflow-x-auto rounded-xl border border-line bg-card">
-            <table class="w-full min-w-[720px] text-left text-sm">
+            <table class="w-full min-w-[1000px] text-left text-sm">
               <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted">
-                <tr><th class="px-4 py-2.5">Listing</th><th class="px-4 py-2.5">Type</th><th class="px-4 py-2.5">Price</th><th class="px-4 py-2.5">State</th><th class="px-4 py-2.5">Listed</th><th /></tr>
+                <tr><th class="whitespace-nowrap px-4 py-2.5">Listing</th><th class="whitespace-nowrap px-4 py-2.5">Category</th><th class="whitespace-nowrap px-4 py-2.5">Type</th><th class="whitespace-nowrap px-4 py-2.5">Price</th><th class="whitespace-nowrap px-4 py-2.5">State</th><th class="whitespace-nowrap px-4 py-2.5">Removal reason</th><th class="whitespace-nowrap px-4 py-2.5">Listed</th><th class="whitespace-nowrap px-4 py-2.5">Actions</th></tr>
               </thead>
               <tbody>
                 <tr v-for="i in b.listings.items" :key="i.id" class="border-b border-line last:border-0">
-                  <td class="px-4 py-3"><p class="font-medium">{{ i.name }} <span class="text-xs text-muted">#{{ i.id }}</span></p><p v-if="i.category" class="text-xs text-muted">{{ i.category }}</p></td>
+                  <td class="px-4 py-3"><p class="font-medium">{{ i.name }}</p></td>
+                  <td class="px-4 py-3 text-ink-2">{{ i.category || "—" }}</td>
                   <td class="px-4 py-3 text-ink-2">{{ kindLabel(i.kind) }}</td>
                   <td class="num px-4 py-3">{{ rwf(i.price) }}</td>
                   <td class="px-4 py-3">
                     <Badge v-if="i.removed_at" value="REMOVED">Removed by IsokoHub</Badge>
                     <Badge v-else :value="i.is_available ? 'ACTIVE' : 'PENDING'">{{ i.is_available ? "Available" : "Unavailable" }}</Badge>
-                    <p v-if="i.removed_reason" class="mt-1 max-w-[16rem] text-xs text-muted">“{{ i.removed_reason }}”</p>
                   </td>
-                  <td class="px-4 py-3 text-ink-2">{{ new Date(i.created_at).toLocaleDateString() }}</td>
-                  <td class="px-4 py-3 text-right">
-                    <template v-if="platform.isOwner">
-                      <button v-if="!i.removed_at" class="btn btn-sm btn-outline" @click="moderate(i, true)">Remove</button>
-                      <button v-else class="btn btn-sm btn-outline" @click="moderate(i, false)">Restore</button>
-                    </template>
+                  <td class="px-4 py-3 text-ink-2"><p class="min-w-[10rem] max-w-[16rem]">{{ i.removed_reason || "—" }}</p></td>
+                  <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ stamp(i.created_at) }}</td>
+                  <td class="px-4 py-3">
+                    <div v-if="platform.isOwner" class="acts">
+                      <button v-if="!i.removed_at" class="act act-danger" @click="moderate(i, true)">Remove</button>
+                      <button v-else class="act" @click="moderate(i, false)">Restore</button>
+                    </div>
+                    <span v-else class="text-muted">—</span>
                   </td>
                 </tr>
               </tbody>

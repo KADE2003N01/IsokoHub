@@ -10,7 +10,7 @@ import { runAction, platformError } from "../../../lib/platformActions.js";
 import { usePlatformList } from "../../../composables/usePlatformList.js";
 import { usePlatformStore } from "../../../stores/platform.js";
 import { useToast } from "../../../composables/useToast.js";
-import { when } from "../../../lib/format.js";
+import { when, stamp } from "../../../lib/format.js";
 import PageHeader from "../../../components/platform/PageHeader.vue";
 import Pager from "../../../components/platform/Pager.vue";
 import Badge from "../../../components/platform/Badge.vue";
@@ -112,7 +112,7 @@ onMounted(loadKeys);
         <ul class="mt-4 divide-y divide-line text-sm">
           <li v-for="k in keys" :key="k.id" class="flex flex-wrap items-center justify-between gap-2 py-2.5">
             <span><strong>{{ k.name }}</strong> <span class="text-xs text-muted">added {{ when(k.createdAt) }}<template v-if="k.lastUsedAt"> · last used {{ when(k.lastUsedAt) }}</template></span></span>
-            <span v-if="k.revokedAt"><Badge value="REVOKED">Removed {{ new Date(k.revokedAt).toLocaleDateString() }}</Badge></span>
+            <span v-if="k.revokedAt"><Badge value="REVOKED">Removed {{ stamp(k.revokedAt) }}</Badge></span>
             <button v-else class="btn btn-sm btn-ghost text-danger" @click="removeKey(k)">Remove</button>
           </li>
           <li v-if="!keys.length" class="py-2.5 text-muted">No security keys yet.</li>
@@ -161,14 +161,16 @@ onMounted(loadKeys);
       </div>
       <LoadState :loading="audit.loading" :error="audit.error" :empty="!audit.items.length" empty-text="No records." @retry="audit.load()">
         <div class="overflow-x-auto rounded-xl border border-line bg-card">
-          <table class="w-full min-w-[720px] text-left text-sm">
-            <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted"><tr><th class="px-4 py-2.5">When</th><th class="px-4 py-2.5">Action</th><th class="px-4 py-2.5">By</th><th class="px-4 py-2.5">Target</th><th class="px-4 py-2.5">Reason</th></tr></thead>
+          <table class="w-full min-w-[960px] text-left text-sm">
+            <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted"><tr><th class="px-4 py-2.5">When</th><th class="px-4 py-2.5">Action</th><th class="px-4 py-2.5">By</th><th class="px-4 py-2.5">Role</th><th class="px-4 py-2.5">Target</th><th class="px-4 py-2.5">Target ID</th><th class="px-4 py-2.5">Reason</th></tr></thead>
             <tbody>
               <tr v-for="a in audit.items" :key="a.id" class="border-b border-line align-top last:border-0">
                 <td class="whitespace-nowrap px-4 py-2.5 text-ink-2">{{ when(a.at) }}</td>
                 <td class="px-4 py-2.5 font-medium">{{ a.action }}</td>
-                <td class="px-4 py-2.5">{{ a.actorLabel || a.actorRole }}<span class="block text-xs text-muted">{{ a.actorRole }}</span></td>
-                <td class="px-4 py-2.5 text-ink-2">{{ a.targetType ? `${a.targetType} #${a.targetId}` : "—" }}</td>
+                <td class="px-4 py-2.5">{{ a.actorLabel || "—" }}</td>
+                <td class="whitespace-nowrap px-4 py-2.5 text-ink-2">{{ a.actorRole || "—" }}</td>
+                <td class="px-4 py-2.5 text-ink-2">{{ a.targetType || "—" }}</td>
+                <td class="whitespace-nowrap px-4 py-2.5 font-mono text-xs text-ink-2">{{ a.targetId ?? "—" }}</td>
                 <td class="px-4 py-2.5 text-ink-2">{{ a.reason || "—" }}</td>
               </tr>
             </tbody>

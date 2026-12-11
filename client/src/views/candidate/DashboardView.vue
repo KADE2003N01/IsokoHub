@@ -5,7 +5,7 @@ import { ref, computed, onMounted } from "vue";
 import { CircleAlert, CalendarClock, Gift, Inbox, ChevronRight, BriefcaseBusiness, Send, Search, BadgeCheck, CircleX } from "lucide-vue-next";
 import api from "../../composables/useApi.js";
 import { useAuthStore } from "../../stores/auth.js";
-import { when } from "../../lib/format.js";
+import { when, stamp } from "../../lib/format.js";
 import { useCandidatePortal, GROUPS, STATUS, STATUS_TONE } from "../../composables/useCandidatePortal.js";
 
 const auth = useAuthStore();
@@ -131,7 +131,7 @@ const latest = computed(() => (applications.value || []).slice(0, 3));
             <li v-for="v in vacancies" :key="v.id">
               <RouterLink :to="`/candidate/vacancies/${v.id}`" class="flex items-start gap-2 rounded-lg p-2 text-sm hover:bg-paper-2">
                 <BriefcaseBusiness class="mt-0.5 h-4 w-4 shrink-0 text-[#159B83]" aria-hidden="true" />
-                <span class="min-w-0"><span class="block font-medium">{{ v.title }}</span><span class="block text-xs text-muted">{{ v.state === "UPCOMING" ? "Opens soon" : "Open now" }}<template v-if="v.deadline"> · apply by {{ new Date(v.deadline).toLocaleDateString() }}</template></span></span>
+                <span class="min-w-0"><span class="block font-medium">{{ v.title }}</span><span class="block text-xs text-muted">{{ v.state === "UPCOMING" ? "Opens soon" : "Open now" }}<template v-if="v.deadline"> · apply by {{ stamp(v.deadline) }}</template></span></span>
               </RouterLink>
             </li>
           </ul>

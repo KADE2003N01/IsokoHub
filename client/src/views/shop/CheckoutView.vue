@@ -138,7 +138,7 @@ async function place() {
             <ul class="mt-1 list-disc pl-5">
               <li v-for="p in problems" :key="p">{{ p }}</li>
             </ul>
-            <button class="mt-2 underline" @click="cart.open = true">Edit cart</button>
+            <button class="mt-2 hover:underline" @click="cart.open = true">Edit cart</button>
           </div>
 
           <section class="card p-5 sm:p-6">
@@ -201,7 +201,7 @@ async function place() {
             <div class="mt-3 border-t border-line pt-4">
               <div v-if="promo" class="flex items-center justify-between rounded-md bg-forest-soft px-3 py-2 text-sm">
                 <span><span class="font-mono font-semibold text-forest">{{ promo.code }}</span> · {{ promo.percent_off }}% off</span>
-                <button class="text-xs text-forest underline" @click="removePromo">Remove</button>
+                <button class="text-xs text-forest hover:underline" @click="removePromo">Remove</button>
               </div>
               <form v-else class="flex gap-2" @submit.prevent="applyPromo()">
                 <input v-model="promoInput" class="field font-mono text-sm uppercase" placeholder="Promo code" aria-label="Promo code" />

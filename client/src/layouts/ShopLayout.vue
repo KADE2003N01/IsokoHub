@@ -169,7 +169,7 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
           <span class="min-w-0">
             <span class="block truncate font-semibold text-ink">{{ auth.user.name }}</span>
             <span class="block truncate text-sm text-[#159B83]">{{ auth.user.email }}</span>
-            <span v-if="auth.user.user_ref" class="block text-xs text-muted">User Reference <span class="num">{{ auth.user.user_ref }}</span></span>
+            <span v-if="auth.user.user_ref" class="block text-xs text-muted">Account ID <span class="num">{{ auth.user.user_ref }}</span></span>
           </span>
         </RouterLink>
         <nav class="flex flex-col text-[0.95rem]">
@@ -197,7 +197,7 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
         </nav>
       </div>
       <div v-if="route.query.preview && auth.isVendor" class="bg-ink py-2 text-center text-xs text-paper">
-        You're previewing the customer view. <RouterLink to="/vendor" class="underline">Back to workspace</RouterLink>
+        You're previewing the customer view. <RouterLink to="/vendor" class="hover:underline">Back to workspace</RouterLink>
       </div>
     </header>
     <VacancyNotice />

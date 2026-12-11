@@ -9,6 +9,9 @@ import platformApi, { readPlatformToken, writePlatformToken } from "../lib/platf
 export const usePlatformStore = defineStore("platform", () => {
   const token = ref(readPlatformToken());
   const me = ref(null);
+  let meLoadedAt = 0;
+  /** Milliseconds since `me` was last loaded from the server. */
+  const meAge = () => Date.now() - meLoadedAt;
 
   const isSignedIn = computed(() => !!token.value && !!me.value);
   const isOwner = computed(() => !!me.value?.isOwner);
@@ -83,6 +86,7 @@ export const usePlatformStore = defineStore("platform", () => {
     if (!token.value) return null;
     try {
       me.value = (await platformApi.get("/auth/me")).data;
+      meLoadedAt = Date.now();
       return me.value;
     } catch (e) {
       if ([401, 403].includes(e.response?.status)) clear();
@@ -105,5 +109,5 @@ export const usePlatformStore = defineStore("platform", () => {
     }
   }
 
-  return { token, me, isSignedIn, isOwner, permissions, can, clear, login, startSetup, confirmSetup, verify, useRecoveryCode, verifyWithSecurityKey, acknowledgeRecoveryCodes, stepUp, stepUpWithSecurityKey, regenerateRecoveryCodes, loadMe, logout };
+  return { token, me, meAge, isSignedIn, isOwner, permissions, can, clear, login, startSetup, confirmSetup, verify, useRecoveryCode, verifyWithSecurityKey, acknowledgeRecoveryCodes, stepUp, stepUpWithSecurityKey, regenerateRecoveryCodes, loadMe, logout };
 });

@@ -80,8 +80,10 @@
   h1, h2, h3 {
     text-wrap: balance;
   }
+  /* Selected text: light blue on every page of the platform. */
   ::selection {
-    background: var(--color-honey-soft);
+    background: #bfdbfe;
+    color: inherit;
   }
   :focus-visible {
     outline: 2px solid var(--color-forest);
@@ -293,12 +295,15 @@
   .link {
     color: var(--color-forest);
     font-weight: 600;
-    text-decoration: underline;
+    text-decoration: none;
     text-decoration-thickness: 1px;
     text-underline-offset: 3px;
   }
-  .link:hover {
+  /* No underline at rest anywhere on the platform: it appears only on hover / keyboard focus. */
+  .link:hover,
+  .link:focus-visible {
     color: var(--color-chili);
+    text-decoration: underline;
   }
 }
 
@@ -420,7 +425,7 @@ h1.display {
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.12);
 }
 .dark ::selection {
-  background: #3d4a58;
+  background: #2f5a8a;
 }
 .dark img {
   /* photos read a little brighter than the page in dark mode; ease them down slightly */
@@ -525,3 +530,52 @@ h1.display {
     transition: none;
   }
 }
+
+/* Admin Portal data tables (components/platform/DataTable.vue): every column scrolls sideways
+   together on narrow screens; nothing is pinned. */
+@media (max-width: 639px) {
+  .dt-filters > .field {
+    width: 100%;
+    max-width: none;
+  }
+}
+
+/* Admin Portal data tables: a real grid (lines between every row and column), every column
+   centred except the first (the name), headers and cells vertically centred. */
+.dt-scroll table {
+  border-collapse: collapse;
+}
+.dt-scroll table th,
+.dt-scroll table td {
+  border: 1px solid var(--color-line-2);
+  text-align: center;
+  vertical-align: middle;
+}
+.dt-scroll table th:first-child,
+.dt-scroll table td:first-child {
+  text-align: left;
+}
+/* the outer frame already has a rounded border: no doubled lines on the edges */
+.dt-scroll table tr > :first-child { border-left: 0; }
+.dt-scroll table tr > :last-child { border-right: 0; }
+.dt-scroll table thead tr:first-child > * { border-top: 0; }
+.dt-scroll table tbody tr:last-child > * { border-bottom: 0; }
+
+/* Table actions are plain words (Details, Suspend, Delete…), not buttons. */
+.act {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #159b83;
+  cursor: pointer;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.act:hover { text-decoration: underline; }
+.act:disabled { opacity: 0.5; cursor: not-allowed; text-decoration: none; }
+.act-danger { color: var(--color-danger, #c0392b); }
+.act-muted { color: var(--color-ink-2); }
+.acts { display: flex; justify-content: center; align-items: center; gap: 0.875rem; white-space: nowrap; }

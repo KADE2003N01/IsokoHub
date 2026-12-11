@@ -74,7 +74,7 @@ async function act(kind) {
   <div>
     <PageHeader eyebrow="Customers & vendors" title="Support & disputes" description="Cases opened from the marketplace and vendor workspace. Internal notes are never shown to the requester." />
     <div class="mb-4 flex flex-wrap items-center gap-2">
-      <input v-model="q" type="search" class="field max-w-xs" placeholder="Case reference, subject or User Reference" aria-label="Search cases" />
+      <input v-model="q" type="search" class="field max-w-xs" placeholder="Case Reference ID, subject or Account ID" aria-label="Search cases" />
       <select v-model="status" class="field w-auto" aria-label="Status"><option value="active">Open (all open states)</option><option value="">All</option><option v-for="s in ['OPEN', 'IN_PROGRESS', 'ESCALATED', 'RESOLVED', 'CLOSED']" :key="s" :value="s">{{ s.replace('_', ' ').toLowerCase() }}</option></select>
       <select v-model="category" class="field w-auto" aria-label="Category"><option value="">All categories</option><option v-for="(label, k) in list.extra.categories" :key="k" :value="k">{{ label }}</option></select>
       <label class="flex items-center gap-2 text-sm"><input v-model="mine" type="checkbox" /> Assigned to me</label>
@@ -97,7 +97,7 @@ async function act(kind) {
     <Drawer :open="!!open" :title="open ? `${open.reference} · ${open.subject}` : ''" @close="open = null">
       <template v-if="open">
         <div class="mb-4 flex flex-wrap gap-2"><Badge :value="open.status" /><Badge v-if="open.priority === 'URGENT'" tone="bad">Urgent</Badge></div>
-        <Facts :rows="[['Opened by', open.opened_by && `${open.opened_by.name} (${open.opened_by.role.toLowerCase()} #${open.opened_by.id})`], ['User Reference', open.opened_by?.user_ref], ['Opened', when(open.created_at)], ['Order', open.order && `${open.order.code} · ${open.order.status.toLowerCase()}`], ['Shop', open.vendor?.shop_name], ['Assigned to', open.assigned_to?.name], ['Resolution', open.resolution]]" />
+        <Facts :rows="[['Reference ID', open.reference], ['Opened by', open.opened_by && `${open.opened_by.name} (${open.opened_by.role.toLowerCase()})`], ['Account ID', open.opened_by?.user_ref], ['Opened', when(open.created_at)], ['Order', open.order && `${open.order.code} · ${open.order.status.toLowerCase()}`], ['Shop', open.vendor?.shop_name], ['Assigned to', open.assigned_to?.name], ['Resolution', open.resolution]]" />
         <h3 class="mt-5 text-sm font-semibold">Conversation</h3>
         <ul class="mt-2 space-y-2 text-sm">
           <li v-for="m in open.messages" :key="m.id" class="rounded-lg p-3" :class="['CUSTOMER', 'VENDOR'].includes(m.author_role) ? 'bg-paper-2' : 'bg-[#159B83]/10'">

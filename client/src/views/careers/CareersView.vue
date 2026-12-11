@@ -3,6 +3,7 @@
 // existing customer/vendor account; applications grant no access to IsokoHub systems.
 // Open vacancies come first, then upcoming ones (not accepting applications yet), then ones
 // that closed recently. Archived vacancies are not listed.
+import { stamp } from "../../lib/format.js";
 import { ref, computed, onMounted } from "vue";
 import { useRoute } from "vue-router";
 import api, { errMsg } from "../../composables/useApi.js";
@@ -88,8 +89,8 @@ const openCount = computed(() => (vacancies.value || []).filter((v) => v.state =
               <p class="mt-1 text-sm text-ink-2">{{ v.summary }}</p>
               <p class="mt-2 text-xs text-muted">
                 {{ employmentType(v.employment_type) }}<template v-if="v.department"> · {{ v.department }}</template><template v-if="v.location"> · {{ v.location }}</template>
-                <template v-if="k === 'UPCOMING' && v.applications_open_at"> · applications open {{ new Date(v.applications_open_at).toLocaleDateString() }}</template>
-                <template v-else-if="k === 'OPEN' && v.deadline"> · apply by {{ new Date(v.deadline).toLocaleDateString() }}</template>
+                <template v-if="k === 'UPCOMING' && v.applications_open_at"> · applications open {{ stamp(v.applications_open_at) }}</template>
+                <template v-else-if="k === 'OPEN' && v.deadline"> · apply by {{ stamp(v.deadline) }}</template>
                 <template v-if="v.attachments?.length"> · {{ v.attachments.length }} document{{ v.attachments.length === 1 ? "" : "s" }}</template>
               </p>
               </div>

@@ -83,9 +83,9 @@ async function submit() {
       </div>
       <AuthAlert v-if="error">
         {{ error }}
-        <RouterLink v-if="errorCode === 'ACCOUNT_NOT_FOUND'" :to="{ name: 'register', query: { ...route.query, email: email.trim() } }" class="font-semibold underline">Sign up with this email</RouterLink>
-        <RouterLink v-else-if="errorCode === 'PLATFORM_ACCOUNT'" :to="{ name: 'admin-login' }" class="font-semibold underline">Go to the Admin Portal</RouterLink>
-        <RouterLink v-else-if="errorCode === 'INVALID_PASSWORD' || errorCode === 'GOOGLE_ACCOUNT' || errorCode === 'TOO_MANY_FAILED_LOGINS'" :to="{ name: 'forgot-password', query: { email: email.trim() } }" class="font-semibold underline">Reset password</RouterLink>
+        <RouterLink v-if="errorCode === 'ACCOUNT_NOT_FOUND'" :to="{ name: 'register', query: { ...route.query, email: email.trim() } }" class="font-semibold hover:underline">Sign up with this email</RouterLink>
+        <RouterLink v-else-if="errorCode === 'PLATFORM_ACCOUNT'" :to="{ name: 'admin-login' }" class="font-semibold hover:underline">Go to the Admin Portal</RouterLink>
+        <RouterLink v-else-if="errorCode === 'INVALID_PASSWORD' || errorCode === 'GOOGLE_ACCOUNT' || errorCode === 'TOO_MANY_FAILED_LOGINS'" :to="{ name: 'forgot-password', query: { email: email.trim() } }" class="font-semibold hover:underline">Reset password</RouterLink>
       </AuthAlert>
       <button class="btn btn-primary btn-lg w-full" :disabled="busy" :aria-busy="busy">{{ busy ? "Logging in…" : "Log in" }}</button>
     </form>
@@ -98,9 +98,9 @@ async function submit() {
         <li><strong class="font-semibold text-ink-2">Still being built.</strong> IsokoHub is a development preview. Features, shops and data may change or be reset.</li>
         <li>
           <strong class="font-semibold text-ink-2">Photos.</strong> Illustrative photos on these pages come from
-          <a href="https://unsplash.com" target="_blank" rel="noopener noreferrer" class="underline underline-offset-2 hover:text-ink">Unsplash</a>
+          <a href="https://unsplash.com" target="_blank" rel="noopener noreferrer" class="hover:underline underline-offset-2 hover:text-ink">Unsplash</a>
           and are used under the
-          <a href="https://unsplash.com/license" target="_blank" rel="noopener noreferrer" class="underline underline-offset-2 hover:text-ink">Unsplash License</a>.
+          <a href="https://unsplash.com/license" target="_blank" rel="noopener noreferrer" class="hover:underline underline-offset-2 hover:text-ink">Unsplash License</a>.
           They are not photos of listed shops or their products.
         </li>
         <li><strong class="font-semibold text-ink-2">Sample data.</strong> Shops, people, reviews and orders are fictional demo data. Any resemblance to real people is coincidental.</li>

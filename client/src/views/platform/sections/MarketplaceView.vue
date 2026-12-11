@@ -96,25 +96,27 @@ const base = computed(() => (platform.isOwner ? "/owner" : "/admin"));
       </div>
       <LoadState :loading="listings.loading" :error="listings.error" :empty="!listings.items.length" empty-text="No listings." @retry="listings.load()">
         <div class="overflow-x-auto rounded-xl border border-line bg-card">
-          <table class="w-full min-w-[760px] text-left text-sm">
-            <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted"><tr><th class="px-4 py-2.5">Item</th><th class="px-4 py-2.5">Shop</th><th class="px-4 py-2.5">Type</th><th class="px-4 py-2.5">Category</th><th class="px-4 py-2.5">Price</th><th class="px-4 py-2.5">State</th><th /></tr></thead>
+          <table class="w-full min-w-[1150px] text-left text-sm">
+            <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted"><tr><th class="whitespace-nowrap px-4 py-2.5">Item</th><th class="whitespace-nowrap px-4 py-2.5">Shop</th><th class="whitespace-nowrap px-4 py-2.5">Business ID</th><th class="whitespace-nowrap px-4 py-2.5">Type</th><th class="whitespace-nowrap px-4 py-2.5">Category</th><th class="whitespace-nowrap px-4 py-2.5">Price</th><th class="whitespace-nowrap px-4 py-2.5">State</th><th class="whitespace-nowrap px-4 py-2.5">Removal reason</th><th class="whitespace-nowrap px-4 py-2.5">Actions</th></tr></thead>
             <tbody>
               <tr v-for="i in listings.items" :key="i.id" class="border-b border-line last:border-0">
                 <td class="px-4 py-3 font-medium">{{ i.name }}</td>
-                <td class="px-4 py-3"><RouterLink v-if="i.vendor && platform.can('businesses.view')" :to="`${base}/businesses/${i.vendor.id}`" class="link">{{ i.vendor.shop_name }}</RouterLink><span v-else>{{ i.vendor?.shop_name }}</span><span class="block font-mono text-xs text-muted">{{ i.vendor?.business_code }}</span></td>
+                <td class="px-4 py-3"><RouterLink v-if="i.vendor && platform.can('businesses.view')" :to="`${base}/businesses/${i.vendor.id}`" class="link">{{ i.vendor.shop_name }}</RouterLink><span v-else>{{ i.vendor?.shop_name }}</span></td>
+                <td class="whitespace-nowrap px-4 py-3 font-mono text-xs">{{ i.vendor?.business_code || "—" }}</td>
                 <td class="px-4 py-3 text-ink-2">{{ kindLabel(i.kind) }}</td>
                 <td class="px-4 py-3 text-ink-2">{{ i.category || "—" }}</td>
                 <td class="px-4 py-3 num">{{ rwf(i.price) }}</td>
                 <td class="px-4 py-3">
                   <Badge v-if="i.removed_at" tone="bad">Removed by IsokoHub</Badge>
                   <Badge v-else :tone="i.is_archived ? 'muted' : i.is_available ? 'good' : 'warn'">{{ i.is_archived ? "Deleted by business" : i.is_available ? "Available" : "Unavailable" }}</Badge>
-                  <p v-if="i.removed_reason" class="mt-1 max-w-[14rem] text-xs text-muted">“{{ i.removed_reason }}”</p>
                 </td>
-                <td class="px-4 py-3 text-right">
-                  <template v-if="platform.isOwner">
-                    <button v-if="!i.removed_at" class="btn btn-sm btn-outline" @click="moderateListing(i, true)">Remove</button>
-                    <button v-else class="btn btn-sm btn-outline" @click="moderateListing(i, false)">Restore</button>
-                  </template>
+                <td class="px-4 py-3 text-ink-2"><p class="min-w-[10rem] max-w-[16rem]">{{ i.removed_reason || "—" }}</p></td>
+                <td class="px-4 py-3">
+                  <div v-if="platform.isOwner" class="acts">
+                    <button v-if="!i.removed_at" class="act act-danger" @click="moderateListing(i, true)">Remove</button>
+                    <button v-else class="act" @click="moderateListing(i, false)">Restore</button>
+                  </div>
+                  <span v-else class="text-muted">—</span>
                 </td>
               </tr>
             </tbody>

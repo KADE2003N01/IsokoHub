@@ -1,13 +1,21 @@
 <script setup>
 // Customers: search, status filter, profile, orders, audit history and the actions this
 // account's permissions allow (the server checks each one again).
+import { stamp } from "../../../lib/format.js";
 import { ref, onMounted, watch, computed } from "vue";
 import { usePlatformList } from "../../../composables/usePlatformList.js";
 import { usePlatformStore } from "../../../stores/platform.js";
 import PageHeader from "../../../components/platform/PageHeader.vue";
-import Pager from "../../../components/platform/Pager.vue";
 import Badge from "../../../components/platform/Badge.vue";
-import LoadState from "../../../components/platform/LoadState.vue";
+import DataTable from "../../../components/platform/DataTable.vue";
+import platformApi from "../../../lib/platformApi.js";
+import { runAction } from "../../../lib/platformActions.js";
+import { useToast } from "../../../composables/useToast.js";
+import { deleteAccount } from "../../../lib/deleteAccount.js";
+
+/** `embedded`: shown as a tab inside People (no page header of its own). */
+defineProps({ embedded: { type: Boolean, default: false } });
+const toast = useToast();
 
 const platform = usePlatformStore();
 const base = computed(() => (platform.isOwner ? "/owner" : "/admin"));
@@ -19,39 +27,66 @@ watch(q, () => (clearTimeout(t), (t = setTimeout(() => list.load(1), 300))));
 watch(status, () => list.load(1));
 onMounted(() => list.load(1));
 
+async function remove(c) {
+  const res = await deleteAccount(c);
+  if (!res) return;
+  toast.success(res.message || "Deleted.");
+  await list.load(list.page);
+}
+
+async function act(c, kind) {
+  const spec = {
+    suspend: { title: `Suspend ${c.name}`, body: "They can't sign in or order until reinstated. Every session ends now. Their orders and history are kept.", danger: true, confirmLabel: "Suspend", path: "suspend" },
+    reinstate: { title: `Reinstate ${c.name}`, body: "They can sign in and order again.", confirmLabel: "Reinstate", path: "reinstate" },
+  }[kind];
+  const res = await runAction({ ...spec, request: (vals) => platformApi.post(`/customers/${c.id}/${spec.path}`, vals) });
+  if (!res) return;
+  toast.success(res.message || "Done.");
+  await list.load(list.page);
+}
+
 </script>
 
 <template>
   <div>
-    <PageHeader eyebrow="Accounts" title="Customers" description="Customer accounts on the marketplace. Emails and phone numbers are shown only to accounts allowed to see customers." />
-    <div class="mb-4 flex flex-wrap gap-2">
-      <input v-model="q" type="search" class="field max-w-sm" placeholder="Search name, email, phone, #id or User Reference" aria-label="Search customers" />
-      <select v-model="status" class="field w-auto" aria-label="Status filter">
-        <option value="">All statuses</option>
-        <option value="active">Active</option>
-        <option value="suspended">Suspended</option>
-        <option value="unverified">Email not confirmed</option>
-      </select>
-    </div>
-    <LoadState :loading="list.loading" :error="list.error" :empty="!list.items.length" empty-text="No customers match." @retry="list.load()">
-      <div class="overflow-x-auto rounded-xl border border-line bg-card">
-        <table class="w-full min-w-[640px] text-left text-sm">
+    <PageHeader v-if="!embedded" eyebrow="Accounts" title="Customers" description="Customer accounts on the marketplace. Emails and phone numbers are shown only to accounts allowed to see customers." />
+    <DataTable :state="list" title="Customers" empty-text="No customers match.">
+      <template #filters>
+        <input v-model="q" type="search" class="field max-w-sm" placeholder="Search name, email, phone or Account ID" aria-label="Search customers" />
+        <select v-model="status" class="field w-auto" aria-label="Status filter">
+          <option value="">All statuses</option>
+          <option value="active">Active</option>
+          <option value="suspended">Suspended</option>
+          <option value="unverified">Email not confirmed</option>
+        </select>
+      </template>
+        <table class="w-full min-w-[1040px] text-left text-sm">
           <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted">
-            <tr><th class="px-4 py-2.5">Customer</th><th class="px-4 py-2.5">Status</th><th class="px-4 py-2.5">Orders</th><th class="px-4 py-2.5">Joined</th><th /></tr>
+            <tr><th class="whitespace-nowrap px-4 py-2.5">Name</th><th class="whitespace-nowrap px-4 py-2.5">Account ID</th><th class="whitespace-nowrap px-4 py-2.5">Email</th><th class="whitespace-nowrap px-4 py-2.5">Phone</th><th class="whitespace-nowrap px-4 py-2.5">Status</th><th class="whitespace-nowrap px-4 py-2.5">Orders</th><th class="whitespace-nowrap px-4 py-2.5">Joined</th><th class="whitespace-nowrap px-4 py-2.5 text-right">Actions</th></tr>
           </thead>
           <tbody>
             <tr v-for="c in list.items" :key="c.id" class="border-b border-line last:border-0 hover:bg-paper-2/40">
-              <td class="px-4 py-3"><p class="font-medium">{{ c.name }} <span class="text-xs text-muted">#{{ c.id }}</span></p><p class="text-xs text-muted">{{ c.email }}</p><p><span v-if="c.userRef" class="font-mono text-xs text-muted">User Reference: <span class="font-semibold text-ink">{{ c.userRef }}</span></span></p></td>
+              <td class="px-4 py-3"><p class="min-w-[9rem] font-medium">{{ c.name }}</p></td>
+              <td class="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold">{{ c.userRef }}</td>
+              <td class="px-4 py-3 text-ink-2"><span class="whitespace-nowrap">{{ c.email }}</span></td>
+              <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ c.phone || "—" }}</td>
               <td class="px-4 py-3"><Badge :value="c.status" /></td>
               <td class="px-4 py-3 num">{{ c.orders }}</td>
-              <td class="px-4 py-3 text-ink-2">{{ new Date(c.createdAt).toLocaleDateString() }}</td>
-              <td class="px-4 py-3 text-right"><RouterLink :to="`${base}/customers/${c.id}`" class="btn btn-sm btn-outline">Open</RouterLink></td>
+              <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ stamp(c.createdAt) }}</td>
+              <td class="px-4 py-3">
+                <div class="acts">
+                  <RouterLink :to="`${base}/customers/${c.id}`" class="act">Details</RouterLink>
+                  <template v-if="platform.can('customers.suspend') && c.status !== 'DELETED'">
+                    <button v-if="!c.suspended" class="act act-danger" @click="act(c, 'suspend')">Suspend</button>
+                    <button v-else class="act act-muted" @click="act(c, 'reinstate')">Reinstate</button>
+                  </template>
+                  <button v-if="platform.isOwner && c.status !== 'DELETED'" class="act act-danger" @click="remove(c)">Delete</button>
+                </div>
+              </td>
             </tr>
           </tbody>
         </table>
-      </div>
-      <Pager :page="list.page" :pages="list.pages" :total="list.total" @go="list.load" />
-    </LoadState>
+    </DataTable>
 
   </div>
 </template>

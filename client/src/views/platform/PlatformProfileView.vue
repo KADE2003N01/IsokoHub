@@ -12,7 +12,7 @@ import { withStepUp, platformError } from "../../lib/platformActions.js";
 import { usePlatformStore } from "../../stores/platform.js";
 import { useToast } from "../../composables/useToast.js";
 import { assetUrl } from "../../lib/urls.js";
-import { initials, when } from "../../lib/format.js";
+import { initials, when, stamp } from "../../lib/format.js";
 import PageHeader from "../../components/platform/PageHeader.vue";
 import RecoveryCodesPanel from "../../components/platform/RecoveryCodesPanel.vue";
 import AvatarCropper from "../../components/ui/AvatarCropper.vue";
@@ -136,7 +136,7 @@ async function signOutEverywhere() {
 // Owner: where each part of the platform is set up.
 const ownerTools = [
   { to: "/owner/settings", icon: Settings, title: "Platform settings", text: "Ordering and business sign-ups, the support email, the site-wide notice and Admin Portal session rules." },
-  { to: "/owner/administrators", icon: Users, title: "Administrators", text: "Appoint administrators, give responsibilities, activate or revoke them." },
+  { to: "/owner/people?tab=administrators", icon: Users, title: "Administrators", text: "Appoint administrators, give responsibilities, activate or revoke them." },
   { to: "/owner/security", icon: ScrollText, title: "Security & audit log", text: "Security keys, owner sessions and every recorded action." },
   { to: "/owner/recruitment", icon: BriefcaseBusiness, title: "Recruitment", text: "Vacancies, applications and the hiring steps." },
 ];
@@ -146,7 +146,7 @@ const ownerTools = [
   <div>
     <PageHeader eyebrow="Account" title="My profile" :description="platform.isOwner ? 'Your personal details, sign-in security and shortcuts to everything you set up as the Platform Owner.' : 'Your personal details and sign-in security.'" />
 
-    <p v-if="loadError" class="rounded-lg bg-danger-soft px-4 py-3 text-sm text-danger">{{ loadError }} <button class="ml-2 font-semibold underline" @click="load">Try again</button></p>
+    <p v-if="loadError" class="rounded-lg bg-danger-soft px-4 py-3 text-sm text-danger">{{ loadError }} <button class="ml-2 font-semibold hover:underline" @click="load">Try again</button></p>
     <div v-else-if="!p" class="space-y-3"><div class="skeleton h-32 rounded-xl" /><div class="skeleton h-64 rounded-xl" /></div>
 
     <template v-else>
@@ -166,7 +166,9 @@ const ownerTools = [
         <div class="min-w-0 flex-1">
           <h2 class="display text-2xl font-semibold">{{ p.name }}</h2>
           <p class="mt-0.5 text-sm font-semibold" :class="platform.isOwner ? 'text-[#c27716]' : 'text-[#159B83]'">{{ roleLabel }}</p>
-          <p class="mt-1 text-sm text-ink-2">{{ p.email }} · User Reference <span class="num font-semibold text-ink">{{ p.userRef }}</span> · since {{ new Date(p.memberSince).toLocaleDateString() }}</p>
+          <p class="mt-1 font-mono text-xs text-muted">Account ID: <span class="font-semibold text-ink">{{ p.userRef }}</span></p>
+          <p class="text-sm text-ink-2">{{ p.email }}</p>
+          <p class="mt-1 text-xs text-muted">Joined {{ stamp(p.memberSince) }}</p>
           <button v-if="p.avatarUrl" class="mt-2 text-xs font-semibold text-danger hover:underline" :disabled="photoBusy" @click="dropPhoto">Remove photo</button>
         </div>
       </section>
@@ -210,7 +212,7 @@ const ownerTools = [
         <div class="mt-4 grid gap-3 sm:grid-cols-3">
           <div class="flex items-center gap-3 rounded-lg border border-line p-3">
             <ShieldCheck class="h-5 w-5 shrink-0 text-[#159B83]" aria-hidden="true" />
-            <div class="min-w-0"><p class="text-sm font-semibold">Two-factor is on</p><p class="text-xs text-muted">Since {{ s.twoFactorEnabledAt ? new Date(s.twoFactorEnabledAt).toLocaleDateString() : "—" }} · last verified {{ when(s.verifiedAt) }}</p></div>
+            <div class="min-w-0"><p class="text-sm font-semibold">Two-factor is on</p><p class="text-xs text-muted">Since {{ s.twoFactorEnabledAt ? stamp(s.twoFactorEnabledAt) : "—" }} · last verified {{ when(s.verifiedAt) }}</p></div>
           </div>
           <RouterLink :to="`${base}/security`" class="flex items-center gap-3 rounded-lg border border-line p-3 hover:border-[#159B83]">
             <Fingerprint class="h-5 w-5 shrink-0 text-[#159B83]" aria-hidden="true" />

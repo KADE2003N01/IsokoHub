@@ -4,7 +4,7 @@
 import { computed, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ChevronRight, CircleAlert, CalendarClock, Gift } from "lucide-vue-next";
-import { when } from "../../lib/format.js";
+import { when, appRef } from "../../lib/format.js";
 import { useCandidatePortal, GROUPS, STATUS, STATUS_TONE } from "../../composables/useCandidatePortal.js";
 
 const route = useRoute();
@@ -52,7 +52,7 @@ const shown = computed(() => {
               <span class="tag" :class="STATUS_TONE[a.status]">{{ STATUS[a.status] || a.status }}</span>
               <span v-if="a.unread" class="rounded-full bg-[#F4A340] px-2 text-xs font-bold text-[#193B50]">{{ a.unread }} new</span>
             </div>
-            <p class="mt-1 text-xs text-muted">Application #{{ a.id }} · applied {{ when(a.submittedAt) }} · updated {{ when(a.updatedAt) }}</p>
+            <p class="mt-1 text-xs text-muted">Reference ID {{ appRef(a.id) }} · applied {{ when(a.submittedAt) }} · updated {{ when(a.updatedAt) }}</p>
             <p v-if="a.attention?.offers || a.attention?.openRequests || a.attention?.scheduled" class="mt-2 flex flex-wrap gap-3 text-xs font-medium">
               <span v-if="a.attention.offers" class="inline-flex items-center gap-1 text-[#8a5410]"><Gift class="h-3.5 w-3.5" aria-hidden="true" /> Offer to answer</span>
               <span v-if="a.attention.openRequests" class="inline-flex items-center gap-1 text-[#8a5410]"><CircleAlert class="h-3.5 w-3.5" aria-hidden="true" /> {{ a.attention.openRequests }} request{{ a.attention.openRequests === 1 ? "" : "s" }} to answer</span>

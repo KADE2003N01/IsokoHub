@@ -8,7 +8,7 @@
 // The password-step "ticket", the setup key/QR code and the recovery codes are kept in memory
 // only, never stored or logged, and dropped as soon as they're no longer needed.
 // Two-factor is switched on by the server only after it verifies a code: scanning does nothing.
-import { ref, watch, onMounted, onBeforeUnmount, nextTick } from "vue";
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import Logo from "../../components/ui/Logo.vue";
 import PasswordInput from "../../components/auth/PasswordInput.vue";
@@ -41,6 +41,16 @@ const keyCopied = ref(false);
 const recoveryCodes = ref([]);
 const savedCodes = ref(false);
 const destination = ref("/owner");
+// Where "Lost everything? … Click here" leads. The platform support team page isn't built yet:
+// until it is, the link stays put ("#"). Set the real address here when support is ready.
+const SUPPORT_TEAM_URL = "#";
+const showOther = ref(false); // "Can't use your authenticator app?" options, folded by default
+
+/** k•••@isokohub.rw: enough to recognise the account without showing the whole address. */
+const maskedEmail = computed(() => {
+  const [name = "", domain = ""] = email.value.trim().split("@");
+  return name ? `${name.slice(0, 1)}•••@${domain}` : "";
+});
 
 const NOTICES = {
   expired: "Your Admin Portal session has ended. Please sign in again.",
@@ -79,6 +89,7 @@ function handleStepError(e) {
 
 function restart() {
   step.value = "password";
+  showOther.value = false;
   ticket.value = "";
   setup.value = null;
   keyCopied.value = false;
@@ -552,6 +563,13 @@ onBeforeUnmount(() => {
 
           <!-- Step: two-factor code -->
           <template v-else-if="step === 'verify'">
+            <div class="mb-6 flex items-center justify-between gap-3 text-sm">
+              <button type="button" class="inline-flex items-center gap-1 font-semibold text-[#193B50] hover:underline" title="Not you? Use a different account" @click="restart">
+                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+                Back
+              </button>
+              <span class="truncate text-xs text-muted">Signing in as {{ maskedEmail }}</span>
+            </div>
             <p class="eyebrow">Two-factor authentication</p>
             <h2 class="display mt-1 text-2xl font-semibold">Enter your code</h2>
             <p class="mt-2 text-sm text-ink-2">Open your authenticator app and enter the current 6-digit code shown for <strong class="font-semibold text-ink">IsokoHub</strong>.</p>
@@ -563,15 +581,48 @@ onBeforeUnmount(() => {
                 {{ busy ? "Checking…" : "Sign in" }}
               </button>
             </form>
-            <button v-if="keyAvailable" type="button" class="btn btn-lg btn-outline mt-3 w-full" :disabled="busy" @click="useSecurityKey">Use a security key or passkey instead</button>
-            <div class="mt-5 flex flex-wrap justify-between gap-3 text-sm">
-              <button type="button" class="link" @click="step = 'recovery'; error = ''; focus('recovery-code')">Use a recovery code</button>
-              <button type="button" class="link" @click="restart">Start again</button>
+
+            <button v-if="!showOther" type="button" class="mt-6 block w-full text-center text-sm font-semibold text-[#159B83] hover:underline" aria-expanded="false" @click="showOther = true">
+              Can't use your authenticator app?
+              <span class="block text-xs font-normal text-muted">Lost or changed phone</span>
+            </button>
+            <div v-else class="mt-5 overflow-hidden rounded-xl border border-line bg-card text-sm">
+              <div class="flex items-center justify-between border-b border-line bg-paper-2/60 px-4 py-2.5">
+                <p class="text-xs font-semibold text-[#193B50]">Other ways to confirm it's you</p>
+                <button type="button" class="text-xs text-muted hover:underline" aria-expanded="true" @click="showOther = false">Hide</button>
+              </div>
+              <button type="button" class="flex w-full items-start gap-3 border-b border-line px-4 py-3 text-left hover:bg-paper-2/40" @click="step = 'recovery'; error = ''; focus('recovery-code')">
+                <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#159B83]/10 font-semibold text-[#159B83]" aria-hidden="true">#</span>
+                <span><span class="block font-semibold">Use a recovery code</span><span class="block text-xs text-muted">One of the 10 codes you saved. Each works once.</span></span>
+              </button>
+              <button v-if="keyAvailable" type="button" class="flex w-full items-start gap-3 border-b border-line px-4 py-3 text-left hover:bg-paper-2/40 disabled:opacity-50" :disabled="busy" @click="useSecurityKey">
+                <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#159B83]/10 text-[#159B83]" aria-hidden="true">
+                  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4" /><path d="M10.8 12.2L20 3M16 7l3 3M14 9l2 2" /></svg>
+                </span>
+                <span><span class="block font-semibold">Use a security key or passkey</span><span class="block text-xs text-muted">The key or passkey you registered for this account.</span></span>
+              </button>
+              <div class="flex items-start gap-3 px-4 py-3">
+                <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#F4A340]/15" aria-hidden="true">⚠️</span>
+                <span>
+                  <span class="block font-semibold">Lost everything?</span>
+                  <span class="block text-xs leading-relaxed text-muted">
+                    Contact The Platform Support Team To Recover Your Account.
+                    <a :href="SUPPORT_TEAM_URL" class="font-semibold text-[#159B83] hover:underline" @click="SUPPORT_TEAM_URL === '#' && $event.preventDefault()">Click here</a>
+                  </span>
+                </span>
+              </div>
             </div>
           </template>
 
           <!-- Step: recovery code -->
           <template v-else-if="step === 'recovery'">
+            <div class="mb-6 flex items-center justify-between gap-3 text-sm">
+              <button type="button" class="inline-flex items-center gap-1 font-semibold text-[#193B50] hover:underline" @click="step = 'verify'; error = ''; focus('verify-code')">
+                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+                Back
+              </button>
+              <span class="truncate text-xs text-muted">Signing in as {{ maskedEmail }}</span>
+            </div>
             <p class="eyebrow">Two-factor authentication</p>
             <h2 class="display mt-1 text-2xl font-semibold">Use a recovery code</h2>
             <p class="mt-2 text-sm text-ink-2">Each recovery code works once. Its use is recorded in the audit log.</p>
@@ -583,7 +634,6 @@ onBeforeUnmount(() => {
                 {{ busy ? "Checking…" : "Sign in" }}
               </button>
             </form>
-            <button type="button" class="link mt-5 text-sm" @click="step = 'verify'; error = ''; focus('verify-code')">Use the authenticator app instead</button>
           </template>
 
           <!-- Onboarding: confirm the recovery codes (shown during setup) are saved -->

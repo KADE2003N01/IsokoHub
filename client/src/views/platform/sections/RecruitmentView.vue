@@ -4,13 +4,14 @@
 // checks; the Owner alone can read private assessment notes and make final decisions.
 // Candidate documents are private and download only through this authorised view.
 import { ref, onMounted, watch, computed } from "vue";
+import { useRoute } from "vue-router";
 import platformApi from "../../../lib/platformApi.js";
 import { runAction, withStepUp, platformError } from "../../../lib/platformActions.js";
 import { EMPLOYMENT_TYPES } from "../../../lib/platformPermissions.js";
 import { usePlatformList } from "../../../composables/usePlatformList.js";
 import { usePlatformStore } from "../../../stores/platform.js";
 import { useToast } from "../../../composables/useToast.js";
-import { when } from "../../../lib/format.js";
+import { when, stamp, appRef } from "../../../lib/format.js";
 import PageHeader from "../../../components/platform/PageHeader.vue";
 import Pager from "../../../components/platform/Pager.vue";
 import Badge from "../../../components/platform/Badge.vue";
@@ -38,9 +39,12 @@ async function loadVacancies() {
   }
 }
 watch(status, () => apps.load(1));
+// ?application=<id> opens that application (e.g. from People → Candidates).
+const routeNow = useRoute();
 onMounted(() => {
   apps.load(1);
   loadVacancies();
+  if (Number(routeNow.query.application) > 0) show(Number(routeNow.query.application));
 });
 
 const respOptions = ref([]);
@@ -292,7 +296,7 @@ const a = computed(() => open.value);
 const unavailable = "Unavailable in this application record";
 const accountAtSubmission = (application) => {
   const identity = application.application_data?.accountIdentity;
-  if (identity) return `${identity.displayName} · ${identity.email} · ${identity.role} #${identity.userId}`;
+  if (identity) return `${identity.displayName} · ${identity.email} · ${identity.role.toLowerCase()}`;
   const legacy = application.application_data;
   if (legacy?.name || legacy?.email) return `Legacy snapshot: ${legacy.name || unavailable} · ${legacy.email || unavailable}`;
   return unavailable;
@@ -387,17 +391,21 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
       </select>
       <LoadState :loading="apps.loading" :error="apps.error" :empty="!apps.items.length" empty-text="No applications." @retry="apps.load()">
         <div class="overflow-x-auto rounded-xl border border-line bg-card">
-          <table class="w-full min-w-[640px] text-left text-sm">
+          <table class="w-full min-w-[1250px] text-left text-sm">
             <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted">
-              <tr><th class="px-4 py-2.5">Candidate</th><th class="px-4 py-2.5">Vacancy</th><th class="px-4 py-2.5">Status</th><th class="px-4 py-2.5">Submitted</th><th /></tr>
+              <tr><th class="whitespace-nowrap px-4 py-2.5">Candidate</th><th class="whitespace-nowrap px-4 py-2.5">Account ID</th><th class="whitespace-nowrap px-4 py-2.5">Headline</th><th class="whitespace-nowrap px-4 py-2.5">Invited</th><th class="whitespace-nowrap px-4 py-2.5">Vacancy</th><th class="whitespace-nowrap px-4 py-2.5">Reference ID</th><th class="whitespace-nowrap px-4 py-2.5">Status</th><th class="whitespace-nowrap px-4 py-2.5">Submitted</th><th class="whitespace-nowrap px-4 py-2.5">Actions</th></tr>
             </thead>
             <tbody>
               <tr v-for="x in apps.items" :key="x.id" class="border-b border-line last:border-0">
-                <td class="px-4 py-3"><p class="font-medium">{{ x.candidate.user?.name }}</p><p><span v-if="x.candidate.user?.user_ref" class="font-mono text-xs text-muted">User Reference: <span class="font-semibold text-ink">{{ x.candidate.user?.user_ref }}</span></span></p><p class="text-xs text-muted">{{ x.candidate.headline || "—" }}<template v-if="x.invited"> · invited</template></p></td>
-                <td class="px-4 py-3">{{ x.vacancy.title }}</td>
+                <td class="px-4 py-3"><p class="min-w-[9rem] font-medium">{{ x.candidate.user?.name }}</p></td>
+                <td class="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold">{{ x.candidate.user?.user_ref || "—" }}</td>
+                <td class="px-4 py-3 text-ink-2"><p class="min-w-[10rem]">{{ x.candidate.headline || "—" }}</p></td>
+                <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ x.invited ? "Yes" : "No" }}</td>
+                <td class="px-4 py-3"><p class="min-w-[10rem]">{{ x.vacancy.title }}</p></td>
+                <td class="whitespace-nowrap px-4 py-3 font-mono text-xs">{{ appRef(x.id) }}</td>
                 <td class="px-4 py-3"><Badge :value="x.status" /></td>
-                <td class="px-4 py-3 text-ink-2">{{ new Date(x.submitted_at).toLocaleDateString() }}</td>
-                <td class="px-4 py-3 text-right"><button class="btn btn-sm btn-outline" @click="show(x.id)">Open</button></td>
+                <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ stamp(x.submitted_at) }}</td>
+                <td class="px-4 py-3"><div class="acts"><button class="act" @click="show(x.id)">Details</button></div></td>
               </tr>
             </tbody>
           </table>
@@ -415,7 +423,7 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
               <Badge :tone="{ OPEN: 'good', UPCOMING: 'warn', DRAFT: 'muted', CLOSED: 'muted', ARCHIVED: 'muted' }[vacancyState(v)]">{{ STATE_LABEL[vacancyState(v)] }}</Badge>
             </div>
             <p class="mt-1 text-sm text-ink-2">{{ v.summary }}</p>
-            <p class="mt-2 text-xs text-muted">{{ v.employment_type.toLowerCase() }} · {{ v.visibility === "PUBLIC" ? "public" : "invite only" }} · {{ v._count.applications }} applications · {{ v._count.attachments || 0 }} documents<template v-if="v.applications_open_at && vacancyState(v) === 'UPCOMING'"> · opens {{ new Date(v.applications_open_at).toLocaleString() }}</template><template v-if="v.deadline"> · closes {{ new Date(v.deadline).toLocaleDateString() }}</template><template v-if="v.announced_at"> · announced {{ new Date(v.announced_at).toLocaleDateString() }}</template></p>
+            <p class="mt-2 text-xs text-muted">{{ v.employment_type.toLowerCase() }} · {{ v.visibility === "PUBLIC" ? "public" : "invite only" }} · {{ v._count.applications }} applications · {{ v._count.attachments || 0 }} documents<template v-if="v.applications_open_at && vacancyState(v) === 'UPCOMING'"> · opens {{ stamp(v.applications_open_at) }}</template><template v-if="v.deadline"> · closes {{ stamp(v.deadline) }}</template><template v-if="v.announced_at"> · announced {{ stamp(v.announced_at) }}</template></p>
             <div v-if="isOwner && v.archived_at" class="mt-3 flex flex-wrap gap-2">
               <button class="btn btn-sm btn-outline" @click="vacancyAction(v, 'unarchive')">Unarchive</button>
               <button class="btn btn-sm btn-ghost" @click="openDocs(v)">Documents</button>
@@ -469,7 +477,7 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
       </template>
     </Drawer>
 
-    <Drawer :open="!!a" :title="a ? `Application #${a.id} — ${a.vacancy.title}` : ''" @close="open = null; appointee = null">
+    <Drawer :open="!!a" :title="a ? `${appRef(a.id)} — ${a.vacancy.title}` : ''" @close="open = null; appointee = null">
       <template v-if="a">
         <!-- Hiring steps: the whole process, where this application is, and the next action -->
         <section class="mb-6 rounded-xl border border-line bg-paper-2/50 p-4 sm:p-5" aria-labelledby="steps-h">
@@ -508,13 +516,13 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
               <button v-if="isOwner && openOffer" class="btn btn-sm btn-outline" @click="appAction('accepted')">Record acceptance</button>
               <button v-if="isOwner && a.status === 'ACCEPTED' && acceptedOffer && !a.platform_admin" class="btn btn-sm bg-[#193B50] text-white" @click="appAction('onboarding')">Start appointment</button>
               <button v-if="isOwner && a.status === 'ONBOARDING' && appointee?.onboarding?.readyForActivation" class="btn btn-sm bg-[#159B83] text-white" @click="activateAppointee">Activate administrator</button>
-              <RouterLink v-if="isOwner && a.platform_admin" :to="{ path: '/owner/administrators', query: { open: a.platform_admin.user_id } }" class="btn btn-sm btn-outline">Open in Administrators</RouterLink>
+              <RouterLink v-if="isOwner && a.platform_admin" :to="{ path: '/owner/people', query: { tab: 'administrators', open: a.platform_admin.user_id } }" class="btn btn-sm btn-outline">Open in Administrators</RouterLink>
             </div>
           </div>
         </section>
         <div class="mb-4 flex flex-wrap gap-2"><Badge :value="a.status" /><Badge v-if="a.identity_verified_at" tone="good">Identity checked</Badge><Badge v-if="a.references_checked_at" tone="good">References checked</Badge></div>
         <h3 class="text-sm font-semibold">Applicant and account identity</h3>
-        <Facts :rows="[['Legal name (applicant-declared)', a.application_data?.legalName || unavailable], ['National ID or passport number', a.application_data?.idNumber || 'Not collected (applied before this field existed)'], ['Account identity at submission', accountAtSubmission(a)], ['User Reference', a.candidate?.user?.user_ref || unavailable], ['Country', a.application_data?.country || unavailable], ['City or location', a.application_data?.city || unavailable], ['Legacy location (not separated)', !a.application_data?.country && a.application_data?.location || unavailable], ['Phone', a.application_data?.phone || unavailable], ['Alternative phone', a.application_data?.alternativePhone || unavailable], ['Contact first by', a.application_data?.contactChannels?.map((c) => (c === 'PHONE' ? 'Phone' : 'Email')).join(' and ') || unavailable], ['Employment status', a.application_data?.employmentStatus || unavailable], ['Employment status explanation', a.application_data?.employmentStatusOther || unavailable], ['Declaration', a.application_data?.declaration === true ? 'Confirmed' : a.application_data?.declaration === false ? 'Not confirmed' : unavailable], ['Submitted', when(a.submitted_at)]]" />
+        <Facts :rows="[['Legal name (applicant-declared)', a.application_data?.legalName || unavailable], ['National ID or passport number', a.application_data?.idNumber || 'Not collected (applied before this field existed)'], ['Account identity at submission', accountAtSubmission(a)], ['Account ID', a.candidate?.user?.user_ref || unavailable], ['Country', a.application_data?.country || unavailable], ['City or location', a.application_data?.city || unavailable], ['Legacy location (not separated)', !a.application_data?.country && a.application_data?.location || unavailable], ['Phone', a.application_data?.phone || unavailable], ['Alternative phone', a.application_data?.alternativePhone || unavailable], ['Contact first by', a.application_data?.contactChannels?.map((c) => (c === 'PHONE' ? 'Phone' : 'Email')).join(' and ') || unavailable], ['Employment status', a.application_data?.employmentStatus || unavailable], ['Employment status explanation', a.application_data?.employmentStatusOther || unavailable], ['Declaration', a.application_data?.declaration === true ? 'Confirmed' : a.application_data?.declaration === false ? 'Not confirmed' : unavailable], ['Submitted', when(a.submitted_at)]]" />
         <h3 class="mt-5 text-sm font-semibold">Education and experience</h3>
         <Facts :rows="[['Highest qualification', a.application_data?.education?.level || unavailable], ['Institution', a.application_data?.education?.institution || unavailable], ['Field of study', a.application_data?.education?.fieldOfStudy || unavailable], ['Graduation year', a.application_data?.education?.graduationYear || unavailable], ['Relevant experience', a.application_data?.experience?.years != null ? `${a.application_data.experience.years} years` : unavailable], ['Availability', availabilityAtSubmission(a.application_data)]]" />
         <p v-if="a.application_data?.experience?.summary" class="mt-2 whitespace-pre-line [overflow-wrap:anywhere] text-sm text-ink-2">{{ a.application_data.experience.summary }}</p>
@@ -580,7 +588,7 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
           <li v-for="e in a.events" :key="e.id">{{ when(e.created_at) }} — {{ e.message }}<span v-if="e.actor"> · {{ e.actor.name }} ({{ e.actor.role.toLowerCase().replace('_', ' ') }})</span></li>
           <li v-if="!a.events.length" class="text-muted">{{ unavailable }}</li>
         </ul>
-        <p v-if="a.platform_admin" class="mt-5 rounded-lg bg-[#159B83]/10 p-3 text-sm">Appointment: platform account #{{ a.platform_admin.user_id }} ({{ a.platform_admin.status.replace('_', ' ').toLowerCase() }}).</p>
+        <p v-if="a.platform_admin" class="mt-5 rounded-lg bg-[#159B83]/10 p-3 text-sm">Appointment: platform account ({{ a.platform_admin.status.replace('_', ' ').toLowerCase() }}).</p>
       </template>
       <template #actions>
         <template v-if="a">
