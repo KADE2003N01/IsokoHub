@@ -13,7 +13,8 @@ export const SETTINGS = {
   "support.contact_email": { type: "email", default: "", group: "Platform", label: "Support contact email", description: "Shown to customers and vendors in support pages." },
   "platform.notice": { type: "text", default: "", group: "Platform", label: "Platform-wide notice", description: "Short message shown at the top of the marketplace (empty = none).", max: 280 },
   "security.platform_session_hours": { type: "readonly", group: "Security", label: "Admin Portal session length (hours)", description: "Set by PLATFORM_SESSION_HOURS in the server environment; shown for reference.", envKey: "PLATFORM_SESSION_HOURS" },
-  "security.step_up_minutes": { type: "readonly", group: "Security", label: "Fresh two-factor window for sensitive actions (minutes)", description: "Fixed at 10 minutes in code.", fixed: 10 },
+  "security.unlock_hours": { type: "number", default: 6, min: 1, max: 8, group: "Security", label: "Unlock time for repeated actions (hours)", description: "After a two-factor check, that kind of action (e.g. assigning responsibilities) stays unlocked this long. Other kinds still ask. Never longer than the sign-in session." },
+  "security.step_up_minutes": { type: "readonly", group: "Security", label: "Always-ask actions: code accepted for (minutes)", description: "Deleting an account, revoking an administrator, resetting two-factor, changing your password and adding or removing a security key always ask for a fresh code.", fixed: 2 },
 };
 
 const cache = new Map();
@@ -34,6 +35,11 @@ function validate(key, raw) {
   const def = SETTINGS[key];
   if (!def) throw new AppError("Unknown setting.", 404, "NOT_FOUND");
   if (def.type === "readonly" || def.locked) throw new AppError("This setting can't be changed here.", 400, "SETTING_LOCKED");
+  if (def.type === "number") {
+    const n = typeof raw === "number" ? raw : Number(String(raw ?? "").trim());
+    if (!Number.isFinite(n) || n < def.min || n > def.max) throw new AppError(`Enter a number from ${def.min} to ${def.max}.`, 400, "VALIDATION");
+    return Math.round(n * 10) / 10;
+  }
   if (def.type === "boolean") {
     if (typeof raw !== "boolean") throw new AppError("Choose on or off.", 400, "VALIDATION");
     return raw;

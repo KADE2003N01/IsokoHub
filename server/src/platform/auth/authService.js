@@ -22,6 +22,7 @@ import * as pins from "./enrollmentPin.js";
 import * as webauthn from "./webauthn.js";
 import * as temporaryTwoFactor from "./temporaryTwoFactor.js";
 import { createMfaTicket, createPlatformSession, readMfaTicket } from "./session.js";
+import * as unlocks from "./unlocks.js";
 import { effectivePermissions, ADMIN_WITH_PERMISSIONS } from "../permissions.js";
 
 export const PLATFORM_ROLES = ["PLATFORM_OWNER", "PLATFORM_ADMIN"];
@@ -297,6 +298,7 @@ export async function me(platform) {
     recoveryCodesLeft: left,
     securityKeys: await prisma.webAuthnCredential.count({ where: { user_id: u.id, revoked_at: null } }),
     verifiedAt: new Date(platform.mfaAt * 1000).toISOString(),
+    unlocks: await unlocks.summary(platform.unlocks, platform.sessionExp),
     destination: destinationOf(u),
   };
 }
@@ -332,10 +334,32 @@ export async function regenerateRecoveryCodes(platform, input, req) {
 }
 
 /** Fresh two-factor code for sensitive actions: returns a new session with a new `mfa` time. */
+/** The kind a step-up unlocks: a known kind, or null (older clients: no kind unlocked). */
+function kindOf(input) {
+  const k = input?.kind == null ? null : String(input.kind);
+  if (k !== null && !unlocks.isKind(k)) throw new AppError("Unknown action.", 400, "VALIDATION");
+  return k;
+}
+
+/** New session token: kinds still unlocked are kept, `kind` (if any) is unlocked from now. */
+async function unlockedSession(platform, kind) {
+  const now = Date.now();
+  const kept = await unlocks.stillValid(platform.unlocks);
+  if (kind) kept[kind] = Math.floor(now / 1000);
+  return { token: createPlatformSession(platform.user, now, kept), unlocks: await unlocks.summary(kept) };
+}
+
 export async function stepUp(platform, input, req) {
+  const kind = kindOf(input);
   await checkTotp(platform.user, input?.code, req, "step_up");
-  await audit.record({ actor: audit.actorOf(platform), action: "platform.step_up", target: { type: "User", id: platform.id }, req });
-  return { token: createPlatformSession(platform.user) };
+  await audit.record({ actor: audit.actorOf(platform), action: "platform.step_up", target: { type: "User", id: platform.id }, details: kind ? { kind } : undefined, req });
+  return unlockedSession(platform, kind);
+}
+
+/** "Lock now": every unlocked kind ends; the session itself keeps its end time. */
+export async function lock(platform, req) {
+  await audit.record({ actor: audit.actorOf(platform), action: "platform.unlocks_locked", target: { type: "User", id: platform.id }, req });
+  return { token: createPlatformSession(platform.user, platform.mfaAt * 1000, null, platform.sessionExp), unlocks: [] };
 }
 
 // ── Security keys (WebAuthn) as the second factor ──
@@ -356,7 +380,8 @@ export async function verifySecurityKey(input, req) {
 export const stepUpKeyOptions = (platform) => webauthn.authenticationOptions(platform.user);
 
 export async function stepUpWithKey(platform, input, req) {
+  const kind = kindOf(input);
   await webauthn.verifyAssertion(platform.user, input?.response, req, "step_up");
-  await audit.record({ actor: audit.actorOf(platform), action: "platform.step_up", target: { type: "User", id: platform.id }, details: { method: "security_key" }, req });
-  return { token: createPlatformSession(platform.user) };
+  await audit.record({ actor: audit.actorOf(platform), action: "platform.step_up", target: { type: "User", id: platform.id }, details: { method: "security_key", ...(kind ? { kind } : {}) }, req });
+  return unlockedSession(platform, kind);
 }

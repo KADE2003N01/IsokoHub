@@ -4,7 +4,7 @@ import * as insights from "../../platform/insights/service.js";
 import * as auditQuery from "../../platform/auditQuery.js";
 import * as settings from "../../platform/settings.js";
 import { authorize } from "../../platform/actors.js";
-import { handle, signedIn, body, ownerChange, ownerOnly } from "./util.js";
+import { handle, signedIn, body, ownerChange, ownerOnly, ownerChangeAs } from "./util.js";
 
 const router = Router();
 router.get("/overview", ...signedIn, handle((req) => insights.overview(req.actor)));
@@ -15,5 +15,5 @@ router.get("/payments/transactions", ...signedIn, handle((req) => insights.trans
 router.get("/analytics", ...signedIn, handle((req) => insights.analytics(req.actor)));
 router.get("/audit", ...signedIn, handle((req) => auditQuery.list(req.actor, req.query)));
 router.get("/settings", ...ownerOnly, handle(async (req) => (authorize(req.actor, { ownerOnly: true }), settings.list())));
-router.put("/settings/:key", ...ownerChange, handle((req) => settings.update(req.actor, req.params.key, body(req).value, body(req).reason, req)));
+router.put("/settings/:key", ...ownerChangeAs("settings.change"), handle((req) => settings.update(req.actor, req.params.key, body(req).value, body(req).reason, req)));
 export default router;

@@ -1,14 +1,41 @@
 import multer from "multer";
 import { AppError } from "../utils/errors.js";
 
+// A refusal sent while the browser is still uploading (e.g. "two-factor check needed" before a
+// 1.5 MB photo has arrived) makes the browser see a dropped connection, not the answer. So read
+// and throw away the rest of the body first, up to a cap, then answer.
+const DRAIN_CAP = 12 * 1024 * 1024;
 export function errorHandler(err, req, res, next) {
+  if (req.complete || req.readableEnded || !req.readable) return answer(err, req, res);
+  let seen = 0;
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    req.removeListener("data", onData);
+    answer(err, req, res);
+  };
+  const onData = (chunk) => {
+    seen += chunk.length;
+    if (seen > DRAIN_CAP) finish();
+  };
+  req.on("data", onData);
+  req.once("end", finish);
+  req.once("error", finish);
+  req.once("close", finish);
+  req.resume();
+}
+
+function answer(err, req, res) {
+  if (res.headersSent) return;
   if (err instanceof AppError) {
     const body = { error: err.message };
     if (err.code) body.code = err.code;
+    if (err.extra && typeof err.extra === "object") Object.assign(body, err.extra, { error: err.message, code: err.code });
     return res.status(err.statusCode).json(body);
   }
   if (err instanceof multer.MulterError) {
-    const msg = err.code === "LIMIT_FILE_SIZE" ? "Images must be under 4 MB" : err.code === "LIMIT_FILE_COUNT" ? "Up to 4 photos per review" : err.message;
+    const msg = err.code === "LIMIT_FILE_SIZE" ? (req.isMediaUpload ? "Videos must be under 50 MB" : "Images must be under 4 MB") : err.code === "LIMIT_FILE_COUNT" ? "Up to 4 photos per review" : err.message;
     return res.status(400).json({ error: msg });
   }
   if (err?.type === "entity.parse.failed") {

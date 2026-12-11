@@ -4,7 +4,8 @@
 import { Router } from "express";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import * as platformAuth from "../../platform/auth/authService.js";
-import { requirePlatform, requireStepUp } from "../../platform/guard.js";
+import { requirePlatform } from "../../platform/guard.js";
+import { requireUnlock } from "../../platform/auth/unlocks.js";
 import * as admins from "../../platform/admins/adminService.js";
 import * as webauthn from "../../platform/auth/webauthn.js";
 import * as profile from "../../platform/auth/profile.js";
@@ -60,9 +61,10 @@ router.post("/me/avatar", requirePlatform, upload.single("avatar"), handle(async
 }));
 router.delete("/me/avatar", requirePlatform, handle((req) => profile.setMyAvatar(req.platform, null, req)));
 // Current password + fresh two-factor; ends every session of the account.
-router.post("/me/password", codesPerIp, requirePlatform, requireStepUp(10), handle((req) => profile.changeMyPassword(req.platform, req.body, req)));
+router.post("/me/password", codesPerIp, requirePlatform, requireUnlock("always.me.password"), handle((req) => profile.changeMyPassword(req.platform, req.body, req)));
 router.post("/auth/logout", requirePlatform, handle((req) => platformAuth.logout(req.platform, req)));
 router.post("/auth/step-up", codesPerIp, requirePlatform, handle((req) => platformAuth.stepUp(req.platform, req.body, req)));
+router.post("/auth/lock", requirePlatform, handle((req) => platformAuth.lock(req.platform, req)));
 // New recovery codes: signed-in session + a current authenticator code in the request.
 router.post("/auth/recovery-codes", codesPerIp, requirePlatform, handle((req) => platformAuth.regenerateRecoveryCodes(req.platform, req.body, req)));
 
@@ -78,8 +80,8 @@ router.post("/auth/step-up/security-key/options", codesPerIp, requirePlatform, h
 router.post("/auth/step-up/security-key", codesPerIp, requirePlatform, handle((req) => platformAuth.stepUpWithKey(req.platform, req.body, req)));
 // Managing one's own keys: adding or removing one needs a fresh second factor.
 router.get("/auth/security-keys", requirePlatform, handle((req) => webauthn.list(req.platform)));
-router.post("/auth/security-keys/options", codesPerIp, requirePlatform, requireStepUp(10), handle((req) => webauthn.registrationOptions(req.platform)));
-router.post("/auth/security-keys", codesPerIp, requirePlatform, requireStepUp(10), handle((req) => webauthn.register(req.platform, req.body, req)));
-router.delete("/auth/security-keys/:id", requirePlatform, requireStepUp(10), handle((req) => webauthn.revoke(req.platform, req.params.id, req)));
+router.post("/auth/security-keys/options", codesPerIp, requirePlatform, requireUnlock("always.me.security_key_add"), handle((req) => webauthn.registrationOptions(req.platform)));
+router.post("/auth/security-keys", codesPerIp, requirePlatform, requireUnlock("always.me.security_key_add"), handle((req) => webauthn.register(req.platform, req.body, req)));
+router.delete("/auth/security-keys/:id", requirePlatform, requireUnlock("always.me.security_key_remove"), handle((req) => webauthn.revoke(req.platform, req.params.id, req)));
 
 export default router;

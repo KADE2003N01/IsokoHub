@@ -25,8 +25,16 @@ export function createMfaTicket(user, step) {
   return sign({ typ: "platform_mfa", id: user.id, tv: user.token_version, step }, "10m");
 }
 
-export function createPlatformSession(user, mfaAt = Date.now()) {
-  return sign({ typ: "platform", id: user.id, tv: user.token_version, mfa: Math.floor(mfaAt / 1000) }, `${config.platform.sessionHours}h`);
+/**
+ * `unlocks` ({ kind: unix seconds }, see unlocks.js) ride in the token as `uk`, so they end
+ * with it. `expSeconds` keeps an existing session's end time (used by "Lock now", which must
+ * never extend a session); otherwise a new session lasts PLATFORM_SESSION_HOURS.
+ */
+export function createPlatformSession(user, mfaAt = Date.now(), unlocks = null, expSeconds = null) {
+  const payload = { typ: "platform", id: user.id, tv: user.token_version, mfa: Math.floor(mfaAt / 1000) };
+  if (unlocks && Object.keys(unlocks).length) payload.uk = unlocks;
+  const left = expSeconds ? Math.max(60, expSeconds - Math.floor(Date.now() / 1000)) : null;
+  return sign(payload, left ? left : `${config.platform.sessionHours}h`);
 }
 
 /** The payload, or null for anything missing, expired, tampered with or of another kind. */

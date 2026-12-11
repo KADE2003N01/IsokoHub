@@ -55,3 +55,52 @@ export async function validateImageFiles(files) {
     }
   }
 }
+
+// ── Website media (Admin Portal → Website → Page content) ──────────────────────────────
+// Photos up to 4 MB and videos (MP4 / WebM) up to 50 MB, in the same uploads folder. Used only
+// by the website routes; every other upload keeps the 4 MB image-only `upload` above.
+const MEDIA_TYPES = { ...ALLOWED, "video/mp4": ".mp4", "video/webm": ".webm" };
+export const MEDIA_IMAGE_MAX = 4 * 1024 * 1024;
+export const MEDIA_VIDEO_MAX = 50 * 1024 * 1024;
+
+export const mediaUpload = multer({
+  storage: multer.diskStorage({
+    destination: UPLOAD_DIR,
+    filename: (req, file, cb) => cb(null, `${Date.now()}-${crypto.randomBytes(6).toString("hex")}${MEDIA_TYPES[file.mimetype]}`),
+  }),
+  limits: { fileSize: MEDIA_VIDEO_MAX, files: 2, fields: 10 },
+  fileFilter: (req, file, cb) => {
+    req.isMediaUpload = true;
+    if (!MEDIA_TYPES[file.mimetype]) return cb(new AppError("Only JPG, PNG or WebP photos, or MP4 or WebM videos, are allowed.", 400, "VALIDATION"));
+    cb(null, true);
+  },
+});
+
+const VIDEO_SIGNATURES = [
+  { mime: "video/mp4", matches: (b) => b.subarray(4, 8).toString("ascii") === "ftyp" },
+  { mime: "video/webm", matches: (b) => b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3 },
+];
+
+/**
+ * Checks website media: real bytes match the declared type, photos ≤ 4 MB. Deletes every file of
+ * the request when one is refused.
+ */
+export async function validateMediaFiles(files) {
+  const list = (files || []).filter(Boolean);
+  const refuse = async (msg) => {
+    await Promise.all(list.map((f) => fs.promises.unlink(f.path).catch(() => {})));
+    throw new AppError(msg, 400, "VALIDATION");
+  };
+  for (const file of list) {
+    const handle = await fs.promises.open(file.path, "r");
+    const header = Buffer.alloc(12);
+    try {
+      await handle.read(header, 0, header.length, 0);
+    } finally {
+      await handle.close();
+    }
+    const actual = [...IMAGE_SIGNATURES, ...VIDEO_SIGNATURES].find((t) => t.matches(header))?.mime;
+    if (actual !== file.mimetype) await refuse("The file must really be a JPG, PNG or WebP photo, or an MP4 or WebM video.");
+    if (file.mimetype.startsWith("image/") && file.size > MEDIA_IMAGE_MAX) await refuse("Photos must be under 4 MB.");
+  }
+}

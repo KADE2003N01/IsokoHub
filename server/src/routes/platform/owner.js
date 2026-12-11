@@ -4,12 +4,12 @@
 import { Router } from "express";
 import * as owner from "../../platform/owner/service.js";
 import { deleteAccount } from "../../platform/accounts/deleteService.js";
-import { handle, body, ownerChange, ownerOnly } from "./util.js";
+import { handle, body, ownerChange, ownerOnly, ownerChangeAs } from "./util.js";
 
 const router = Router();
 router.get("/owner/status", ...ownerOnly, handle((req) => owner.status(req.actor)));
 router.get("/owner/security", ...ownerOnly, handle((req) => owner.securityStatus(req.actor)));
-router.post("/owner/sessions/end", ...ownerChange, handle((req) => owner.revokeSessions(req.actor, body(req).reason, req)));
+router.post("/owner/sessions/end", ...ownerChangeAs("owner.sessions"), handle((req) => owner.revokeSessions(req.actor, body(req).reason, req)));
 // People → Delete (owner only, fresh 2FA, reason). Safe delete: see platform/accounts/deleteService.js.
-router.post("/people/:id/delete", ...ownerChange, handle((req) => deleteAccount(req.actor, req.params.id, body(req).reason, req)));
+router.post("/people/:id/delete", ...ownerChangeAs("always.people.delete"), handle((req) => deleteAccount(req.actor, req.params.id, body(req).reason, req)));
 export default router;

@@ -44,6 +44,8 @@ export async function requirePlatform(req, res, next) {
       isOwner: user.role === "PLATFORM_OWNER",
       permissions: permissionsOf(user),
       mfaAt: payload.mfa,
+      unlocks: payload.uk && typeof payload.uk === "object" ? payload.uk : {},
+      sessionExp: payload.exp,
       temporaryTwoFactorSuspension,
       user,
     };

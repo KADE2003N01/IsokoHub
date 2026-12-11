@@ -7,6 +7,8 @@ import { serializeReview } from "../utils/format.js";
 import { VISIBLE_VENDOR, VISIBLE_REVIEW, businessCode } from "../utils/marketplace.js";
 import { activeCategories } from "../platform/marketplace/service.js";
 import * as settings from "../platform/settings.js";
+import { publicImages as publicSiteImages } from "../platform/marketplace/siteImages.js";
+import { publicContent } from "../platform/website/content.js";
 
 const router = Router();
 
@@ -294,6 +296,18 @@ router.get("/platform-notice", async (req, res, next) => {
   } catch (err) {
     next(err);
   }
+});
+
+// Replaced platform pictures (slot -> /uploads/...). Empty = the web app's built-in photos.
+router.get("/site-images", async (req, res) => {
+  res.set("Cache-Control", "public, max-age=60");
+  res.json(await publicSiteImages());
+});
+
+// Photos, videos and text blocks placed on the public pages (Admin Portal → Website).
+router.get("/page-content", async (req, res) => {
+  res.set("Cache-Control", "public, max-age=60");
+  res.json(await publicContent());
 });
 
 export default router;

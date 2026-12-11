@@ -23,6 +23,7 @@ export const PERMISSIONS = {
   "marketplace.view": "See shops, items and categories",
   "marketplace.manage": "Manage marketplace categories",
   "reviews.moderate": "Hide or restore reviews",
+  "website.manage": "Change the website's photos, videos and page content",
   "support.view": "See support cases",
   "support.manage": "Reply to, assign, escalate and resolve support cases",
   "analytics.view": "See analytics and reports",
