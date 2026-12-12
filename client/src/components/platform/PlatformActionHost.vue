@@ -22,7 +22,20 @@ watch(actionState, (a) => {
   if (a?.reason) values.value.reason = a.reasonValue ?? "";
 });
 
+// Actions that set `cancellable` (or `timeoutMs`) get an AbortSignal as request(values, { signal }).
+// Their Cancel button stays usable while the request runs ("Stop waiting"), so a slow or hung
+// request can never trap the dialog. The caller then receives null and should re-check the
+// server, because the change may still have gone through.
+let controller = null;
+let timer = null;
+function stopWaiting() {
+  clearTimeout(timer);
+  timer = null;
+  controller?.abort();
+  controller = null;
+}
 function cancel() {
+  stopWaiting();
   const a = actionState.value;
   actionState.value = null;
   a?.resolve(null);
@@ -38,16 +51,34 @@ async function confirm() {
     if (f.required && (v === "" || v == null || (Array.isArray(v) && !v.length))) return (error.value = `${f.label} is required.`);
   }
   busy.value = true;
+  const ctl = (controller = new AbortController());
+  let timedOut = false;
+  // The time limit covers each request, not the time spent typing a two-factor code in between.
+  const attempt = (out) => {
+    if (a.timeoutMs) timer = setTimeout(() => ((timedOut = true), ctl.abort()), a.timeoutMs);
+    return Promise.resolve(a.request(out, { signal: ctl.signal })).finally(() => {
+      clearTimeout(timer);
+      timer = null;
+    });
+  };
   try {
     const out = { ...values.value };
     if (!a.reason) delete out.reason;
-    const res = await withStepUp(() => a.request(out));
+    const res = await withStepUp(() => attempt(out));
+    if (actionState.value !== a) return; // stopped meanwhile: the caller already got null
     actionState.value = null;
     a.resolve(res?.data ?? res ?? {});
   } catch (e) {
-    if (!e?.cancelled) error.value = platformError(e);
+    if (actionState.value !== a) return;
+    if (timedOut) error.value = "The server took too long to answer. Your change may or may not have been saved: press Cancel and check, then try again.";
+    else if (!e?.cancelled && e?.code !== "ERR_CANCELED") error.value = platformError(e);
   } finally {
-    busy.value = false;
+    if (controller === ctl) {
+      clearTimeout(timer);
+      timer = null;
+      controller = null;
+    }
+    if (actionState.value === a) busy.value = false;
   }
 }
 
@@ -115,7 +146,7 @@ async function stepConfirm(useKey = false) {
       <p v-if="error" class="mt-3 rounded-md bg-danger-soft px-3 py-2 text-sm text-danger" role="alert">{{ error }}</p>
     </template>
     <template #footer>
-      <button class="btn btn-ghost" :disabled="busy" @click="cancel">Cancel</button>
+      <button class="btn btn-ghost" :disabled="busy && !actionState?.cancellable && !actionState?.timeoutMs" @click="cancel">{{ busy ? "Stop waiting" : "Cancel" }}</button>
       <button class="btn" :class="actionState?.danger ? 'btn-danger' : 'bg-[#159B83] text-white hover:bg-[#12866f]'" :disabled="busy" @click="confirm">
         {{ busy ? "Working…" : actionState?.confirmLabel }}
       </button>

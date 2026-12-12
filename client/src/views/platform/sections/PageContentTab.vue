@@ -3,17 +3,19 @@
 // Edits stay a draft in this browser tab until "Publish", which sends one page at a time (with a
 // reason, the "website.content" unlock, audited). The preview uses the same component as the
 // public pages (PageBlocks), so it shows exactly what visitors will see.
-import { ref, computed, onMounted, onBeforeUnmount, nextTick } from "vue";
+import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from "vue";
+import { useRoute } from "vue-router";
 import platformApi from "../../../lib/platformApi.js";
 import { runAction, withStepUp, platformError } from "../../../lib/platformActions.js";
 import { useToast } from "../../../composables/useToast.js";
 import { assetUrl } from "../../../lib/urls.js";
-import { loadPageContent, inWindow, today } from "../../../lib/pageContent.js";
+import { loadPageContent, inWindow, today, readDraft, DRAFT_KEY, FOCUS_KEY } from "../../../lib/pageContent.js";
 import { stamp } from "../../../lib/format.js";
 import LoadState from "../../../components/platform/LoadState.vue";
 import PageBlocks from "../../../components/site/PageBlocks.vue";
 
 const toast = useToast();
+const route = useRoute();
 const data = ref(null);
 const loading = ref(true);
 const error = ref("");
@@ -24,6 +26,9 @@ const adding = ref("");
 const view = ref("desk");
 const showSpots = ref(true);
 const libOpen = ref(false);
+const publishing = ref(false); // a publish request is on its way to the server
+const replaceAt = ref(-1); // in a row/slideshow: which item the next library pick replaces
+const PUBLISH_TIMEOUT = 60_000;
 
 const TYPES = {
   media: { label: "Photo or video", hint: "One picture or video, text over it", min: 1, max: 1 },
@@ -50,7 +55,10 @@ async function load() {
     const { data: d } = await platformApi.get("/website/content");
     data.value = d;
     draft.value = fullDraft(d.pages, d.spots);
+    restoreSaved(d);
     if (!d.pages.some((p) => p.key === pageKey.value)) pageKey.value = d.pages[0]?.key;
+    await nextTick();
+    if (route.query.block) focusBlock(String(route.query.block));
   } catch (e) {
     error.value = platformError(e);
   } finally {
@@ -82,7 +90,9 @@ function problems(b) {
   const t = TYPES[b.type];
   const out = [];
   const n = b.media.filter((id) => mediaById.value.has(id)).length;
-  if (n < t.min) out.push(t.min === 1 ? "Choose a photo or video." : `Add at least ${t.min} photos or videos.`);
+  const missing = b.media.length - n;
+  if (missing) out.push(missing === 1 ? "A photo or video in this block was deleted from the library. Replace it or remove it." : `${missing} photos or videos in this block were deleted from the library. Replace or remove them.`);
+  else if (n < t.min) out.push(t.min === 1 ? "Choose a photo or video." : `Add at least ${t.min} photos or videos.`);
   if (b.button && !b.link) out.push(`Say where the “${b.button}” button goes.`);
   if (b.link && (!b.link.startsWith("/") || b.link.startsWith("//"))) out.push("The button link must start with / (a page on IsokoHub).");
   if (b.from && b.until && b.from > b.until) out.push("The start date is after the end date.");
@@ -103,10 +113,49 @@ const thumb = (b) => {
   return m ? assetUrl(m.poster || m.url) : "";
 };
 
+/** What visitors see now, compared with the draft. */
+const publishedBlock = (id) => {
+  for (const l of Object.values(data.value?.spots || {})) {
+    const b = (l || []).find((x) => x.id === id);
+    if (b) return b;
+  }
+  return null;
+};
+function status(b) {
+  const p = publishedBlock(b.id);
+  if (!p) return { key: "new", label: "New", cls: "bg-[#e7eefc] text-[#2f5bb7]" };
+  if (JSON.stringify(p) !== JSON.stringify(b)) return { key: "edited", label: "Edited", cls: "bg-[#fdf1dc] text-[#b7791f]" };
+  return p.show ? { key: "live", label: "Live", cls: "bg-[#e3f4f0] text-[#0f7a66]" } : { key: "hidden", label: "Hidden", cls: "bg-paper-2 text-muted" };
+}
+/** Published blocks of a spot that the draft no longer has: they go when this page is published. */
+const removedFrom = (spot) => (data.value?.spots?.[spot] || []).filter((b) => !findBlock(b.id));
+
 // ── Editing ──────────────────────────────────────────────────────────────────────────────
 function select(id) {
   sel.value = sel.value === id ? "" : id;
   adding.value = "";
+  replaceAt.value = -1;
+}
+function toggleShow(b) {
+  b.show = !b.show;
+}
+function removeAt(spot, i) {
+  const [b] = list(spot).splice(i, 1);
+  if (b && sel.value === b.id) sel.value = "";
+  toast.success(publishedBlock(b?.id) ? "Block removed from the draft. It leaves the website when you publish (Restore brings it back)." : "Block removed.");
+}
+function restore(spot, b) {
+  if (list(spot).length >= (data.value?.limits?.perSpot || 6)) return toast.error("This spot is full. Remove a block first.");
+  list(spot).push(clone(b));
+}
+/** Undo every unpublished change to the selected block. */
+function revertBlock() {
+  const f = current.value;
+  const p = f && publishedBlock(f.b.id);
+  if (!p) return;
+  draft.value[f.spot].splice(f.i, 1, clone(p));
+  replaceAt.value = -1;
+  toast.success("Block changes undone.");
 }
 function move(spot, i, d) {
   const l = list(spot);
@@ -140,10 +189,14 @@ function pick(id) {
   if (!b) return;
   const t = TYPES[b.type];
   if (t.max === 1) b.media = [id];
-  else if (b.media.length < t.max) b.media.push(id);
+  else if (replaceAt.value >= 0 && replaceAt.value < b.media.length) {
+    b.media.splice(replaceAt.value, 1, id);
+    replaceAt.value = -1;
+  } else if (b.media.length < t.max) b.media.push(id);
   else toast.error(`This block holds up to ${t.max}.`);
 }
 function unpick(i) {
+  replaceAt.value = -1;
   const b = current.value.b;
   b.media.splice(i, 1);
   if (b.caps) b.caps.splice(i, 1);
@@ -169,18 +222,91 @@ async function publish() {
   const p = page.value;
   const spots = Object.fromEntries(spotKeys.value.map((k) => [k, list(k)]));
   const count = Object.values(spots).flat().filter((b) => b.show).length;
+  let sent = false;
   const res = await runAction({
     title: `Publish: ${p.label}`,
     body: `Visitors will see ${count} block${count === 1 ? "" : "s"} on this page. Changes on other pages are not included.`,
     confirmLabel: "Publish",
-    request: (v) => platformApi.put(`/website/pages/${p.key}`, { reason: v.reason, spots }),
+    cancellable: true,
+    timeoutMs: PUBLISH_TIMEOUT,
+    request: (v, opts) => send(() => ((sent = true), platformApi.put(`/website/pages/${p.key}`, { reason: v.reason, spots }, { signal: opts?.signal }))),
   });
-  if (!res) return;
+  if (!res) return sent && recheck(p);
   data.value = res;
   for (const k of spotKeys.value) draft.value[k] = clone(res.spots?.[k] || []);
   if (sel.value && !findBlock(sel.value)) sel.value = "";
   loadPageContent(true); // this browser shows the new blocks straight away
   toast.success("Published. The page shows the new content now.");
+}
+async function send(fn) {
+  publishing.value = true;
+  try {
+    return await fn();
+  } finally {
+    publishing.value = false;
+  }
+}
+/**
+ * After "Stop waiting" the server may or may not have saved the page. Reload what is live
+ * (keeping every draft) and say which it was, so nothing is published twice or lost.
+ */
+async function recheck(p) {
+  try {
+    const { data: d } = await platformApi.get("/website/content");
+    data.value = d;
+    for (const k of Object.keys(fullDraft(d.pages, {}))) if (!draft.value[k]) draft.value[k] = [];
+    if (!pageDirty(p)) {
+      loadPageContent(true);
+      toast.success(`${p.label} was published after all. The website shows your changes.`);
+    } else toast.error(`${p.label} was not published. Your changes are still here: fix anything marked and publish again.`);
+  } catch (e) {
+    toast.error(`Stopped waiting. Couldn't check the website: ${platformError(e)} Reload the page before publishing again.`);
+  }
+}
+
+/** Hide, show or remove one block on the live page right away, without publishing other edits. */
+async function quickChange(id, kind) {
+  const p = page.value;
+  const spots = Object.fromEntries(spotKeys.value.map((k) => [k, clone(data.value.spots?.[k] || [])]));
+  const k = Object.keys(spots).find((x) => spots[x].some((b) => b.id === id));
+  if (!k) return toast.error("This block isn't on the website yet. Use Publish instead.");
+  const i = spots[k].findIndex((b) => b.id === id);
+  const name = spots[k][i].title || TYPES[spots[k][i].type].label;
+  if (kind === "remove") spots[k].splice(i, 1);
+  else spots[k][i].show = kind === "show";
+  const verb = { hide: "Hide", show: "Show", remove: "Remove" }[kind];
+  let sent = false;
+  const res = await runAction({
+    title: `${verb} on the website now: ${name}`,
+    body: `Only this block changes on the live ${p.label} page (${p.spots[k]}). Your other unpublished edits stay as drafts.${kind === "remove" ? " The photos and videos stay in the library." : ""}`,
+    confirmLabel: `${verb} now`,
+    danger: kind === "remove",
+    cancellable: true,
+    timeoutMs: PUBLISH_TIMEOUT,
+    request: (v, opts) => send(() => ((sent = true), platformApi.put(`/website/pages/${p.key}`, { reason: v.reason, spots }, { signal: opts?.signal }))),
+  });
+  if (!res) {
+    if (sent) {
+      try {
+        data.value = (await platformApi.get("/website/content")).data;
+        toast.error("Stopped waiting. The page shows what is live now: check the block before trying again.");
+      } catch {
+        toast.error("Stopped waiting. Reload the page to see what is live.");
+      }
+    }
+    return;
+  }
+  data.value = res;
+  // Mirror the change in the draft; every other draft edit is kept.
+  const f = findBlock(id);
+  if (f) {
+    if (kind === "remove") {
+      draft.value[f.spot].splice(f.i, 1);
+      if (sel.value === id) sel.value = "";
+    } else f.b.show = kind === "show";
+  }
+  loadPageContent(true);
+  toast.success(kind === "remove" ? "Removed from the website." : kind === "hide" ? "Hidden. Visitors no longer see this block." : "Visible on the website again.");
 }
 
 // ── Media library and uploads ────────────────────────────────────────────────────────────
@@ -188,6 +314,10 @@ const fileInput = ref(null);
 const coverInput = ref(null);
 const pendingVideo = ref(null);
 const uploading = ref(null); // { name, pct }
+let uploadCtl = null;
+function cancelUpload() {
+  uploadCtl?.abort();
+}
 const IMG = ["image/jpeg", "image/png", "image/webp"];
 const VID = ["video/mp4", "video/webm"];
 const MB = 1024 * 1024;
@@ -229,12 +359,13 @@ async function upload(file, cover) {
     // Ask for the two-factor code (if needed) BEFORE sending a large file.
     await withStepUp(() => platformApi.post("/website/check"));
     uploading.value = { name: file.name, pct: 0 };
+    uploadCtl = new AbortController();
     const form = new FormData();
     form.append("name", file.name.replace(/\.[^.]+$/, ""));
     form.append("file", file);
     if (cover) form.append("poster", cover);
     const { data: d } = await withStepUp(() =>
-      platformApi.post("/website/media", form, { onUploadProgress: (ev) => ev.total && uploading.value && (uploading.value.pct = Math.round((ev.loaded / ev.total) * 100)) }),
+      platformApi.post("/website/media", form, { signal: uploadCtl.signal, onUploadProgress: (ev) => ev.total && uploading.value && (uploading.value.pct = Math.round((ev.loaded / ev.total) * 100)) }),
     );
     const before = new Set((data.value.media || []).map((m) => m.id));
     data.value.media = d.media;
@@ -245,15 +376,23 @@ async function upload(file, cover) {
     }
     toast.success(`${file.name} added to the library.`);
   } catch (e) {
-    if (!e?.cancelled) toast.error(platformError(e));
+    if (e?.code === "ERR_CANCELED") {
+      toast.success("Upload stopped.");
+      // If the file had already arrived, it is in the library: show the library as it is.
+      platformApi.get("/website/content").then(({ data: d }) => data.value && (data.value.media = d.media)).catch(() => {});
+    }
+    else if (!e?.cancelled) toast.error(`${file.name}: ${platformError(e)}`);
   } finally {
     uploading.value = null;
+    uploadCtl = null;
   }
 }
 const inDraft = (id) => Object.values(draft.value).flat().some((b) => b.media.includes(id));
 async function deleteMedia(m) {
-  if (m.used) return toast.error("This file is on the website. Remove it from its blocks and publish first.");
-  if (inDraft(m.id)) return toast.error("A block you're editing uses this file. Remove it from the block first.");
+  if (m.used || inDraft(m.id)) {
+    const where = (m.usedIn || []).map((u) => `${u.pageLabel} › ${u.title || TYPES[u.type]?.label || "block"}`);
+    return toast.error(`${m.name} is ${m.used ? "on the website" : "in a block you're editing"}${where.length ? ` (${[...new Set(where)].join("; ")})` : ""}. Press “Take out of blocks”, publish, then delete it.`);
+  }
   const res = await runAction({
     title: `Delete from library: ${m.name}`,
     body: "The file is deleted from the server. It isn't used on any page.",
@@ -266,6 +405,98 @@ async function deleteMedia(m) {
     data.value.media = res.media;
     toast.success("File deleted.");
   }
+}
+
+// ── Draft kept in this browser (survives a reload; shared with the preview tab) ─────────
+const mediaMap = () => Object.fromEntries((data.value?.media || []).map((m) => [m.id, { kind: m.kind, url: m.url, poster: m.poster || null }]));
+let lastWritten = "";
+function saveDraft() {
+  if (!data.value) return;
+  const key = `${data.value.changedAt ?? ""}|${(data.value.media || []).length}|${JSON.stringify(draft.value)}`;
+  if (key === lastWritten) return;
+  lastWritten = key;
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({ base: data.value.changedAt ?? null, at: Date.now(), raw: draft.value, media: mediaMap() }));
+  } catch {
+    /* storage full or blocked: the draft still lives in this tab */
+  }
+}
+/** On load: bring back unpublished changes saved in this browser, if nothing was published since. */
+function restoreSaved(d) {
+  const saved = readDraft();
+  if (!saved) return;
+  const keys = Object.keys(draft.value);
+  const differs = JSON.stringify(keys.map((k) => saved.raw[k] || [])) !== JSON.stringify(keys.map((k) => d.spots?.[k] || []));
+  if (!differs) return;
+  if ((saved.base ?? null) !== (d.changedAt ?? null)) return toast.error("Unpublished changes saved in this browser were older than the published website, so they weren't restored.");
+  for (const k of keys) draft.value[k] = clone(saved.raw[k] || []);
+  toast.success("Your unpublished changes were restored from this browser.");
+}
+let saveTimer = null;
+watch(draft, () => {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveDraft, 150);
+}, { deep: true });
+watch(() => [data.value?.changedAt, data.value?.media?.length], () => saveDraft());
+function focusBlock(id) {
+  const f = findBlock(id);
+  if (!f) return toast.error("That block isn't in the draft any more.");
+  const p = data.value.pages.find((x) => Object.keys(x.spots).includes(f.spot));
+  if (p) pageKey.value = p.key;
+  sel.value = id;
+  adding.value = "";
+  nextTick(() => document.querySelector("[data-block-editor]")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+}
+/** Changes made in the preview tab (Hide / Show / Remove / Edit). */
+function onStorage(e) {
+  if (!data.value) return;
+  if (e.key === DRAFT_KEY) {
+    const saved = readDraft();
+    if (!saved || JSON.stringify(saved.raw) === JSON.stringify(draft.value)) return;
+    for (const k of Object.keys(draft.value)) draft.value[k] = clone(saved.raw[k] || []);
+    if (sel.value && !findBlock(sel.value)) sel.value = "";
+  } else if (e.key === FOCUS_KEY && e.newValue) {
+    try {
+      focusBlock(JSON.parse(e.newValue).id);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+onMounted(() => window.addEventListener("storage", onStorage));
+onBeforeUnmount(() => {
+  window.removeEventListener("storage", onStorage);
+  clearTimeout(saveTimer);
+  saveDraft();
+});
+function openPreview() {
+  lastWritten = "";
+  saveDraft(); // always write, so the preview gets the current draft and media list
+  const path = page.value?.path || "/";
+  window.open(`${path}${path.includes("?") ? "&" : "?"}preview=draft`, "isoko-site-preview");
+}
+
+// ── Library: where a file is used, files missing on this server ─────────────────────────
+const broken = ref(new Set());
+const draftUses = (id) => {
+  const out = [];
+  for (const p of data.value?.pages || []) for (const k of Object.keys(p.spots)) for (const b of list(k)) if (b.media.includes(id)) out.push({ page: p, spot: k, b });
+  return out;
+};
+/** Takes a file out of every block in the draft, so it can be deleted after publishing. */
+function stripFromDraft(m) {
+  const uses = draftUses(m.id);
+  for (const u of uses) {
+    u.b.media = u.b.media.filter((x, i) => {
+      if (x !== m.id) return true;
+      if (u.b.caps) u.b.caps[i] = undefined;
+      return false;
+    });
+    if (u.b.caps) u.b.caps = u.b.caps.filter((c) => c !== undefined);
+  }
+  const pages = [...new Set(uses.map((u) => u.page.label))];
+  toast.success(`${m.name} taken out of ${uses.length} block${uses.length === 1 ? "" : "s"} (${pages.join(", ")}). Publish ${pages.length === 1 ? "that page" : "those pages"}, then delete the file.`);
+  if (uses[0]) pageKey.value = uses[0].page.key;
 }
 
 function beforeUnload(e) {
@@ -304,13 +535,22 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", beforeUnload));
               <span class="relative h-7 w-9 shrink-0 rounded bg-paper-2 bg-cover bg-center" :style="thumb(b) ? { backgroundImage: `url('${thumb(b)}')` } : {}" />
               <span class="min-w-0 flex-1 text-sm" :class="{ 'opacity-50 line-through': !b.show }">
                 <span class="block truncate">{{ b.title || TYPES[b.type].label }}</span>
-                <span class="block text-xs text-muted">{{ TYPES[b.type].label }}{{ b.show ? "" : " · hidden" }}<span v-if="problems(b).length" class="text-danger"> · needs attention</span></span>
+                <span class="block text-xs text-muted"><span class="rounded px-1 text-[11px] font-semibold" :class="status(b).cls">{{ status(b).label }}</span> {{ TYPES[b.type].label }}{{ b.show ? "" : " · hidden" }}<span v-if="problems(b).length" class="text-danger"> · needs attention</span></span>
               </span>
               <span v-if="schedule(b)" class="whitespace-nowrap rounded bg-[#fdf1dc] px-1.5 text-[11px] font-semibold text-[#b7791f]">{{ schedule(b) }}</span>
               <span class="flex gap-0.5" @click.stop>
                 <button type="button" class="h-6 w-6 rounded border border-line bg-card text-xs disabled:opacity-30" :disabled="i === 0" aria-label="Move up" @click="move(k, i, -1)">↑</button>
                 <button type="button" class="h-6 w-6 rounded border border-line bg-card text-xs disabled:opacity-30" :disabled="i === list(k).length - 1" aria-label="Move down" @click="move(k, i, 1)">↓</button>
+                <button type="button" class="h-6 rounded border border-line bg-card px-1.5 text-[11px] font-semibold" :aria-label="b.show ? 'Hide this block' : 'Show this block'" :title="b.show ? 'Hide (takes effect when you publish)' : 'Show (takes effect when you publish)'" @click="toggleShow(b)">{{ b.show ? "Hide" : "Show" }}</button>
+                <button type="button" class="h-6 w-6 rounded border border-line bg-card text-xs text-danger" aria-label="Remove this block" title="Remove (takes effect when you publish)" @click="removeAt(k, i)">✕</button>
               </span>
+            </div>
+            <div v-for="b in removedFrom(k)" :key="'gone-' + b.id" class="flex items-center gap-2 border-t border-line bg-danger-soft/40 px-3 py-2">
+              <span class="min-w-0 flex-1 text-sm">
+                <span class="block truncate line-through opacity-60">{{ b.title || TYPES[b.type].label }}</span>
+                <span class="block text-xs text-danger">Removed: leaves the website when you publish</span>
+              </span>
+              <button type="button" class="act" @click="restore(k, b)">Restore</button>
             </div>
             <div v-if="adding === k" class="grid grid-cols-2 gap-1.5 border-t border-dashed border-line p-2">
               <button v-for="(t, key) in TYPES" :key="key" type="button" class="rounded-lg border border-line bg-card p-2 text-left text-sm hover:border-[#159B83]" @click="addBlock(k, key)">
@@ -335,12 +575,15 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", beforeUnload));
             <div v-for="(id, i) in current.b.media" :key="i" class="mt-1.5 flex items-center gap-2">
               <span class="h-8 w-10 shrink-0 rounded bg-paper-2 bg-cover bg-center" :style="mediaById.get(id) ? { backgroundImage: `url('${assetUrl(mediaById.get(id).poster || mediaById.get(id).url)}')` } : {}" />
               <input v-if="current.b.type === 'row'" v-model="(current.b.caps || (current.b.caps = []))[i]" class="field h-8 flex-1 text-sm" maxlength="40" placeholder="Caption (optional)" />
-              <span v-else class="flex-1 truncate text-sm">{{ mediaById.get(id)?.name || "Missing file" }}</span>
+              <span v-else class="flex-1 truncate text-sm" :class="{ 'text-danger': !mediaById.get(id) }">{{ mediaById.get(id)?.name || "Missing file (deleted)" }}</span>
+              <button type="button" class="act" :class="{ 'font-bold underline': replaceAt === i }" @click="replaceAt = replaceAt === i ? -1 : i">{{ replaceAt === i ? "Pick below…" : "Replace" }}</button>
               <button type="button" class="act act-danger" @click="unpick(i)">Remove</button>
             </div>
           </template>
 
-          <p class="mt-3 text-sm font-semibold">{{ TYPES[current.b.type].max > 1 ? "Add from the library" : "Photo or video" }}</p>
+          <p class="mt-3 text-sm font-semibold">{{ TYPES[current.b.type].max > 1 ? (replaceAt >= 0 ? `Replace item ${replaceAt + 1} with…` : "Add from the library") : "Photo or video" }}</p>
+          <p v-if="TYPES[current.b.type].max === 1 && current.b.media[0] && !mediaById.get(current.b.media[0])" class="mt-1 text-xs text-danger">The file this block used was deleted from the library. Pick another below or upload a new one.</p>
+          <p v-else-if="TYPES[current.b.type].max === 1" class="mt-1 text-xs text-muted">Click another picture to replace it, or upload a new one.</p>
           <div class="mt-1.5 grid grid-cols-4 gap-1.5">
             <button v-for="m in data.media" :key="m.id" type="button" class="relative aspect-[4/3] rounded-md border-2 bg-paper-2 bg-cover bg-center" :class="current.b.media.includes(m.id) ? 'border-[#159B83]' : 'border-transparent'" :style="{ backgroundImage: `url('${assetUrl(m.poster || m.url)}')` }" :title="m.name" @click="pick(m.id)">
               <span v-if="m.kind === 'video'" class="absolute bottom-0.5 left-0.5 rounded bg-black/60 px-1 text-[10px] text-white">▶ video</span>
@@ -382,12 +625,24 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", beforeUnload));
           <div class="mt-1 flex items-center gap-2"><input v-model="current.b.from" type="date" class="field" /><span class="text-sm">to</span><input v-model="current.b.until" type="date" class="field" /></div>
           <p v-if="(current.b.from || current.b.until) && !inWindow(current.b, today())" class="mt-1 text-xs text-[#b7791f]">Not showing today: outside its dates.</p>
           <label class="mt-3 flex items-center gap-2 text-sm"><input v-model="current.b.show" type="checkbox" /> Visible to visitors</label>
-          <button type="button" class="act act-danger mt-4" @click="removeBlock">Remove block</button>
+          <div class="mt-4 flex flex-wrap gap-x-4 gap-y-2">
+            <button type="button" class="act act-danger" @click="removeBlock">Remove block</button>
+            <button v-if="status(current.b).key === 'edited'" type="button" class="act" @click="revertBlock">Undo changes to this block</button>
+          </div>
+          <div v-if="status(current.b).key !== 'new'" class="mt-3 rounded-lg border border-line bg-paper-2/60 p-3 text-sm">
+            <p class="font-semibold">On the website now</p>
+            <p class="text-xs text-muted">Change only this block on the live page, straight away. Other edits stay as drafts.</p>
+            <div class="mt-2 flex flex-wrap gap-x-4 gap-y-2">
+              <button v-if="publishedBlock(current.b.id)?.show" type="button" class="act" :disabled="publishing" @click="quickChange(current.b.id, 'hide')">Hide now…</button>
+              <button v-else type="button" class="act" :disabled="publishing" @click="quickChange(current.b.id, 'show')">Show now…</button>
+              <button type="button" class="act act-danger" :disabled="publishing" @click="quickChange(current.b.id, 'remove')">Remove from website now…</button>
+            </div>
+          </div>
         </div>
         <p v-else class="text-sm text-muted">Select a block (here or in the preview) to edit it.</p>
 
         <div v-if="uploading" class="rounded-xl border border-line bg-card p-3 text-sm">
-          Uploading {{ uploading.name }}… {{ uploading.pct }}%
+          <span class="flex items-center justify-between gap-2"><span class="min-w-0 truncate">Uploading {{ uploading.name }}… {{ uploading.pct }}%</span><button type="button" class="act act-danger shrink-0" @click="cancelUpload">Cancel upload</button></span>
           <div class="mt-2 h-1.5 overflow-hidden rounded bg-paper-2"><div class="h-full bg-[#159B83] transition-all" :style="{ width: uploading.pct + '%' }" /></div>
         </div>
         <div v-if="pendingVideo" class="rounded-xl border border-[#f3dfa6] bg-[#fff8e6] p-3 text-sm text-[#6b5414]">
@@ -404,17 +659,31 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", beforeUnload));
             <button type="button" class="act mb-2" :disabled="!!uploading" @click="chooseFile">+ Upload a photo or video</button>
             <p v-if="!data.media.length" class="text-sm text-muted">No files yet.</p>
             <div v-for="m in data.media" :key="m.id" class="flex items-center gap-2 border-t border-line py-2 first:border-t-0">
-              <span class="h-8 w-10 shrink-0 rounded bg-paper-2 bg-cover bg-center" :style="{ backgroundImage: `url('${assetUrl(m.poster || m.url)}')` }" />
-              <span class="min-w-0 flex-1 text-sm"><span class="block truncate">{{ m.name }}</span><span class="text-xs text-muted">{{ m.kind === "video" ? "Video" : "Photo" }} · {{ mb(m.size) }}{{ m.used ? " · on the website" : "" }}</span></span>
-              <button type="button" class="act act-danger" :class="{ 'opacity-40': m.used }" @click="deleteMedia(m)">Delete</button>
+              <span class="relative h-8 w-10 shrink-0 overflow-hidden rounded bg-paper-2">
+                <img :src="assetUrl(m.poster || m.url)" alt="" class="h-full w-full object-cover" :class="{ hidden: broken.has(m.id) }" loading="lazy" @error="broken.add(m.id)" />
+                <span v-if="broken.has(m.id)" class="absolute inset-0 grid place-items-center text-xs text-danger" aria-hidden="true">!</span>
+              </span>
+              <span class="min-w-0 flex-1 text-sm">
+                <span class="block truncate">{{ m.name }}</span>
+                <span class="text-xs text-muted">{{ m.kind === "video" ? "Video" : "Photo" }} · {{ mb(m.size) }}{{ m.used ? " · on the website" : "" }}</span>
+                <span v-if="broken.has(m.id)" class="block text-xs text-danger">The file is missing on this server. Replace it in its blocks.</span>
+                <span v-for="u in draftUses(m.id)" :key="u.b.id + u.spot" class="block truncate text-xs">
+                  In: <button type="button" class="act" @click="focusBlock(u.b.id)">{{ u.page.label }} › {{ u.b.title || TYPES[u.b.type].label }}</button>
+                </span>
+              </span>
+              <span class="flex shrink-0 flex-col items-end gap-1">
+                <button v-if="draftUses(m.id).length" type="button" class="act" @click="stripFromDraft(m)">Take out of blocks</button>
+                <button type="button" class="act act-danger" :class="{ 'opacity-40': m.used || inDraft(m.id) }" @click="deleteMedia(m)">Delete</button>
+              </span>
             </div>
           </div>
         </div>
 
         <div class="sticky bottom-0 flex items-center gap-2 border-t border-line bg-paper py-3">
           <span class="flex-1 text-sm" :class="dirty ? 'text-[#b7791f]' : 'text-muted'">{{ dirty ? "Unpublished changes on this page" : "No changes on this page" }}</span>
-          <button type="button" class="btn btn-outline btn-sm" :disabled="!dirty" @click="discard">Discard</button>
-          <button type="button" class="btn btn-brand btn-sm" :disabled="!dirty" @click="publish">Publish…</button>
+          <button type="button" class="btn btn-outline btn-sm" title="Open the real page in a new tab with your unpublished changes" @click="openPreview">Preview ↗</button>
+          <button type="button" class="btn btn-outline btn-sm" :disabled="!dirty || publishing" @click="discard">Discard</button>
+          <button type="button" class="btn btn-brand btn-sm" :disabled="!dirty || publishing" @click="publish">{{ publishing ? "Publishing…" : "Publish" }}</button>
         </div>
         <p v-if="dirtyPages.length > (dirty ? 1 : 0)" class="text-xs text-[#b7791f]">Also unpublished: {{ dirtyPages.filter((p) => p.key !== pageKey).map((p) => p.label).join(", ") }}</p>
       </aside>
