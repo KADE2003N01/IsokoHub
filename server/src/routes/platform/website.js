@@ -35,6 +35,6 @@ router.post(
     return content.addMedia(req.actor, files, body(req).name, req);
   }, 201),
 );
-router.post("/website/media/:id/delete", ...change, handle((req) => content.deleteMedia(req.actor, req.params.id, req)));
+router.post("/website/media/:id/delete", ...change, handle((req) => content.deleteMedia(req.actor, req.params.id, body(req), req)));
 router.put("/website/pages/:page", ...change, handle((req) => content.publishPage(req.actor, req.params.page, body(req), req)));
 export default router;

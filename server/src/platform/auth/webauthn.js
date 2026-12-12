@@ -63,7 +63,7 @@ export async function registrationOptions(platform) {
   const options = await generateRegistrationOptions({
     rpName: rp().rpName,
     rpID: rp().rpId,
-    userName: user.email,
+    userName: user.email || `account-${user.user_ref ?? user.id}`,
     userDisplayName: user.name,
     userID: new TextEncoder().encode(`isokohub-platform-${user.id}`),
     attestationType: "none",

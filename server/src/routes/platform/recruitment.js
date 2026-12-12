@@ -54,6 +54,9 @@ router.post("/recruitment/applications/:id/offers", ...changeAs("recruitment.app
 router.post("/recruitment/applications/:id/offers/withdraw", ...changeAs("recruitment.applications"), handle((req) => rec.withdrawOffer(req.actor, req.params.id, body(req), req)));
 router.post("/recruitment/applications/:id/offers/accepted", ...changeAs("recruitment.applications"), handle((req) => rec.recordAcceptance(req.actor, req.params.id, body(req), req)));
 router.post("/recruitment/applications/:id/onboarding", ...changeAs("recruitment.applications"), handle((req) => rec.startOnboarding(req.actor, req.params.id, body(req), req), 201));
+// Appointment decided without a work email yet (pending onboarding): same Owner-only unlock as onboarding.
+router.put("/recruitment/applications/:id/appointment-decision", ...changeAs("recruitment.applications"), handle((req) => rec.saveAppointmentDecision(req.actor, req.params.id, body(req), req)));
+router.post("/recruitment/applications/:id/appointment-decision/cancel", ...changeAs("recruitment.applications"), handle((req) => rec.cancelAppointmentDecision(req.actor, req.params.id, body(req), req)));
 router.get("/recruitment/applications/:id/documents/:did", ...signedIn, async (req, res, next) => {
   try {
     const d = await rec.document(req.actor, req.params.id, req.params.did, req);

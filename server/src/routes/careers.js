@@ -63,6 +63,7 @@ router.post("/careers/me/notifications/read", authenticate, handle((req) => cand
 router.get("/careers/me/applications", authenticate, handle((req) => candidate.myApplications(req.user)));
 router.get("/careers/me/applications/:id", authenticate, handle((req) => candidate.myApplication(req.user, req.params.id)));
 router.post("/careers/me/applications/:id/read", authenticate, handle((req) => candidate.markRead(req.user, req.params.id)));
+router.post("/careers/me/applications/:id/admin-onboarding", authenticate, handle((req) => candidate.openAdminOnboarding(req.user, req.params.id, req)));
 router.post("/careers/me/applications/:id/withdraw", authenticate, handle((req) => candidate.withdraw(req.user, req.params.id, req)));
 router.post("/careers/me/applications/:id/requests/:rid", authenticate, privateUpload.array("documents", 3), handlePrivateUpload((req) => candidate.respondToRequest(req.user, req.params.id, req.params.rid, req.body, req.files || [], req)));
 router.post("/careers/me/applications/:id/assessments/:iid", authenticate, handle((req) => candidate.submitAssessment(req.user, req.params.id, req.params.iid, req.body, req)));

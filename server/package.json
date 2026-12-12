@@ -32,7 +32,7 @@
     "admin:add": "node scripts/platform/add-admin.js",
     "admin:list": "node scripts/ops/index.js admin:list",
     "test:platform": "node --test --test-concurrency=1 \"tests/platform/*.test.js\"",
-    "test:platform:unit": "node --test tests/platform/totp.unit.test.js tests/platform/email-delivery.unit.test.js tests/platform/hidden-input.test.js tests/platform/cli-output.test.js tests/platform/recruitment-validation.unit.test.js tests/platform/run-scope.unit.test.js tests/platform/test-database-config.unit.test.js tests/platform/privacy.unit.test.js tests/platform/user-ref.unit.test.js",
+    "test:platform:unit": "node --test tests/platform/totp.unit.test.js tests/platform/email-delivery.unit.test.js tests/platform/hidden-input.test.js tests/platform/cli-output.test.js tests/platform/recruitment-validation.unit.test.js tests/platform/run-scope.unit.test.js tests/platform/test-database-config.unit.test.js tests/platform/privacy.unit.test.js tests/platform/user-ref.unit.test.js tests/platform/recruitment-search.unit.test.js tests/platform/appointment-decision.unit.test.js",
     "ops": "node scripts/ops/index.js",
     "ops:localtest": "node --env-file=.env.local-test scripts/ops/index.js",
     "owner:status": "node scripts/ops/index.js owner:status",

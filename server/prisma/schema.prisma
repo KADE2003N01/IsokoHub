@@ -29,7 +29,9 @@ model User {
   /// Shown to the account holder, administrators and the owner — never on public pages.
   user_ref                  String                   @unique @default(dbgenerated("isokohub_new_user_ref()"))
   name                      String
-  email                     String                   @unique
+  /// Sign-in email. Optional ONLY for PLATFORM_ADMIN accounts appointed without a work email of
+  /// their own: they sign in with user_ref (Account ID). A database CHECK enforces this.
+  email                     String?                  @unique
   phone                     String?
   /// Null for accounts created with Google that never set a password.
   password_hash             String?
@@ -69,6 +71,7 @@ model User {
   vacancies_created         Vacancy[]
   recruitment_notes         ApplicationNote[]
   application_events        ApplicationEvent[]       @relation("ApplicationEventActor")
+  appointment_decisions     Application[]            @relation("ApplicationAppointmentDecidedBy")
   support_cases             SupportCase[]            @relation("CaseOpenedBy")
   assigned_cases            SupportCase[]            @relation("CaseAssignedTo")
   case_messages             CaseMessage[]
@@ -457,6 +460,9 @@ model StaffRecord {
   user            User              @relation("StaffRecordUser", fields: [user_id], references: [id], onDelete: Cascade)
   employment_type EmploymentType
   title           String
+  /// Optional IsokoHub work email (contact address). Not unique: a team may share one mailbox.
+  /// Never used to sign in.
+  work_email      String?
   start_date      DateTime?
   end_date        DateTime?
   status          StaffRecordStatus @default(ACTIVE)
@@ -745,6 +751,14 @@ model Application {
   identity_verified_at  DateTime?
   references_checked_at DateTime?
   decided_at            DateTime?
+  /// Owner appointment decision saved without an IsokoHub work email (pending onboarding).
+  /// Pending while status is ACCEPTED and appointment_decided_at is set. No platform account,
+  /// invitation or candidate-visible event exists until the Owner adds the work email.
+  appointment_decided_at          DateTime?
+  appointment_decided_by_id       Int?
+  appointment_decided_by          User?     @relation("ApplicationAppointmentDecidedBy", fields: [appointment_decided_by_id], references: [id], onDelete: SetNull)
+  appointment_reason              String?
+  appointment_responsibility_keys String[]  @default([])
   submitted_at          DateTime              @default(now())
   updated_at            DateTime              @updatedAt
   requests              ApplicationRequest[]
@@ -757,6 +771,7 @@ model Application {
 
   @@unique([vacancy_id, candidate_id])
   @@index([status])
+  @@index([appointment_decided_by_id])
 }
 
 /// A request for more information, and the candidate's answer.

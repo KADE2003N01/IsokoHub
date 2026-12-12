@@ -21,6 +21,8 @@ import { authorize, auditActor, auditDetails, parseId, parseReason, cleanText, p
 import { privatePath } from "../../middleware/privateUpload.js";
 import * as admins from "../admins/adminService.js";
 import { auditFor } from "../auditQuery.js";
+import { applicationSearchWhere } from "./applicationSearch.js";
+import { shapeAppointmentDecision, decisionSnapshot, onboardingInput } from "./appointmentDecision.js";
 
 export const EMPLOYMENT_TYPES = ["EMPLOYEE", "CONTRACTOR", "VOLUNTEER"];
 const FINAL = ["APPOINTED", "REJECTED", "WITHDRAWN", "DECLINED"];
@@ -208,12 +210,14 @@ export async function inviteCandidate(actor, rawId, input = {}, req = null, { re
 export async function applications(actor, query = {}) {
   view(actor);
   const p = paging(query);
-  const where = {};
+  // Search, then filters: both go into `where`, so the count and the pages cover only matches.
+  const where = applicationSearchWhere(query.q);
   if (query.vacancyId && /^\d+$/.test(query.vacancyId)) where.vacancy_id = Number(query.vacancyId);
   if (query.status === "active") where.status = { notIn: FINAL };
   else if (APPLICATION_STATUSES.includes(query.status)) where.status = query.status;
   const [items, total] = await Promise.all([
-    prisma.application.findMany({ where, orderBy: { id: "desc" }, take: p.take, skip: p.skip, select: { id: true, status: true, invited: true, submitted_at: true, updated_at: true, vacancy: { select: { id: true, title: true, employment_type: true } }, candidate: { select: { id: true, headline: true, user: { select: { id: true, user_ref: true, name: true, role: true } } } } } }),
+    // candidate.user = the account that applied; its email is the applicant's account email.
+    prisma.application.findMany({ where, orderBy: { id: "desc" }, take: p.take, skip: p.skip, select: { id: true, status: true, invited: true, submitted_at: true, updated_at: true, vacancy: { select: { id: true, title: true, employment_type: true } }, candidate: { select: { id: true, headline: true, user: { select: { id: true, user_ref: true, name: true, email: true, role: true } } } } } }),
     prisma.application.count({ where }),
   ]);
   return pageResult(items, total, p);
@@ -289,9 +293,11 @@ export async function application(actor, rawId, req = null, { auditSensitive = t
       offers: { orderBy: { id: "desc" } },
       events: { orderBy: [{ created_at: "asc" }, { id: "asc" }], include: { actor: { select: { id: true, name: true, role: true } } } },
       platform_admin: { select: { user_id: true, status: true } },
+      appointment_decided_by: { select: { id: true, name: true } },
     },
   });
   if (!a) throw NOT_FOUND("Application");
+  shapeAppointmentDecision(a, ownerView);
   if (ownerView && auditSensitive) {
     await audit.record({
       actor: auditActor(actor),
@@ -554,10 +560,90 @@ export function recordAcceptance(actor, rawId, input = {}, req = null) {
   }, req);
 }
 
-/** Owner: start security onboarding = appointment through the RECRUITMENT path. */
-export function startOnboarding(actor, rawId, input = {}, req = null, opts = {}) {
+// ── Appointment decision (pending onboarding) ──
+//
+// The Owner may decide to appoint before an IsokoHub work email exists. The decision is kept on
+// the application (status stays ACCEPTED) and creates nothing else: no platform account, no
+// invitation, no candidate-visible event or email. Adding a work email later runs the normal
+// appointment below. Pending = status ACCEPTED and appointment_decided_at set.
+
+const DECISION_SELECT = { appointment_decided_at: true, appointment_reason: true, appointment_responsibility_keys: true };
+
+/**
+ * Owner: save (or update) the decision to appoint without a work email. input: { reason,
+ * responsibilities? } – responsibilities default to the accepted offer's.
+ */
+export async function saveAppointmentDecision(actor, rawId, input = {}, req = null) {
   owner(actor);
-  return admins.appoint(actor, { ...input, source: "RECRUITMENT", applicationId: parseId(rawId, "Application") }, req, opts);
+  const id = parseId(rawId, "Application");
+  const reason = parseReason(input.reason);
+  await prisma.$transaction(async (tx) => {
+    await lockApp(tx, id, ["ACCEPTED"]);
+    const row = await tx.application.findUnique({
+      where: { id },
+      select: { ...DECISION_SELECT, platform_admin: { select: { user_id: true } }, offers: { where: { status: "ACCEPTED" }, orderBy: { id: "desc" }, take: 1, select: { responsibility_keys: true } } },
+    });
+    if (row.platform_admin) throw CONFLICT("This application already has a platform account.");
+    const offer = row.offers[0];
+    if (!offer) throw CONFLICT("Only an application whose offer was accepted can move to appointment.");
+    const given = Array.isArray(input.responsibilities) && input.responsibilities.length ? input.responsibilities : null;
+    const responsibilities = await admins.knownResponsibilities(tx, given ?? offer.responsibility_keys ?? []);
+    if (!responsibilities.length) throw new AppError("Assign at least one responsibility. Administrators never get every permission automatically.", 400, "VALIDATION");
+    const before = decisionSnapshot(row);
+    const ownerId = auditActor(actor).id;
+    await tx.application.update({
+      where: { id },
+      data: { appointment_decided_at: new Date(), appointment_decided_by_id: ownerId, appointment_reason: reason, appointment_responsibility_keys: responsibilities },
+    });
+    await audit.record({
+      actor: auditActor(actor),
+      action: before ? "recruitment.appointment_decision_updated" : "recruitment.appointment_decided",
+      target: { type: "Application", id },
+      reason,
+      details: auditDetails(actor, { status: "ACCEPTED", pending_work_email: true, responsibilities, ...(before && { previous: before }) }),
+      req,
+    }, tx);
+  });
+  return application(actor, String(id), null, { auditSensitive: false });
+}
+
+/** Owner: cancel a pending appointment decision. The application stays ACCEPTED. */
+export async function cancelAppointmentDecision(actor, rawId, input = {}, req = null) {
+  owner(actor);
+  const id = parseId(rawId, "Application");
+  const reason = parseReason(input.reason);
+  await prisma.$transaction(async (tx) => {
+    await lockApp(tx, id, ["ACCEPTED"]);
+    const row = await tx.application.findUnique({ where: { id }, select: DECISION_SELECT });
+    const before = decisionSnapshot(row);
+    if (!before) throw CONFLICT("There's no pending appointment decision to cancel.");
+    await tx.application.update({
+      where: { id },
+      data: { appointment_decided_at: null, appointment_decided_by_id: null, appointment_reason: null, appointment_responsibility_keys: [] },
+    });
+    await audit.record({
+      actor: auditActor(actor),
+      action: "recruitment.appointment_decision_cancelled",
+      target: { type: "Application", id },
+      reason,
+      details: auditDetails(actor, { status: "ACCEPTED", previous: before }),
+      req,
+    }, tx);
+  });
+  return application(actor, String(id), null, { auditSensitive: false });
+}
+
+/**
+ * Owner: start security onboarding = appointment through the RECRUITMENT path. Needs the
+ * IsokoHub work email (platformEmail). With a pending decision, its reason and responsibilities
+ * are used unless new ones are given; appoint() re-checks everything inside its transaction.
+ */
+export async function startOnboarding(actor, rawId, input = {}, req = null, opts = {}) {
+  owner(actor);
+  const applicationId = parseId(rawId, "Application");
+  const saved = await prisma.application.findUnique({ where: { id: applicationId }, select: { status: true, ...DECISION_SELECT } });
+  const pending = saved?.status === "ACCEPTED" ? decisionSnapshot(saved) : null;
+  return admins.appoint(actor, { ...onboardingInput(input, pending), source: "RECRUITMENT", applicationId }, req, opts);
 }
 
 /** Streams a candidate document to an authorised recruiter. */

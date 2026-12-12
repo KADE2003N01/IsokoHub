@@ -191,6 +191,16 @@ export async function publicContent() {
   }
 }
 
+/** Where a library file is used in the published content: [{ page, pageLabel, spot, spotLabel, blockId, title }]. */
+function usesOf(spots, id) {
+  const out = [];
+  for (const [spot, list] of Object.entries(spots)) {
+    const page = PAGES.find((p) => p.key === SPOT_PAGE.get(spot));
+    for (const b of list) if (b.media.includes(id)) out.push({ page: page.key, pageLabel: page.label, spot, spotLabel: page.spots[spot], blockId: b.id, title: b.title || "", type: b.type, hidden: !b.show });
+  }
+  return out;
+}
+
 // ── Admin Portal ─────────────────────────────────────────────────────────────────────────
 export async function overview(actor) {
   authorize(actor, { permission: PERMISSION });
@@ -200,7 +210,7 @@ export async function overview(actor) {
   return {
     pages: PAGES,
     spots,
-    media: media.map((m) => ({ ...m, used: used.has(m.id) })),
+    media: media.map((m) => ({ ...m, used: used.has(m.id), usedIn: usesOf(spots, m.id) })),
     limits: { photoMB: 4, videoMB: 50, perSpot: MAX_PER_SPOT, library: MAX_MEDIA },
     changedAt: updatedAt,
   };
@@ -253,8 +263,12 @@ export async function addMedia(actor, files, rawName, req = null) {
   }
 }
 
-/** Deletes a library file that no published block uses. */
-export async function deleteMedia(actor, rawId, req = null) {
+/**
+ * Deletes a library file. When published blocks still use it, `removeFromBlocks: true` (with a
+ * reason) takes it out of them in the same step: a block left with too few pictures is removed.
+ * Without it, the answer is 409 with the list of places (`usedIn`).
+ */
+export async function deleteMedia(actor, rawId, input = {}, req = null) {
   assertCanManage(actor);
   const id = String(rawId || "");
   let gone = null;
@@ -263,14 +277,49 @@ export async function deleteMedia(actor, rawId, req = null) {
     gone = media.find((m) => m.id === id);
     if (!gone) throw new AppError("That file is not in the library.", 404, "NOT_FOUND");
     const { spots } = await readSpots(tx, media);
-    if (Object.values(spots).flat().some((b) => b.media.includes(id))) throw new AppError("This file is used on the website. Remove it from its blocks and publish first.", 409, "STATE_CONFLICT");
+    const usedIn = usesOf(spots, id);
     const by = auditActor(actor).id;
+    let reason = null;
+    if (usedIn.length) {
+      if (!input?.removeFromBlocks) {
+        const err = new AppError("This file is used on the website.", 409, "MEDIA_IN_USE");
+        err.extra = { usedIn };
+        throw err;
+      }
+      reason = parseReason(input.reason);
+      const next = {};
+      const changes = [];
+      for (const [spot, list] of Object.entries(spots)) {
+        const kept = [];
+        for (const b of list) {
+          if (!b.media.includes(id)) {
+            kept.push(b);
+            continue;
+          }
+          const idx = b.media.map((m, i) => (m === id ? i : -1)).filter((i) => i >= 0);
+          const media2 = b.media.filter((m) => m !== id);
+          if (media2.length < TYPES[b.type][0]) {
+            changes.push({ spot, block: b.id, removed: true });
+            continue;
+          }
+          kept.push({ ...b, media: media2, caps: b.type === "row" ? b.caps.filter((_, i) => !idx.includes(i)) : [] });
+          changes.push({ spot, block: b.id, removed: false });
+        }
+        if (kept.length) next[spot] = kept;
+      }
+      await save(tx, CONTENT_KEY, { spots: next }, by);
+      await audit.record(
+        { actor: auditActor(actor), action: "page_content.media_removed", target: { type: "SiteMedia", id }, reason, details: auditDetails(actor, { name: gone.name, url: gone.url, changes }), req },
+        tx,
+      );
+    }
     await save(tx, MEDIA_KEY, { items: media.filter((m) => m.id !== id) }, by);
     await audit.record(
-      { actor: auditActor(actor), action: "site_media.deleted", target: { type: "SiteMedia", id }, details: auditDetails(actor, { kind: gone.kind, name: gone.name, url: gone.url }), req },
+      { actor: auditActor(actor), action: "site_media.deleted", target: { type: "SiteMedia", id }, reason, details: auditDetails(actor, { kind: gone.kind, name: gone.name, url: gone.url, wasUsedIn: usedIn.length }), req },
       tx,
     );
   });
+  cache = null;
   removeFile(gone.url);
   removeFile(gone.poster);
   return overview(actor);

@@ -112,15 +112,24 @@ async function checkPin(user, pin, req) {
 }
 
 // ── Step 1: password ──
+const ACCOUNT_ID = /^[1-9][0-9]{7}$/;
 export async function login(input, req) {
   assertConfigured();
-  const email = cleanEmail(input?.email);
+  // Sign in with an email or with the 8-digit Account ID (administrators appointed without a
+  // sign-in email of their own have only the Account ID). Same checks either way.
+  const raw = typeof input?.email === "string" ? input.email.trim() : "";
+  let where;
+  try {
+    where = ACCOUNT_ID.test(raw) ? { user_ref: raw } : { email: cleanEmail(raw) };
+  } catch {
+    throw new AppError("Enter your email or your 8-digit Account ID.", 400, "EMAIL_INVALID");
+  }
   const password = typeof input?.password === "string" ? input.password : "";
   if (!password) throw new AppError("Enter your password", 400, "PASSWORD_REQUIRED");
 
   await loginLimits.assertLoginAllowed(req);
 
-  const user = await prisma.user.findUnique({ where: { email }, include: WITH_ADMIN });
+  const user = await prisma.user.findUnique({ where, include: WITH_ADMIN });
   const passwordOk = await bcrypt.compare(password, user?.password_hash || DUMMY_HASH); // same timing either way
   const isPlatform = user && PLATFORM_ROLES.includes(user.role);
 

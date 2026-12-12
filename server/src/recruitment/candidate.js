@@ -12,6 +12,7 @@ import { AppError } from "../utils/errors.js";
 import { cleanText, parseId, NOT_FOUND, CONFLICT } from "../platform/actors.js";
 import { privatePath } from "../middleware/privateUpload.js";
 import * as email from "../services/email/emailService.js";
+import * as admins from "../platform/admins/adminService.js";
 import { applicationSnapshot, mapApplicationUploads, validateApplicationStatement } from "./applicationValidation.js";
 
 const tokenHash = (t) => crypto.createHash("sha256").update(String(t || "")).digest("hex");
@@ -296,7 +297,19 @@ export async function myApplication(user, rawId) {
     },
   }));
   if (!a) throw NOT_FOUND("Application");
-  return { application: a };
+  // From the Onboarding step: the person's own Admin Portal setup progress and Account ID.
+  const adminOnboarding = ["ONBOARDING", "APPOINTED"].includes(a.status) ? await admins.onboardingForCandidate(user.id, a.id) : null;
+  return { application: { ...a, adminOnboarding } };
+}
+
+/** Opens MY Admin Portal onboarding page (single-use link) from the Candidate Portal. */
+export async function openAdminOnboarding(user, rawId, req = null) {
+  const id = parseId(rawId, "Application");
+  const profile = await myProfile(user);
+  const a = profile && (await prisma.application.findFirst({ where: { id, candidate_id: profile.id }, select: { id: true, status: true } }));
+  if (!a) throw NOT_FOUND("Application");
+  if (a.status !== "ONBOARDING") throw CONFLICT("Admin Portal setup opens when your application reaches the Onboarding step.");
+  return admins.candidatePortalInvitation(user, a.id, req);
 }
 
 async function lockMine(tx, user, id, from) {

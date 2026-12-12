@@ -8,7 +8,7 @@ import prisma from "../utils/prisma.js";
 /** { id, role, label } for a signed-in platform account (req.platform) or a loaded user. */
 export function actorOf(who) {
   const user = who?.user || who;
-  return { id: who.id, role: who.role, label: user?.email ?? null };
+  return { id: who.id, role: who.role, label: user?.email ?? user?.user_ref ?? null };
 }
 
 /**

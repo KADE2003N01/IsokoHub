@@ -20,7 +20,7 @@ const OWNER_ONLY = () => new AppError("Only the platform owner can do this.", 40
 const OWNER_CODE = () => new AppError("This needs the platform owner's current authenticator code.", 403, "OWNER_CODE_REQUIRED");
 
 export function platformActor(p) {
-  return { kind: "platform", id: p.id, role: p.role, isOwner: p.isOwner, permissions: p.permissions, label: p.user?.email ?? null, user: p.user };
+  return { kind: "platform", id: p.id, role: p.role, isOwner: p.isOwner, permissions: p.permissions, label: p.user?.email ?? p.user?.user_ref ?? null, user: p.user };
 }
 
 /** `owner` = the owner's user row when the Owner's code was verified at the terminal. */

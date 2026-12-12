@@ -35,6 +35,7 @@ import { authorize, auditActor, auditDetails, parseReason, cleanText, paging } f
 import { auditFor } from "../auditQuery.js";
 import { sendPasswordReset } from "../customers/service.js";
 import { userRefClauses } from "../userRef.js";
+import { isApplicantEmailReuse, WORK_EMAIL_IS_ACCOUNT_EMAIL } from "../recruitment/appointmentDecision.js";
 
 const NOT_FOUND = () => new AppError("Administrator not found.", 404, "ADMIN_NOT_FOUND");
 const CONFLICT = (msg) => new AppError(msg, 409, "ADMIN_STATE_CONFLICT");
@@ -78,7 +79,7 @@ const SELECT = {
       responsibilities: { orderBy: { responsibility_key: "asc" }, select: { responsibility_key: true, assigned_at: true, responsibility: { select: { name: true, permissions: true } } } },
     },
   },
-  staff_records: { orderBy: { id: "desc" }, take: 1, select: { id: true, employment_type: true, title: true, start_date: true, end_date: true, status: true } },
+  staff_records: { orderBy: { id: "desc" }, take: 1, select: { id: true, employment_type: true, title: true, work_email: true, start_date: true, end_date: true, status: true } },
   _count: { select: { recovery_codes: { where: { used_at: null } }, webauthn_credentials: { where: { revoked_at: null } } } },
 };
 
@@ -160,6 +161,8 @@ async function view(u, invitation = undefined, facts = undefined) {
     userRef: u.user_ref,
     name: u.name,
     email: u.email,
+    signInWith: u.email ? "email" : "accountId",
+    workEmail: u.staff_records?.[0]?.work_email ?? null,
     status: a.status,
     accountSuspended: !!u.suspended_at,
     emailVerified: !!u.email_verified_at,
@@ -378,7 +381,7 @@ export async function passwordReset(actor, rawId, rawReason, req) {
 
 // ── Responsibilities ──
 
-async function knownResponsibilities(tx, keys) {
+export async function knownResponsibilities(tx, keys) {
   const list = [...new Set((keys || []).map((k) => String(k).trim()).filter(Boolean))];
   if (!list.length) return [];
   const rows = await tx.responsibility.findMany({ where: { key: { in: list } }, select: { key: true } });
@@ -467,22 +470,42 @@ export async function updatePermissions(actor, rawId, rawPermissions, rawReason,
 
 const tokenHash = (token) => crypto.createHash("sha256").update(String(token || "")).digest("hex");
 
-async function createInvitation(tx, actor, adminUser) {
+/**
+ * Where onboarding mail goes: the administrator's own sign-in email, or (appointed without
+ * one) the email of the person's own linked account — never a shared work mailbox, so nobody
+ * else can open someone's invitation.
+ */
+export function deliveryEmailFor(signInEmail, linkedEmail) {
+  return signInEmail || linkedEmail || null;
+}
+
+async function deliveryEmailOf(db, userId) {
+  const a = await db.platformAdmin.findUnique({ where: { user_id: userId }, select: { user: { select: { email: true } }, linked_user: { select: { email: true } } } });
+  return deliveryEmailFor(a?.user?.email, a?.linked_user?.email);
+}
+
+async function createInvitation(tx, actor, adminUser, to) {
+  if (!to) throw CONFLICT("There's no email address to send the onboarding link to (no sign-in email and no linked account email).");
   const token = crypto.randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + INVITATION_HOURS * 3600_000);
   await tx.platformInvitation.updateMany({ where: { admin_user_id: adminUser.id, accepted_at: null, revoked_at: null }, data: { revoked_at: new Date() } });
-  const invitation = await tx.platformInvitation.create({ data: { email: adminUser.email, admin_user_id: adminUser.id, token_hash: tokenHash(token), invited_by_id: auditActor(actor).id ?? adminUser.appointed_by_id, expires_at: expiresAt } });
-  return { id: invitation.id, token, expiresAt };
+  const invitation = await tx.platformInvitation.create({ data: { email: to, admin_user_id: adminUser.id, token_hash: tokenHash(token), invited_by_id: auditActor(actor).id ?? adminUser.appointed_by_id, expires_at: expiresAt } });
+  return { id: invitation.id, token, expiresAt, to };
 }
 
-async function sendInvitation(adminUser, token, expiresAt) {
-  return email.sendNotice(adminUser, {
+async function sendInvitation(adminUser, token, expiresAt, to) {
+  // No sign-in email: they sign in with their Account ID, so the invitation tells them it.
+  const signIn = adminUser.email
+    ? []
+    : [`You will sign in to the Admin Portal with your Account ID ${adminUser.user_ref} (not an email address), your password and your authenticator code.`];
+  return email.sendNotice({ ...adminUser, email: to }, {
     kind: "admin-invitation",
     subject: "You've been appointed to the IsokoHub platform team",
     heading: "Finish setting up your administrator account",
     lines: [
       "The IsokoHub platform owner appointed you as a platform administrator.",
       "Opening this single-use link verifies that you control this email address. You can then create your password and set up two-factor sign-in. Your access starts only after the owner confirms your onboarding.",
+      ...signIn,
       `The link works once and expires on ${expiresAt.toUTCString()}.`,
     ],
     link: email.appUrl(`/admin/onboarding?token=${encodeURIComponent(token)}`),
@@ -497,7 +520,7 @@ async function deliverInvitation(adminUser, invitation) {
     where: { id: invitation.id },
     data: { email_status: "SENDING", email_last_attempt_at: attemptedAt, email_error_code: null },
   });
-  const delivery = await sendInvitation(adminUser, invitation.token, invitation.expiresAt);
+  const delivery = await sendInvitation(adminUser, invitation.token, invitation.expiresAt, invitation.to);
   const emailStatus = delivery.via === "brevo"
     ? "ACCEPTED_BY_PROVIDER"
     : delivery.via === "console"
@@ -516,11 +539,20 @@ async function deliverInvitation(adminUser, invitation) {
   return { emailStatus, providerMessageId: delivery.providerMessageId || null, errorCode };
 }
 
-/** Can this marketplace account be linked to a new administrator appointment? */
-async function eligibleLinkedAccount(tx, userId) {
+/**
+ * Can this marketplace account be linked to a new administrator appointment? Customers and
+ * vendors always; a CANDIDATE account (made only to apply for jobs) only through recruitment,
+ * i.e. after an accepted offer. Platform accounts never.
+ */
+async function eligibleLinkedAccount(tx, userId, { allowCandidate = false } = {}) {
   const u = await tx.user.findUnique({ where: { id: userId }, select: { id: true, name: true, email: true, role: true, email_verified_at: true, suspended_at: true, linked_platform_admins: { where: { status: { not: "REVOKED" } }, select: { user_id: true } } } });
   if (!u) throw INVALID("That account doesn't exist.");
-  if (!["CUSTOMER", "VENDOR"].includes(u.role)) throw INVALID("Only an existing customer or vendor account can be appointed (platform accounts can't).");
+  const roles = allowCandidate ? ["CUSTOMER", "VENDOR", "CANDIDATE"] : ["CUSTOMER", "VENDOR"];
+  if (!roles.includes(u.role)) {
+    throw INVALID(u.role === "CANDIDATE"
+      ? "A candidate account can only be appointed through recruitment (an accepted offer), not directly."
+      : "Only an existing customer or vendor account can be appointed (platform accounts can't).");
+  }
   if (!u.email_verified_at) throw INVALID("That account hasn't confirmed its email address.");
   if (u.suspended_at) throw INVALID("That account is suspended.");
   if (u.linked_platform_admins.length) throw CONFLICT("This person already has a platform administrator appointment that isn't revoked.");
@@ -539,21 +571,21 @@ export async function appoint(actor, input = {}, req = null, { revealInvitationT
   const reason = parseReason(input.reason);
   const source = input.source === "RECRUITMENT" ? "RECRUITMENT" : input.source === "DIRECT" ? "DIRECT" : null;
   if (!source) throw INVALID('Choose the appointment path: "DIRECT" or "RECRUITMENT".');
-  let platformEmail;
-  try {
-    platformEmail = cleanEmail(input.platformEmail);
-  } catch {
-    throw INVALID("Give the new administrator's platform email address (a separate address from their marketplace account).");
+  // Optional IsokoHub work email. Empty is fine: the onboarding link then goes to the person's
+  // own account email and they sign in with their Account ID.
+  let platformEmail = null;
+  if (String(input.platformEmail ?? "").trim()) {
+    try {
+      platformEmail = cleanEmail(input.platformEmail);
+    } catch {
+      throw INVALID("That work email isn't a valid email address. Correct it or leave it empty.");
+    }
   }
   const grants = grantsFrom(input.permissions);
   if (Array.isArray(input.permissions) && input.permissions.some((p) => OWNER_ONLY.includes(p))) throw INVALID("Owner-only powers can't be given to an administrator.");
 
   // Keep the multi-row appointment atomic while allowing for remote database latency.
   const created = await prisma.$transaction(async (tx) => {
-    if (await tx.user.findUnique({ where: { email: platformEmail }, select: { id: true } })) {
-      throw CONFLICT("That platform email is already used by an IsokoHub account. Use a separate address for the platform account.");
-    }
-
     let linked;
     let application = null;
     let employmentType = ["EMPLOYEE", "CONTRACTOR", "VOLUNTEER"].includes(input.employmentType) ? input.employmentType : null;
@@ -573,13 +605,21 @@ export async function appoint(actor, input = {}, req = null, { revealInvitationT
       if (!locked) throw INVALID("Application not found.");
       if (locked.status !== "ACCEPTED") throw CONFLICT("Only an application whose offer was accepted can move to appointment.");
       application = await tx.application.findUnique({ where: { id: appId }, include: { offers: { where: { status: "ACCEPTED" }, orderBy: { id: "desc" }, take: 1 } } });
-      linked = await eligibleLinkedAccount(tx, locked.user_id);
+      linked = await eligibleLinkedAccount(tx, locked.user_id, { allowCandidate: true });
       const offer = application.offers[0];
       if (offer) {
         employmentType = employmentType || offer.employment_type;
         title = title || offer.title;
       }
     }
+    // The work email is never the person's own marketplace email. It becomes the sign-in email
+    // only when no other account uses it; otherwise (e.g. a team mailbox shared by several
+    // administrators) it is kept as a contact address and they sign in with their Account ID.
+    if (isApplicantEmailReuse(platformEmail, linked.email)) throw CONFLICT(WORK_EMAIL_IS_ACCOUNT_EMAIL);
+    const emailTaken = platformEmail ? !!(await tx.user.findUnique({ where: { email: platformEmail }, select: { id: true } })) : false;
+    const signInEmail = platformEmail && !emailTaken ? platformEmail : null;
+    const sendTo = deliveryEmailFor(signInEmail, linked.email);
+
     // Responsibilities: as given, or (recruitment) those of the accepted offer.
     const wanted = Array.isArray(input.responsibilities) && input.responsibilities.length ? input.responsibilities : application?.offers[0]?.responsibility_keys ?? [];
     const resp = await knownResponsibilities(tx, wanted);
@@ -588,7 +628,7 @@ export async function appoint(actor, input = {}, req = null, { revealInvitationT
     title = title || "Platform Administrator";
     const name = input.name ? cleanName(input.name) : linked.name;
 
-    const user = await tx.user.create({ data: { name, email: platformEmail, role: "PLATFORM_ADMIN", password_hash: null, email_verified_at: null } });
+    const user = await tx.user.create({ data: { name, email: signInEmail, role: "PLATFORM_ADMIN", password_hash: null, email_verified_at: null } });
     const ownerId = auditActor(actor).id;
     await tx.platformAdmin.create({
       data: {
@@ -603,7 +643,7 @@ export async function appoint(actor, input = {}, req = null, { revealInvitationT
         responsibilities: { create: resp.map((k) => ({ responsibility_key: k, assigned_by_id: ownerId })) },
       },
     });
-    await tx.staffRecord.create({ data: { user_id: user.id, employment_type: employmentType, title, start_date: input.startDate ? new Date(input.startDate) : null } });
+    await tx.staffRecord.create({ data: { user_id: user.id, employment_type: employmentType, title, work_email: platformEmail, start_date: input.startDate ? new Date(input.startDate) : null } });
     if (application) {
       await tx.application.update({ where: { id: application.id }, data: { status: "ONBOARDING" } });
       await tx.applicationEvent.create({
@@ -613,18 +653,18 @@ export async function appoint(actor, input = {}, req = null, { revealInvitationT
           from_status: "ACCEPTED",
           to_status: "ONBOARDING",
           kind: "onboarding",
-          message: "Your appointment is being set up. Check your platform email for the onboarding link.",
+          message: "You've been appointed. Next: open this application in your Candidate Portal and choose \"Set up my Admin Portal account\" (or use the link we emailed you), set a password, sign in to the Admin Portal, set up two-factor sign-in and save your recovery codes. IsokoHub then activates your access.",
         },
       });
     }
-    const inv = await createInvitation(tx, actor, { ...user, appointed_by_id: ownerId });
+    const inv = await createInvitation(tx, actor, { ...user, appointed_by_id: ownerId }, sendTo);
     await audit.record(
       {
         actor: auditActor(actor),
         action: "admin.appointed",
         target: { type: "User", id: user.id },
         reason,
-        details: auditDetails(actor, { source, platform_email: platformEmail, linked_account: { id: linked.id, role: linked.role }, application_id: application?.id ?? null, responsibilities: resp, grants, employment_type: employmentType, title, invitation_hours: INVITATION_HOURS }),
+        details: auditDetails(actor, { source, sign_in: signInEmail ? "email" : "account_id", sign_in_email: signInEmail, work_email: platformEmail, work_email_shared: emailTaken, invitation_sent_to: signInEmail ? "sign_in_email" : "linked_account_email", linked_account: { id: linked.id, role: linked.role }, application_id: application?.id ?? null, responsibilities: resp, grants, employment_type: employmentType, title, invitation_hours: INVITATION_HOURS }),
         req,
       },
       tx,
@@ -637,8 +677,9 @@ export async function appoint(actor, input = {}, req = null, { revealInvitationT
     ...(await get(actor, created.user.id)),
     invitation: {
       ...resultInvitation(created.inv, delivery),
-      recipient: created.user.email,
+      recipient: created.inv.to,
     },
+    signIn: created.user.email ? { with: "email", email: created.user.email } : { with: "accountId", accountId: created.user.user_ref },
   };
   if (revealInvitationToken) Object.defineProperty(result, "invitationToken", { value: created.inv.token, enumerable: false });
   return result;
@@ -664,7 +705,19 @@ export async function resendInvitation(actor, rawId, rawReason, req, { revealInv
     if (t.status !== "PENDING_ONBOARDING") throw CONFLICT("Only an administrator who is still onboarding can get a new invitation.");
     if (t.invitation_accepted_at) throw CONFLICT("This invitation was already accepted. Use a 2FA reset or password reset instead.");
     const user = await tx.user.findUnique({ where: { id } });
-    const inv = await createInvitation(tx, actor, user);
+    const inv = await createInvitation(tx, actor, user, await deliveryEmailOf(tx, id));
+    // Recruited appointees also get the next steps in their Candidate Portal notifications.
+    const pa = await tx.platformAdmin.findUnique({ where: { user_id: id }, select: { application_id: true } });
+    if (pa?.application_id) {
+      await tx.applicationEvent.create({
+        data: {
+          application_id: pa.application_id,
+          actor_id: auditActor(actor).id,
+          kind: "onboarding_reminder",
+          message: "Your Admin Portal setup is waiting. Open this application and choose \"Set up my Admin Portal account\" (or use the new link we emailed you). Earlier links no longer work.",
+        },
+      });
+    }
     await audit.record({ actor: auditActor(actor), action: "admin.invitation_resent", target: { type: "User", id }, reason, details: auditDetails(actor, { email: t.email }), req }, tx);
     return { user, inv };
   });
@@ -681,14 +734,66 @@ export async function resendInvitation(actor, rawId, rawReason, req, { revealInv
   return result;
 }
 
+// ── Candidate Portal: the appointee continues onboarding from their own signed-in account ──
+//
+// Signing in to the linked marketplace account proves who they are as well as opening the
+// emailed link would (that account's email is verified). Only the person linked to THIS
+// application's appointment, only while onboarding is unfinished. The link is single-use, like
+// the emailed one, and replaces it.
+
+export const PORTAL_INVITATION_CODE = "CANDIDATE_PORTAL";
+
+async function linkedAppointment(db, linkedUserId, applicationId) {
+  return db.platformAdmin.findFirst({
+    where: { application_id: applicationId, linked_user_id: linkedUserId },
+    select: { user_id: true, status: true, invitation_accepted_at: true, recovery_codes_acknowledged_at: true, activated_at: true, appointed_by_id: true, user: { select: { user_ref: true, email: true, totp_enabled_at: true } } },
+  });
+}
+
+/** Onboarding progress of the appointment made from this application, for the person appointed. */
+export async function onboardingForCandidate(linkedUserId, applicationId) {
+  const a = await linkedAppointment(prisma, linkedUserId, applicationId);
+  if (!a || a.status === "REVOKED") return null;
+  return {
+    accountId: a.user.user_ref,
+    signInWith: a.user.email ? "email" : "accountId",
+    status: a.status,
+    invitationAccepted: !!a.invitation_accepted_at,
+    twoFactorEnrolled: !!a.user.totp_enabled_at,
+    recoveryCodesAcknowledged: !!a.recovery_codes_acknowledged_at,
+    activated: a.status === "ACTIVE" || !!a.activated_at,
+  };
+}
+
+/** The appointee opens their onboarding page from the Candidate Portal (no email needed). */
+export async function candidatePortalInvitation(user, applicationId, req = null) {
+  const out = await prisma.$transaction(async (tx) => {
+    const a = await linkedAppointment(tx, user.id, applicationId);
+    if (!a || a.status !== "PENDING_ONBOARDING") throw new AppError("There's no Admin Portal account waiting to be set up for this application.", 404, "NOT_FOUND");
+    const [locked] = await tx.$queryRaw`SELECT invitation_accepted_at FROM "PlatformAdmin" WHERE user_id = ${a.user_id} AND status = 'PENDING_ONBOARDING' FOR UPDATE`;
+    if (!locked) throw CONFLICT("This appointment changed meanwhile. Reload the page.");
+    if (locked.invitation_accepted_at) throw CONFLICT(`Your password is already set. Sign in to the Admin Portal with ${a.user.email ? "your platform email" : `your Account ID ${a.user.user_ref}`} to continue.`);
+    const owner = a.appointed_by_id ?? (await tx.user.findFirst({ where: { role: "PLATFORM_OWNER" }, select: { id: true } }))?.id;
+    // The session user carries only id/role: read the signed-in account's own email (recorded as
+    // the invitation's recipient; nothing is emailed for a portal-opened link).
+    const me = await tx.user.findUnique({ where: { id: user.id }, select: { email: true } });
+    const inv = await createInvitation(tx, { id: owner }, { id: a.user_id, appointed_by_id: owner }, me?.email);
+    await tx.platformInvitation.update({ where: { id: inv.id }, data: { email_status: "NOT_SENT", email_error_code: PORTAL_INVITATION_CODE } });
+    await audit.record({ actor: { id: user.id, role: user.role, label: null }, action: "admin.invitation_opened_in_candidate_portal", target: { type: "User", id: a.user_id }, details: { application_id: applicationId }, req }, tx);
+    return { token: inv.token, expiresAt: inv.expiresAt, accountId: a.user.user_ref };
+  });
+  // Same-origin path: works wherever the Candidate Portal is open (local or live).
+  return { url: `/admin/onboarding?token=${encodeURIComponent(out.token)}`, expiresAt: out.expiresAt, accountId: out.accountId };
+}
+
 /** Public: what an onboarding link is for (no secrets; minimal personal data). */
 export async function inspectInvitation(token) {
   const inv = await prisma.platformInvitation.findUnique({ where: { token_hash: tokenHash(token) } });
   const valid = inv && !inv.accepted_at && !inv.revoked_at && inv.expires_at > new Date() && inv.admin_user_id;
   if (!valid) throw new AppError("This onboarding link isn't valid any more. Ask the platform owner for a new one.", 400, "INVITATION_INVALID");
-  const u = await prisma.user.findUnique({ where: { id: inv.admin_user_id }, select: { name: true, email: true, platform_admin: { select: { status: true, responsibilities: { select: { responsibility: { select: { name: true } } } } } } } });
+  const u = await prisma.user.findUnique({ where: { id: inv.admin_user_id }, select: { name: true, email: true, user_ref: true, platform_admin: { select: { status: true, responsibilities: { select: { responsibility: { select: { name: true } } } } } } } });
   if (u?.platform_admin?.status !== "PENDING_ONBOARDING") throw new AppError("This onboarding link isn't valid any more. Ask the platform owner for a new one.", 400, "INVITATION_INVALID");
-  return { name: u.name, email: u.email, responsibilities: u.platform_admin.responsibilities.map((r) => r.responsibility.name), expiresAt: inv.expires_at };
+  return { name: u.name, email: u.email, accountId: u.user_ref, signInWith: u.email ? "email" : "accountId", responsibilities: u.platform_admin.responsibilities.map((r) => r.responsibility.name), expiresAt: inv.expires_at };
 }
 
 /**
@@ -709,10 +814,11 @@ export async function acceptInvitation(input = {}, req = null) {
     if (count !== 1) throw new AppError("This onboarding link isn't valid any more. Ask the platform owner for a new one.", 400, "INVITATION_INVALID");
     await tx.platformInvitation.update({ where: { id: inv.id }, data: { accepted_at: now } });
     const u = await tx.user.update({ where: { id: inv.admin_user_id }, data: { password_hash: hash, email_verified_at: now, token_version: { increment: 1 } } });
-    await audit.record({ actor: { id: u.id, role: "PLATFORM_ADMIN", label: u.email }, action: "admin.invitation_accepted", target: { type: "User", id: u.id }, req }, tx);
+    await audit.record({ actor: { id: u.id, role: "PLATFORM_ADMIN", label: u.email ?? u.user_ref }, action: "admin.invitation_accepted", target: { type: "User", id: u.id }, req }, tx);
     return u;
   });
-  return { message: "Password set. Now sign in at the Admin Portal to set up two-factor sign-in.", email: user.email, next: "/admin/login" };
+  const how = user.email ? "your email" : `your Account ID ${user.user_ref}`;
+  return { message: `Password set. Now sign in at the Admin Portal with ${how} to set up two-factor sign-in.`, email: user.email, accountId: user.user_ref, signInWith: user.email ? "email" : "accountId", next: "/admin/login" };
 }
 
 /**
@@ -755,11 +861,11 @@ export async function activate(actor, rawId, input = {}, req = null) {
     await audit.record({ actor: auditActor(actor), action: "admin.activated", target: { type: "User", id }, reason, details: auditDetails(actor, { email: t.email, ...(resp && { responsibilities: resp }) }), req }, tx);
     return t;
   });
-  await email.sendNotice({ id, email: appointment.email, name: appointment.name }, {
+  await email.sendNotice({ id, email: await deliveryEmailOf(prisma, id), name: appointment.name }, {
     kind: "admin-activated",
     subject: "Your IsokoHub Admin Portal access is active",
     heading: "Your access is active",
-    lines: ["The platform owner activated your administrator access. Sign in with your password and authenticator code."],
+    lines: ["The platform owner activated your administrator access. Sign in with your sign-in email or Account ID, your password and your authenticator code."],
     link: email.appUrl("/admin/login"),
     linkLabel: "Open the Admin Portal",
   });
