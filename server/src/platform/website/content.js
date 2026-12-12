@@ -342,7 +342,15 @@ export async function publishPage(actor, rawPage, input, req = null) {
     for (const spot of Object.keys(page.spots)) {
       const list = Array.isArray(incoming[spot]) ? incoming[spot] : [];
       if (list.length > MAX_PER_SPOT) throw bad(`A spot can hold up to ${MAX_PER_SPOT} blocks.`);
-      const clean = list.map((b) => cleanBlock(b, ids));
+      // Say which block is wrong, so the editor can be fixed without guessing.
+      const clean = list.map((b, i) => {
+        try {
+          return cleanBlock(b, ids);
+        } catch (e) {
+          if (e?.code === "VALIDATION") e.message = `${page.spots[spot]}, block ${i + 1}: ${e.message}`;
+          throw e;
+        }
+      });
       const seen = new Set();
       for (const b of clean) {
         if (seen.has(b.id)) b.id = `b_${crypto.randomBytes(5).toString("hex")}`;
