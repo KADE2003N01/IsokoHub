@@ -3,7 +3,7 @@
 // Recruitment assistants can shortlist, request information, schedule interviews and record
 // checks; the Owner alone can read private assessment notes and make final decisions.
 // Candidate documents are private and download only through this authorised view.
-import { ref, onMounted, watch, computed } from "vue";
+import { ref, onMounted, onBeforeUnmount, watch, computed } from "vue";
 import { useRoute } from "vue-router";
 import platformApi from "../../../lib/platformApi.js";
 import { runAction, withStepUp, platformError } from "../../../lib/platformActions.js";
@@ -13,7 +13,8 @@ import { usePlatformStore } from "../../../stores/platform.js";
 import { useToast } from "../../../composables/useToast.js";
 import { when, stamp, appRef } from "../../../lib/format.js";
 import PageHeader from "../../../components/platform/PageHeader.vue";
-import Pager from "../../../components/platform/Pager.vue";
+import DataTable from "../../../components/platform/DataTable.vue";
+import SearchInput from "../../../components/platform/SearchInput.vue";
 import Badge from "../../../components/platform/Badge.vue";
 import LoadState from "../../../components/platform/LoadState.vue";
 import Drawer from "../../../components/platform/Drawer.vue";
@@ -27,7 +28,14 @@ const isOwner = computed(() => platform.isOwner);
 const canAssist = computed(() => platform.can("recruitment.assist"));
 const view = ref("applications");
 const status = ref("active");
-const apps = usePlatformList("/recruitment/applications", () => ({ status: status.value }));
+// Applications list: search (server-side, whole dataset) + status and vacancy filters. Each change
+// goes back to page 1; the full-window view (DataTable) is the same component, so it keeps them.
+const q = ref("");
+const vacancyId = ref("");
+const apps = usePlatformList("/recruitment/applications", () => ({ status: status.value, q: q.value.trim(), vacancyId: vacancyId.value }));
+const appsEmptyText = computed(() =>
+  q.value.trim() ? `No applications match “${q.value.trim()}”${status.value || vacancyId.value ? " with these filters" : ""}.` : status.value || vacancyId.value ? "No applications match these filters." : "No applications yet.",
+);
 const vacancies = ref([]);
 const vacError = ref("");
 async function loadVacancies() {
@@ -38,7 +46,10 @@ async function loadVacancies() {
     vacError.value = platformError(e);
   }
 }
-watch(status, () => apps.load(1));
+let searchTimer;
+watch(q, () => (clearTimeout(searchTimer), (searchTimer = setTimeout(() => apps.load(1), 300))));
+watch([status, vacancyId], () => apps.load(1));
+onBeforeUnmount(() => clearTimeout(searchTimer));
 // ?application=<id> opens that application (e.g. from People → Candidates).
 const routeNow = useRoute();
 onMounted(() => {
@@ -241,6 +252,7 @@ async function show(id) {
     return;
   }
   appointee.value = null;
+  if (open.value.appointment_decision?.pending) loadResp().catch(() => null); // names for the decided responsibilities
   if (open.value.platform_admin && isOwner.value) {
     try {
       appointee.value = (await platformApi.get(`/admins/${open.value.platform_admin.user_id}`)).data.admin;
@@ -271,7 +283,12 @@ const nextStep = computed(() => {
   }
   if (s === "APPROVED") return isOwner.value ? "Issue the offer. The candidate is told only when the offer is issued." : "The Platform Owner issues the offer.";
   if (s === "OFFERED") return "Waiting for the candidate to accept or decline in their Candidate Portal. If they accepted in writing elsewhere, record it.";
-  if (s === "ACCEPTED") return isOwner.value ? "The candidate accepted. Start the appointment: it creates their separate platform account with the offer's responsibilities and emails an onboarding link to the platform email you choose." : "The candidate accepted. The Platform Owner starts the appointment.";
+  if (s === "ACCEPTED" && pendingDecision.value) {
+    return isOwner.value
+      ? "Appointment decided. Nothing has been created or sent yet: start onboarding to create the separate platform account and send the onboarding link (a work email is optional)."
+      : "The Platform Owner has decided on the appointment. Onboarding starts when the Owner confirms it.";
+  }
+  if (s === "ACCEPTED") return isOwner.value ? "The candidate accepted. Start the appointment: it creates their separate platform account and sends the onboarding link. A work email is optional." : "The candidate accepted. The Platform Owner starts the appointment.";
   if (s === "ONBOARDING") {
     if (appointee.value?.onboarding?.readyForActivation) return "Onboarding is complete. Activate the new administrator to finish the appointment.";
     return "Waiting for the new administrator to finish onboarding from the emailed link. When all three are done, activate them here.";
@@ -308,6 +325,24 @@ const availabilityAtSubmission = (data) => {
 };
 const openOffer = computed(() => a.value?.offers?.find((o) => o.status === "ISSUED"));
 const acceptedOffer = computed(() => a.value?.offers?.find((o) => o.status === "ACCEPTED"));
+// Owner decided to appoint but no work email yet (application stays ACCEPTED, nothing created).
+const pendingDecision = computed(() => (a.value?.status === "ACCEPTED" && a.value?.appointment_decision?.pending ? a.value.appointment_decision : null));
+const canStartAppointment = computed(() => a.value?.status === "ACCEPTED" && !!acceptedOffer.value && !a.value?.platform_admin);
+const respLabel = (key) => respOptions.value.find((o) => o.value === key)?.label || key;
+// Who is being appointed, filled in from the application: shown read-only (never submitted),
+// and never copied into the work-email field.
+const applicantFields = () => {
+  const app = a.value;
+  const user = app?.candidate?.user;
+  return [
+    { key: "applicantName", label: "Full name", type: "readonly", value: app?.application_data?.legalName || user?.name || "" },
+    { key: "applicantRef", label: "Account ID", type: "readonly", value: user?.user_ref || "" },
+    { key: "applicantApp", label: "Application ID", type: "readonly", value: app ? appRef(app.id) : "" },
+    { key: "applicantEmail", label: "Applicant's account email", type: "readonly", value: user?.email || "" },
+  ];
+};
+const WORK_EMAIL_HINT = "Optional. Any address IsokoHub already uses, including a team mailbox shared by several administrators (IsokoHub doesn't create mailboxes). Not the applicant's own email. Left empty, or shared: the onboarding link goes to the applicant's own account email and they sign in with their Account ID.";
+const ONBOARDING_BODY = "Creates a separate platform account (pending onboarding) linked to the candidate's account, with the offer's responsibilities, and sends the onboarding link: to the work email if it's their own new address, otherwise to the applicant's own account email.";
 async function appAction(kind) {
   const id = a.value.id;
   await loadResp().catch(() => null);
@@ -342,15 +377,34 @@ async function appAction(kind) {
     withdraw: { title: "Withdraw the offer", confirmLabel: "Withdraw", danger: true, path: "offers/withdraw" },
     accepted: { title: "Record acceptance received outside the portal", confirmLabel: "Record acceptance", path: "offers/accepted", body: "Only if the candidate accepted in writing elsewhere. Normally they accept in their Candidate Portal." },
     onboarding: {
-      title: "Start appointment and onboarding", confirmLabel: "Start onboarding", path: "onboarding",
-      body: "Creates a dedicated platform account (PENDING_ONBOARDING) linked to the candidate's account, with the offer's responsibilities. They get an onboarding link at the platform email.",
-      fields: [{ key: "platformEmail", label: "Platform email for the new account", type: "email", required: true }],
+      title: "Start appointment", confirmLabel: "Confirm appointment",
+      body: ONBOARDING_BODY, path: "onboarding",
+      fields: [...applicantFields(), { key: "platformEmail", label: "IsokoHub work email (optional)", type: "email", value: "", hint: WORK_EMAIL_HINT }],
+    },
+    startPending: {
+      title: "Start onboarding", confirmLabel: "Start onboarding", path: "onboarding",
+      body: ONBOARDING_BODY.replace("the offer's responsibilities", "the decided responsibilities"),
+      fields: [...applicantFields(), { key: "platformEmail", label: "IsokoHub work email (optional)", type: "email", value: "", hint: WORK_EMAIL_HINT }],
+      reasonValue: pendingDecision.value?.reason || "",
+    },
+    editDecision: {
+      title: "Edit the appointment decision", confirmLabel: "Save decision", method: "put", path: "appointment-decision",
+      body: "Still no platform account or invitation. The change is recorded in the audit log.",
+      fields: [{ key: "responsibilities", label: "Responsibilities", type: "multi", options: respOptions.value, value: [...(pendingDecision.value?.responsibilityKeys || [])] }],
+      reasonValue: pendingDecision.value?.reason || "",
+    },
+    cancelDecision: {
+      title: "Cancel the appointment decision", confirmLabel: "Cancel decision", danger: true, path: "appointment-decision/cancel",
+      body: "The application stays accepted. Nothing was created or sent, so nothing else changes. The cancellation is recorded in the audit log.",
     },
   };
   const s = specs[kind];
-  const res = await runAction({ reason: true, ...s, request: (vals) => platformApi.post(`/recruitment/applications/${id}/${s.path}`, vals) });
+  const send = (vals) => (s.method === "put" ? platformApi.put : platformApi.post)(`/recruitment/applications/${id}/${s.path}`, vals);
+  const res = await runAction({ reason: true, request: send, ...s });
   if (!res) return;
-  toast.success(kind === "onboarding" ? "Onboarding started. Follow it in Administrators." : "Done.");
+  const DONE = { editDecision: "Decision updated. Still waiting for a work email.", cancelDecision: "Appointment decision cancelled." };
+  const signIn = res.signIn?.with === "accountId" ? ` They sign in with Account ID ${res.signIn.accountId}.` : "";
+  toast.success(res.admin ? `Onboarding started. Link sent to ${res.invitation?.recipient || "their email"}.${signIn}` : DONE[kind] || "Done.");
   await show(id);
   apps.load();
 }
@@ -384,20 +438,28 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
     <Tabs v-model="view" :tabs="[{ key: 'applications', label: 'Applications', count: apps.total }, { key: 'vacancies', label: 'Vacancies', count: vacancies.length }]" />
 
     <template v-if="view === 'applications'">
-      <select v-model="status" class="field mb-4 w-auto" aria-label="Status filter">
-        <option value="active">In progress</option>
-        <option value="">All</option>
-        <option v-for="s in ['SUBMITTED', 'SHORTLISTED', 'INFO_REQUESTED', 'INTERVIEW', 'ASSESSMENT', 'APPROVED', 'OFFERED', 'ACCEPTED', 'ONBOARDING', 'APPOINTED', 'REJECTED', 'WITHDRAWN', 'DECLINED']" :key="s" :value="s">{{ s.replace('_', ' ').toLowerCase() }}</option>
-      </select>
-      <LoadState :loading="apps.loading" :error="apps.error" :empty="!apps.items.length" empty-text="No applications." @retry="apps.load()">
-        <div class="overflow-x-auto rounded-xl border border-line bg-card">
-          <table class="w-full min-w-[1250px] text-left text-sm">
+      <DataTable :state="apps" title="Applications" :empty-text="appsEmptyText">
+        <template #filters>
+          <SearchInput v-model="q" placeholder="Search name, email, Account ID, application ID or vacancy…" label="Search applications" />
+          <select v-model="status" class="field w-auto" aria-label="Status filter">
+            <option value="active">In progress</option>
+            <option value="">All statuses</option>
+            <option v-for="s in ['SUBMITTED', 'SHORTLISTED', 'INFO_REQUESTED', 'INTERVIEW', 'ASSESSMENT', 'APPROVED', 'OFFERED', 'ACCEPTED', 'ONBOARDING', 'APPOINTED', 'REJECTED', 'WITHDRAWN', 'DECLINED']" :key="s" :value="s">{{ s.replace('_', ' ').toLowerCase() }}</option>
+          </select>
+          <select v-if="vacancies.length" v-model="vacancyId" class="field w-auto max-w-[16rem]" aria-label="Vacancy filter">
+            <option value="">All vacancies</option>
+            <option v-for="v in vacancies" :key="v.id" :value="String(v.id)">{{ v.title }}</option>
+          </select>
+        </template>
+          <table class="w-full min-w-[1450px] text-left text-sm">
             <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted">
-              <tr><th class="whitespace-nowrap px-4 py-2.5">Candidate</th><th class="whitespace-nowrap px-4 py-2.5">Account ID</th><th class="whitespace-nowrap px-4 py-2.5">Headline</th><th class="whitespace-nowrap px-4 py-2.5">Invited</th><th class="whitespace-nowrap px-4 py-2.5">Vacancy</th><th class="whitespace-nowrap px-4 py-2.5">Reference ID</th><th class="whitespace-nowrap px-4 py-2.5">Status</th><th class="whitespace-nowrap px-4 py-2.5">Submitted</th><th class="whitespace-nowrap px-4 py-2.5">Actions</th></tr>
+              <tr><th class="whitespace-nowrap px-4 py-2.5">Name</th><th class="whitespace-nowrap px-4 py-2.5">Email</th><th class="whitespace-nowrap px-4 py-2.5">Account ID</th><th class="whitespace-nowrap px-4 py-2.5">Headline</th><th class="whitespace-nowrap px-4 py-2.5">Invited</th><th class="whitespace-nowrap px-4 py-2.5">Vacancy</th><th class="whitespace-nowrap px-4 py-2.5">Reference ID</th><th class="whitespace-nowrap px-4 py-2.5">Status</th><th class="whitespace-nowrap px-4 py-2.5">Submitted</th><th class="whitespace-nowrap px-4 py-2.5">Actions</th></tr>
             </thead>
             <tbody>
               <tr v-for="x in apps.items" :key="x.id" class="border-b border-line last:border-0">
                 <td class="px-4 py-3"><p class="min-w-[9rem] font-medium">{{ x.candidate.user?.name }}</p></td>
+                <!-- Email of the account that applied (Application → CandidateProfile → User). Read-only. -->
+                <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ x.candidate.user?.email || "—" }}</td>
                 <td class="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold">{{ x.candidate.user?.user_ref || "—" }}</td>
                 <td class="px-4 py-3 text-ink-2"><p class="min-w-[10rem]">{{ x.candidate.headline || "—" }}</p></td>
                 <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ x.invited ? "Yes" : "No" }}</td>
@@ -409,9 +471,7 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
               </tr>
             </tbody>
           </table>
-        </div>
-        <Pager :page="apps.page" :pages="apps.pages" :total="apps.total" @go="apps.load" />
-      </LoadState>
+      </DataTable>
     </template>
 
     <template v-else>
@@ -502,6 +562,12 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
                 <span class="flex h-4 w-4 items-center justify-center rounded-full text-[0.6rem] font-bold" :class="done ? 'bg-[#159B83] text-white' : 'border border-line-3'">{{ done ? "✓" : "" }}</span>{{ label }}
               </li>
             </ul>
+            <dl v-if="isOwner && pendingDecision" class="mt-3 grid gap-x-4 gap-y-1 rounded-lg bg-paper-2 p-3 text-xs sm:grid-cols-[auto_1fr]">
+              <dt class="font-semibold text-ink-2">Decided</dt><dd>{{ when(pendingDecision.decidedAt) }}<span v-if="pendingDecision.decidedBy"> · {{ pendingDecision.decidedBy.name }}</span></dd>
+              <dt class="font-semibold text-ink-2">Reason</dt><dd class="whitespace-pre-line [overflow-wrap:anywhere]">{{ pendingDecision.reason }}</dd>
+              <dt class="font-semibold text-ink-2">Responsibilities</dt><dd>{{ pendingDecision.responsibilityKeys.map(respLabel).join(", ") || "—" }}</dd>
+              <dt class="font-semibold text-ink-2">Platform account</dt><dd class="text-muted">Not created yet. No invitation has been sent.</dd>
+            </dl>
             <div class="mt-3 flex flex-wrap gap-2">
               <template v-if="canAssist && a.status === 'SUBMITTED'">
                 <button class="btn btn-sm bg-[#159B83] text-white" @click="appAction('shortlist')">Shortlist</button>
@@ -514,7 +580,12 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
               </template>
               <button v-if="isOwner && a.status === 'APPROVED'" class="btn btn-sm bg-[#159B83] text-white" @click="appAction('offer')">Issue offer</button>
               <button v-if="isOwner && openOffer" class="btn btn-sm btn-outline" @click="appAction('accepted')">Record acceptance</button>
-              <button v-if="isOwner && a.status === 'ACCEPTED' && acceptedOffer && !a.platform_admin" class="btn btn-sm bg-[#193B50] text-white" @click="appAction('onboarding')">Start appointment</button>
+              <template v-if="isOwner && canStartAppointment && pendingDecision">
+                <button class="btn btn-sm bg-[#193B50] text-white" @click="appAction('startPending')">Start onboarding</button>
+                <button class="btn btn-sm btn-outline" @click="appAction('editDecision')">Edit decision</button>
+                <button class="btn btn-sm btn-ghost text-danger" @click="appAction('cancelDecision')">Cancel decision</button>
+              </template>
+              <button v-else-if="isOwner && canStartAppointment" class="btn btn-sm bg-[#193B50] text-white" @click="appAction('onboarding')">Start appointment</button>
               <button v-if="isOwner && a.status === 'ONBOARDING' && appointee?.onboarding?.readyForActivation" class="btn btn-sm bg-[#159B83] text-white" @click="activateAppointee">Activate administrator</button>
               <RouterLink v-if="isOwner && a.platform_admin" :to="{ path: '/owner/people', query: { tab: 'administrators', open: a.platform_admin.user_id } }" class="btn btn-sm btn-outline">Open in Administrators</RouterLink>
             </div>
@@ -606,7 +677,8 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
               <button class="btn btn-sm btn-outline" @click="appAction('accepted')">Record acceptance</button>
               <button class="btn btn-sm btn-ghost text-danger" @click="appAction('withdraw')">Withdraw offer</button>
             </template>
-            <button v-if="a.status === 'ACCEPTED' && acceptedOffer && !a.platform_admin" class="btn btn-sm bg-[#193B50] text-white" @click="appAction('onboarding')">Start appointment</button>
+            <button v-if="canStartAppointment && pendingDecision" class="btn btn-sm bg-[#193B50] text-white" @click="appAction('startPending')">Start onboarding</button>
+            <button v-else-if="canStartAppointment" class="btn btn-sm bg-[#193B50] text-white" @click="appAction('onboarding')">Start appointment</button>
             <button v-if="[...ASSIST_FROM, 'APPROVED'].includes(a.status)" class="btn btn-sm btn-ghost text-danger" @click="appAction('reject')">Reject</button>
           </template>
         </template>

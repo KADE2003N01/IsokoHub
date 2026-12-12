@@ -44,10 +44,31 @@ const nextNote = computed(() => ({
   SUBMITTED: "The recruitment team will review your application.",
   INFO_REQUESTED: "Answer the team's request below so they can continue.",
   OFFERED: "Read the offer below and accept or decline it.",
-  ACCEPTED: "IsokoHub will now set up your appointment and email you an onboarding link.",
-  ONBOARDING: "Open the onboarding link IsokoHub emailed you: accept the invitation, set up two-factor sign-in and save your recovery codes. IsokoHub then activates your account.",
+  ACCEPTED: "IsokoHub will now set up your appointment. You'll then set up your Admin Portal account from here.",
+  ONBOARDING: "Set up your Admin Portal account using the steps below. IsokoHub then activates your access.",
   APPOINTED: "Welcome to the team. Sign in to the Admin Portal with your platform account.",
 })[a.value?.status]);
+
+// ── Admin Portal account (from the Onboarding step): steps, Account ID, open setup ──
+const ob = computed(() => a.value?.adminOnboarding || null);
+const obSteps = computed(() => (ob.value ? [
+  ["Set your Admin Portal password", ob.value.invitationAccepted],
+  ["Set up two-factor sign-in (authenticator app)", ob.value.twoFactorEnrolled],
+  ["Save and confirm your recovery codes", ob.value.recoveryCodesAcknowledged],
+  ["IsokoHub activates your access", ob.value.activated],
+] : []));
+const signInName = computed(() => (ob.value?.signInWith === "accountId" ? `Account ID ${ob.value.accountId}` : "your platform email"));
+const opening = ref(false);
+async function openAdminSetup() {
+  opening.value = true;
+  try {
+    const { url } = (await api.post(`/careers/me/applications/${a.value.id}/admin-onboarding`)).data;
+    window.location.assign(url);
+  } catch (e) {
+    toast.error(errMsg(e));
+    opening.value = false;
+  }
+}
 
 // ── Actions (unchanged behaviour from the previous portal) ──
 const answers = ref({});
@@ -170,6 +191,30 @@ const docLabel = (d) => d.requirement_label || (d.category ? d.category.replaceA
           <template v-if="closed">{{ closedNote }}</template>
           <template v-else>Current stage: <strong>{{ STATUS[a.status] || a.status }}</strong>. <template v-if="nextNote">{{ nextNote }} </template>We'll notify you here and by email when it changes.</template>
         </p>
+      </section>
+
+      <!-- Admin Portal account: a separate account from this one, set up from here -->
+      <section v-if="ob" class="mt-5 rounded-xl border border-[#159B83]/40 bg-card p-5" aria-labelledby="ob-h">
+        <h2 id="ob-h" class="display text-lg font-semibold">Your Admin Portal account</h2>
+        <p class="mt-1 text-sm text-ink-2">
+          This is a separate account from this one. You sign in to the Admin Portal with
+          <strong :class="ob.signInWith === 'accountId' && 'font-mono'">{{ ob.signInWith === "accountId" ? ob.accountId : "your platform email" }}</strong><template v-if="ob.signInWith === 'accountId'"> (your Admin Portal Account ID, not an email)</template>, your password and your authenticator code.
+        </p>
+        <ol class="mt-4 space-y-2 text-sm">
+          <li v-for="([label, done], i) in obSteps" :key="label" class="flex items-center gap-2" :class="done ? 'text-ink' : 'text-muted'">
+            <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[0.65rem] font-bold" :class="done ? 'bg-[#159B83] text-white' : 'border border-line-3'">{{ done ? "✓" : i + 1 }}</span>{{ label }}
+          </li>
+        </ol>
+        <div v-if="ob.status === 'PENDING_ONBOARDING' && !ob.recoveryCodesAcknowledged" class="mt-4 flex flex-wrap items-center gap-3">
+          <button v-if="!ob.invitationAccepted" type="button" class="btn bg-[#159B83] text-white" :disabled="opening" @click="openAdminSetup">{{ opening ? "Opening…" : "Set up my Admin Portal account" }}</button>
+          <RouterLink v-else to="/admin/login" class="btn bg-[#159B83] text-white">Continue in the Admin Portal</RouterLink>
+          <p class="text-xs text-muted">
+            <template v-if="!ob.invitationAccepted">Opens a one-time page to set your password (the link we emailed you then stops working).</template>
+            <template v-else>Sign in with {{ signInName }} and your new password to set up two-factor sign-in and your recovery codes.</template>
+          </p>
+        </div>
+        <p v-else-if="ob.status === 'PENDING_ONBOARDING'" class="mt-4 rounded-lg bg-paper-2 px-3 py-2 text-sm text-ink-2">All done on your side. Waiting for IsokoHub to activate your access.</p>
+        <RouterLink v-else-if="ob.activated" to="/admin/login" class="btn btn-outline mt-4">Open the Admin Portal</RouterLink>
       </section>
 
       <div class="mt-5 grid gap-5 lg:grid-cols-3">

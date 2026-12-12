@@ -46,11 +46,15 @@ const destination = ref("/owner");
 const SUPPORT_TEAM_URL = "#";
 const showOther = ref(false); // "Can't use your authenticator app?" options, folded by default
 
-/** k•••@isokohub.rw: enough to recognise the account without showing the whole address. */
+/** k•••@isokohub.rw (or the Account ID): enough to recognise the account without showing it all. */
 const maskedEmail = computed(() => {
+  if (ACCOUNT_ID_RE.test(email.value.trim())) return `Account ID ${email.value.trim()}`;
   const [name = "", domain = ""] = email.value.trim().split("@");
   return name ? `${name.slice(0, 1)}•••@${domain}` : "";
 });
+
+// Administrators appointed without a sign-in email of their own sign in with their Account ID.
+const ACCOUNT_ID_RE = /^[1-9][0-9]{7}$/;
 
 const NOTICES = {
   expired: "Your Admin Portal session has ended. Please sign in again.",
@@ -104,8 +108,8 @@ async function submitPassword() {
   notice.value = "";
   error.value = "";
   const e = {};
-  if (!email.value.trim()) e.email = "Enter your email address.";
-  else if (!EMAIL_RE.test(email.value.trim())) e.email = "Enter a valid email address, like name@example.com.";
+  if (!email.value.trim()) e.email = "Enter your email address or Account ID.";
+  else if (!EMAIL_RE.test(email.value.trim()) && !ACCOUNT_ID_RE.test(email.value.trim())) e.email = "Enter a valid email address or your 8-digit Account ID.";
   if (!password.value) e.password = "Enter your password.";
   errors.value = e;
   if (Object.keys(e).length) return focus(e.email ? "admin-email" : "admin-password");
@@ -357,11 +361,12 @@ onBeforeUnmount(() => {
             <form class="mt-6 space-y-4" novalidate @submit.prevent="submitPassword">
               <AuthAlert v-if="notice" tone="info">{{ notice }}</AuthAlert>
               <div>
-                <label class="label" for="admin-email">Email address</label>
+                <label class="label" for="admin-email">Email or Account ID</label>
                 <input
                   id="admin-email"
                   v-model="email"
-                  type="email"
+                  type="text"
+                  inputmode="email"
                   class="field"
                   autocomplete="username"
                   autocapitalize="off"

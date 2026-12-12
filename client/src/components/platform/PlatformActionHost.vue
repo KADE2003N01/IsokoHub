@@ -17,8 +17,9 @@ const wide = computed(() => (actionState.value?.fields?.length || 0) > 4);
 watch(actionState, (a) => {
   error.value = "";
   busy.value = false;
-  values.value = Object.fromEntries((a?.fields || []).map((f) => [f.key, f.value ?? (f.type === "checkbox" ? false : f.type === "multi" ? [] : "")]));
-  if (a?.reason) values.value.reason = "";
+  // "readonly" fields are shown for context only: never part of the submitted values.
+  values.value = Object.fromEntries((a?.fields || []).filter((f) => f.type !== "readonly").map((f) => [f.key, f.value ?? (f.type === "checkbox" ? false : f.type === "multi" ? [] : "")]));
+  if (a?.reason) values.value.reason = a.reasonValue ?? "";
 });
 
 function cancel() {
@@ -32,6 +33,7 @@ async function confirm() {
   error.value = "";
   if (a.reason && String(values.value.reason || "").trim().length < 5) return (error.value = "Give a reason of at least 5 characters. It's recorded in the audit log.");
   for (const f of a.fields) {
+    if (f.type === "readonly") continue;
     const v = values.value[f.key];
     if (f.required && (v === "" || v == null || (Array.isArray(v) && !v.length))) return (error.value = `${f.label} is required.`);
   }
@@ -100,6 +102,7 @@ async function stepConfirm(useKey = false) {
           <div v-else-if="f.type === 'multi'" :id="`af-${f.key}`" class="grid gap-1.5 sm:grid-cols-2">
             <label v-for="o in f.options" :key="o.value" class="flex items-start gap-2 text-sm"><input v-model="values[f.key]" type="checkbox" :value="o.value" class="mt-1" /> {{ o.label }}</label>
           </div>
+          <input v-else-if="f.type === 'readonly'" :id="`af-${f.key}`" :value="f.value || '—'" type="text" class="field bg-paper-2 text-ink-2 cursor-default" readonly aria-readonly="true" />
           <input v-else :id="`af-${f.key}`" v-model="values[f.key]" :type="f.type || 'text'" class="field" :placeholder="f.placeholder" />
           <p v-if="f.hint" class="hint">{{ f.hint }}</p>
         </template>

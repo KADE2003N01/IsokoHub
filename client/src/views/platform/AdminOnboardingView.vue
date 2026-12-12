@@ -56,15 +56,18 @@ async function submit() {
       <h1 class="display mt-1 text-2xl font-semibold">Administrator onboarding</h1>
 
       <template v-if="done">
-        <AuthAlert tone="info" class="mt-4">Password set. Next: sign in to set up two-factor sign-in and save your recovery codes.</AuthAlert>
+        <AuthAlert tone="info" class="mt-4">Password set. Next: sign in<template v-if="info?.signInWith === 'accountId'"> with your Account ID <strong class="font-mono">{{ info.accountId }}</strong></template> to set up two-factor sign-in and save your recovery codes.</AuthAlert>
         <RouterLink to="/admin/login" class="btn btn-lg mt-4 w-full bg-[#159B83] text-white">Continue to sign-in</RouterLink>
         <p class="mt-3 text-xs text-muted">After that, the platform owner activates your access. You can't use the portal before then.</p>
       </template>
 
       <template v-else-if="info">
         <p class="mt-2 text-sm text-ink-2">
-          Welcome, <strong>{{ info.name }}</strong>. This sets up your dedicated platform account <strong>{{ info.email }}</strong>
-          (separate from any marketplace account you have).
+          Welcome, <strong>{{ info.name }}</strong>. This sets up your dedicated platform account
+          <strong>{{ info.email || `Account ID ${info.accountId}` }}</strong> (separate from any marketplace account you have).
+        </p>
+        <p v-if="info.signInWith === 'accountId'" class="mt-2 rounded-lg bg-paper-2 p-3 text-sm text-ink">
+          You'll sign in to the Admin Portal with your Account ID <strong class="font-mono">{{ info.accountId }}</strong>, not an email address. Keep it somewhere safe.
         </p>
         <p v-if="info.responsibilities.length" class="mt-2 text-sm text-ink-2">Responsibilities: {{ info.responsibilities.join(", ") }}.</p>
         <p class="mt-1 text-xs text-muted">Link valid until {{ stamp(info.expiresAt) }}.</p>

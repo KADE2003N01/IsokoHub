@@ -117,14 +117,16 @@ async function loadHistory() {
 const respOptions = computed(() => resp.value.map((r) => ({ value: r.key, label: `${r.name} — ${r.permissions.length} permissions` })));
 const permissionOptions = computed(() => Object.entries(PERMISSION_LABELS).map(([value, label]) => ({ value, label })));
 const invitationStateLabel = (status) => ({ PENDING: "Pending", ACCEPTED: "Accepted", EXPIRED: "Expired", REVOKED: "Revoked", NONE: "No invitation" }[status] || status || "Unknown");
-const emailStateLabel = (status) => ({
+// The appointee opened their setup page from the Candidate Portal: no email involved.
+const PORTAL = "CANDIDATE_PORTAL";
+const emailStateLabel = (status, code) => (code === PORTAL ? "Opened by the appointee in their Candidate Portal (no email needed)" : ({
   UNKNOWN: "Historical status unavailable",
   CREATED: "Created; not sent yet",
   SENDING: "Sending",
   ACCEPTED_BY_PROVIDER: "Accepted by Brevo; delivery unconfirmed",
   NOT_SENT: "Not sent (development console)",
   FAILED: "Failed to send",
-}[status] || status || "Unknown");
+}[status] || status || "Unknown"));
 function showInvitationDelivery(invitation, label) {
   if (invitation?.emailStatus === "ACCEPTED_BY_PROVIDER") {
     toast.success(`${label}: Brevo accepted the email. Inbox delivery is not confirmed.`);
@@ -172,7 +174,7 @@ async function act(kind, extra = {}) {
     },
     sessions: { title: `End ${a.name}'s sessions`, body: "Every Admin Portal session of this administrator ends.", confirmLabel: "End sessions", path: "sessions/end" },
     reset2fa: { title: `Reset ${a.name}'s two-factor`, body: "Removes their authenticator, recovery codes and security keys, ends their sessions and gives you a one-time enrolment PIN (30 minutes) to pass to them over a trusted channel.", confirmLabel: "Reset two-factor", danger: true, path: "2fa/reset" },
-    confirmEmail: { title: `Confirm ${a.name}'s email`, body: `Marks ${a.email} as confirmed without a confirmation email. Do this only if you have checked that this address belongs to them. It is recorded in the audit log with your reason.`, confirmLabel: "Confirm email", path: "email/confirm" },
+    confirmEmail: { title: `Confirm ${a.name}'s email`, body: `Marks ${a.email || `Account ID ${a.userRef}`} as confirmed without a confirmation email. Do this only if you have checked that this address belongs to them. It is recorded in the audit log with your reason.`, confirmLabel: "Confirm email", path: "email/confirm" },
     password: { title: `Send ${a.name} a password reset`, body: "A reset code goes to their platform email. Two-factor stays required.", confirmLabel: "Send reset email", path: "password-reset" },
     addResp: { title: "Add a responsibility", confirmLabel: "Add", path: "responsibilities", fields: [{ key: "key", label: "Responsibility", type: "select", options: respOptions.value.filter((o) => !a.responsibilities.some((r) => r.key === o.value)), required: true }] },
   };
@@ -180,7 +182,7 @@ async function act(kind, extra = {}) {
   const res = await runAction({ ...s, request: (v) => platformApi.post(`/admins/${a.id}/${s.path}`, { ...v, ...extra }) });
   if (!res) return;
   if (res.enrollmentPin) pin.value = res.enrollmentPin;
-  if (kind === "resend") showInvitationDelivery(res.invitation, `Invitation for ${a.email}`);
+  if (kind === "resend") showInvitationDelivery(res.invitation, `Invitation for ${a.email || `Account ID ${a.userRef}`}`);
   else toast.success(res.message || "Done.");
   await Promise.all([show(a.id), load()]);
 }
@@ -231,7 +233,7 @@ async function removeResp(r) {
               <td class="px-4 py-3"><p class="min-w-[9rem] font-medium">{{ a.name }}</p></td>
               <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ a.employment?.title || "—" }}</td>
               <td class="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold">{{ a.userRef }}</td>
-              <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ a.email }}</td>
+              <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ a.email || (a.workEmail ? `${a.workEmail} (work email; signs in with Account ID)` : "— (signs in with Account ID)") }}</td>
               <td class="px-4 py-3"><Badge :value="a.accountSuspended ? 'SUSPENDED' : a.status" /></td>
               <td class="whitespace-nowrap px-4 py-3" :class="a.emailVerified === false ? 'font-semibold text-[#c27716]' : 'text-ink-2'">{{ a.emailVerified === false ? "No" : "Yes" }}</td>
               <td class="whitespace-nowrap px-4 py-3" :class="a.onboarding.readyForActivation ? 'font-semibold text-[#c27716]' : 'text-ink-2'">{{ a.status !== "PENDING_ONBOARDING" ? "—" : a.onboarding.readyForActivation ? "Yes" : "No" }}</td>
@@ -264,8 +266,8 @@ async function removeResp(r) {
               <td class="px-3 py-2">{{ inv.adminName || "Account unavailable" }}</td>
               <td class="px-3 py-2">{{ inv.adminStatus || "—" }}</td>
               <td class="px-3 py-2">{{ invitationStateLabel(inv.status) }}</td>
-              <td class="px-3 py-2">{{ emailStateLabel(inv.emailStatus) }}</td>
-              <td class="px-3 py-2" :class="inv.emailErrorCode ? 'text-danger' : 'text-muted'">{{ inv.emailErrorCode || "—" }}</td>
+              <td class="px-3 py-2">{{ emailStateLabel(inv.emailStatus, inv.emailErrorCode) }}</td>
+              <td class="px-3 py-2" :class="inv.emailErrorCode && inv.emailErrorCode !== PORTAL ? 'text-danger' : 'text-muted'">{{ inv.emailErrorCode === PORTAL ? "—" : inv.emailErrorCode || "—" }}</td>
               <td class="px-3 py-2">{{ when(inv.expiresAt) }}</td>
               <td class="px-3 py-2 font-mono text-xs">{{ inv.providerMessageId || "—" }}</td>
               <td class="px-3 py-2"><button v-if="inv.adminId" class="act" @click="show(inv.adminId)">Manage</button></td>
@@ -292,8 +294,8 @@ async function removeResp(r) {
           </div>
           <div v-if="open.invitation" class="mb-5 rounded-lg border border-line bg-paper-2 p-4 text-sm">
             <p class="font-semibold">Invitation: {{ invitationStateLabel(open.invitation.status) }}</p>
-            <p class="mt-1">Email: {{ emailStateLabel(open.invitation.emailStatus) }}</p>
-            <p v-if="open.invitation.emailErrorCode" class="mt-1 text-danger">Provider error: {{ open.invitation.emailErrorCode }}</p>
+            <p class="mt-1">Email: {{ emailStateLabel(open.invitation.emailStatus, open.invitation.emailErrorCode) }}</p>
+            <p v-if="open.invitation.emailErrorCode && open.invitation.emailErrorCode !== PORTAL" class="mt-1 text-danger">Provider error: {{ open.invitation.emailErrorCode }}</p>
             <p v-if="open.invitation.providerMessageId" class="mt-1 break-all font-mono text-xs">Brevo message ID: {{ open.invitation.providerMessageId }}</p>
             <p class="mt-1 text-xs text-muted">Expires {{ when(open.invitation.expiresAt) }}. Provider acceptance is not proof of inbox delivery.</p>
           </div>
