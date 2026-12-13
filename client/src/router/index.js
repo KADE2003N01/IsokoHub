@@ -99,6 +99,7 @@ const routes = [
 
   // ── Admin Portal (Stage 1: sign-in page only, no authentication yet) ──
   { path: "/admin/login", name: "admin-login", component: () => import("../views/platform/AdminLoginView.vue"), meta: { footer: true, layout: "bare", title: "Admin Portal" } },
+  { path: "/admin/forgot-password", name: "admin-forgot-password", component: () => import("../views/platform/AdminPasswordRecoveryView.vue"), meta: { footer: true, layout: "bare", title: "Recover Admin Portal access" } },
   // A new administrator sets their password from the onboarding email (token in the link).
   { path: "/admin/onboarding", name: "admin-onboarding", component: () => import("../views/platform/AdminOnboardingView.vue"), meta: { footer: true, layout: "bare", title: "Admin Portal onboarding" } },
 

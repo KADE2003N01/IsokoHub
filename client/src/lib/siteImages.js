@@ -32,6 +32,7 @@ import bedroom from "../assets/marketplace/furniture-bedroom.jpg";
 /** Built-in photo per slot (null = the page's own design is used, e.g. a colour panel). */
 export const DEFAULTS = {
   "auth.login": buffet,
+  "auth.admin": buffet,
   "auth.register.shop": fashionBoutique,
   "auth.register.sell": generalStore,
   "home.hero.1": fashionDresses,
@@ -66,7 +67,7 @@ export function loadSiteImages(force = false) {
     .get("/site-images")
     .then(({ data }) => {
       const imgs = data?.images && typeof data.images === "object" ? data.images : {};
-      state.replaced = Object.fromEntries(Object.entries(imgs).filter(([k, v]) => k in DEFAULTS && typeof v === "string" && v.startsWith("/uploads/")));
+      state.replaced = Object.fromEntries(Object.entries(imgs).filter(([k, v]) => k in DEFAULTS && typeof v === "string" && (v.startsWith("/uploads/") || /^https:\/\//.test(v))));
     })
     .catch(() => {
       /* keep the built-in photos */

@@ -17,8 +17,14 @@ import CodeInput from "../../components/auth/CodeInput.vue";
 import RecoveryCodesList from "../../components/platform/RecoveryCodesList.vue";
 import { copyText } from "../../lib/recoveryCodes.js";
 import { usePlatformStore } from "../../stores/platform.js";
+import api from "../../composables/useApi.js";
 
 const platform = usePlatformStore();
+const portalCopy = ref({
+  eyebrow: "Platform management", title: "Admin Portal",
+  description: "The private workspace for running the IsokoHub marketplace.",
+  points: ["Accounts are appointed by the Platform Owner; there is no public sign-up.", "Two-factor authentication is required for every account.", "Sensitive actions are recorded in an audit log."],
+});
 const route = useRoute();
 const router = useRouter();
 
@@ -283,6 +289,7 @@ function finish() {
 
 // Already signed in to the portal? Go straight in.
 onMounted(async () => {
+  api.get("/platform/website/admin-portal/public").then(({ data }) => { portalCopy.value = { ...portalCopy.value, ...data }; }).catch(() => {});
   if (platform.token) {
     try {
       const me = await platform.loadMe();
@@ -326,15 +333,13 @@ onBeforeUnmount(() => {
           <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z" />
           </svg>
-          Platform management
+          {{ portalCopy.eyebrow }}
         </p>
-        <h1 class="display mt-3 text-[2rem] font-semibold leading-tight sm:text-[2.6rem]">Admin Portal</h1>
-        <p class="mt-3 max-w-md text-white/75 lg:text-[1.05rem] lg:leading-relaxed">The private workspace for running the IsokoHub marketplace.</p>
+        <h1 class="display mt-3 text-[2rem] font-semibold leading-tight sm:text-[2.6rem]">{{ portalCopy.title }}</h1>
+        <p class="mt-3 max-w-md text-white/75 lg:text-[1.05rem] lg:leading-relaxed">{{ portalCopy.description }}</p>
 
         <ul class="mt-8 hidden max-w-md space-y-3 text-sm text-white/80 lg:block">
-          <li class="flex gap-3"><span class="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#159B83]" aria-hidden="true" />Accounts are appointed by the Platform Owner; there is no public sign-up.</li>
-          <li class="flex gap-3"><span class="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#159B83]" aria-hidden="true" />Two-factor authentication is required for every account.</li>
-          <li class="flex gap-3"><span class="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#159B83]" aria-hidden="true" />Sensitive actions are recorded in an audit log.</li>
+          <li v-for="point in portalCopy.points" :key="point" class="flex gap-3"><span class="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#159B83]" aria-hidden="true" />{{ point }}</li>
         </ul>
       </div>
 
@@ -391,7 +396,7 @@ onBeforeUnmount(() => {
                 />
                 <p v-if="errors.password" id="admin-password-error" class="mt-1.5 text-sm text-danger">{{ errors.password }}</p>
                 <div class="mt-1.5 text-right">
-                  <RouterLink :to="{ name: 'forgot-password', query: email ? { email: email.trim() } : {} }" class="link text-xs">Forgot password?</RouterLink>
+                  <RouterLink :to="{ name: 'admin-forgot-password', query: email ? { email: email.trim() } : {} }" class="link text-xs">Forgot password?</RouterLink>
                 </div>
               </div>
               <AuthAlert v-if="error">{{ error }}</AuthAlert>

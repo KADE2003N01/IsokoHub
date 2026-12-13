@@ -10,10 +10,12 @@ import Tabs from "../../../components/platform/Tabs.vue";
 const TABS = {
   content: defineAsyncComponent(() => import("./PageContentTab.vue")),
   images: defineAsyncComponent(() => import("./SiteImagesTab.vue")),
+  admin: defineAsyncComponent(() => import("./AdminPortalContentTab.vue")),
 };
 const tabs = [
   { key: "content", label: "Page content" },
   { key: "images", label: "Site images" },
+  { key: "admin", label: "Admin Portal" },
 ];
 const route = useRoute();
 const router = useRouter();
