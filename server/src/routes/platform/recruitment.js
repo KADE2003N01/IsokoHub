@@ -37,9 +37,12 @@ router.get("/recruitment/vacancies/:id/attachments/:aid", ...signedIn, async (re
 });
 router.post("/recruitment/vacancies/:id/publish", ...changeAs("recruitment.vacancies"), handle((req) => rec.publishVacancy(req.actor, req.params.id, req)));
 router.post("/recruitment/vacancies/:id/close", ...changeAs("recruitment.vacancies"), handle((req) => rec.closeVacancy(req.actor, req.params.id, req)));
+router.post("/recruitment/vacancies/:id/delete", ...ownerChangeAs("always.recruitment.vacancy_delete"), handle((req) => rec.deleteVacancy(req.actor, req.params.id, body(req), req)));
 router.post("/recruitment/vacancies/:id/invitations", ...changeAs("recruitment.vacancies"), handle((req) => rec.inviteCandidate(req.actor, req.params.id, body(req), req), 201));
 
 router.get("/recruitment/candidates", ...signedIn, handle((req) => rec.candidates(req.actor, req.query)));
+router.post("/recruitment/candidates/:id/suspend", ...changeAs("always.people.suspend"), handle((req) => rec.suspendCandidateAccount(req.actor, req.params.id, body(req).reason, req)));
+router.post("/recruitment/candidates/:id/reinstate", ...changeAs("always.people.suspend"), handle((req) => rec.reinstateCandidateAccount(req.actor, req.params.id, body(req).reason, req)));
 router.get("/recruitment/applications", ...signedIn, handle((req) => rec.applications(req.actor, req.query)));
 router.get("/recruitment/applications/:id", ...signedIn, handle((req) => rec.application(req.actor, req.params.id, req)));
 router.post("/recruitment/applications/:id/shortlist", ...signedIn, handle((req) => rec.shortlist(req.actor, req.params.id, req)));

@@ -119,18 +119,29 @@ export async function login(input, req) {
   // Sign in with an email or with the 8-digit Account ID (administrators appointed without a
   // sign-in email of their own have only the Account ID). Same checks either way.
   const raw = typeof input?.email === "string" ? input.email.trim() : "";
-  let where;
-  try {
-    where = ACCOUNT_ID.test(raw) ? { user_ref: raw } : { email: cleanEmail(raw) };
-  } catch {
-    throw new AppError("Enter your email or your 8-digit Account ID.", 400, "EMAIL_INVALID");
+  let user;
+  if (ACCOUNT_ID.test(raw)) {
+    user = await prisma.user.findUnique({ where: { user_ref: raw }, include: WITH_ADMIN });
+  } else {
+    let email;
+    try { email = cleanEmail(raw); }
+    catch { throw new AppError("Enter your email or your 8-digit Account ID.", 400, "EMAIL_INVALID"); }
+    user = await prisma.user.findFirst({
+      where: {
+        role: { in: PLATFORM_ROLES },
+        OR: [
+          { email },
+          { platform_admin: { is: { signin_email: email } } },
+        ],
+      },
+      include: WITH_ADMIN,
+    });
   }
   const password = typeof input?.password === "string" ? input.password : "";
   if (!password) throw new AppError("Enter your password", 400, "PASSWORD_REQUIRED");
 
   await loginLimits.assertLoginAllowed(req);
 
-  const user = await prisma.user.findUnique({ where, include: WITH_ADMIN });
   const passwordOk = await bcrypt.compare(password, user?.password_hash || DUMMY_HASH); // same timing either way
   const isPlatform = user && PLATFORM_ROLES.includes(user.role);
 
@@ -279,10 +290,18 @@ export async function startPasswordResetWithTotp(input, req) {
   const byId = /^[1-9][0-9]{7}$/.test(raw);
   let user = null;
   try {
-    user = await prisma.user.findUnique({
-      where: byId ? { user_ref: raw } : { email: cleanEmail(raw) },
-      include: WITH_ADMIN,
-    });
+    if (byId) {
+      user = await prisma.user.findUnique({ where: { user_ref: raw }, include: WITH_ADMIN });
+    } else {
+      const email = cleanEmail(raw);
+      user = await prisma.user.findFirst({
+        where: {
+          role: { in: PLATFORM_ROLES },
+          OR: [{ email }, { platform_admin: { is: { signin_email: email } } }],
+        },
+        include: WITH_ADMIN,
+      });
+    }
   } catch {
     // Use the same answer for malformed identifiers, unknown accounts and invalid codes.
   }
@@ -340,6 +359,7 @@ export async function me(platform) {
     twoFactorEnabledAt: u.totp_enabled_at,
     recoveryCodesLeft: left,
     securityKeys: await prisma.webAuthnCredential.count({ where: { user_id: u.id, revoked_at: null } }),
+    actionTwoFactorRequired: u.action_2fa_required,
     verifiedAt: new Date(platform.mfaAt * 1000).toISOString(),
     unlocks: await unlocks.summary(platform.unlocks, platform.sessionExp),
     destination: destinationOf(u),

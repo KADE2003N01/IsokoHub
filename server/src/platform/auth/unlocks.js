@@ -20,12 +20,14 @@ export const KINDS = {
   "admins.access": { label: "Suspend, restore and sign out administrators" },
   "always.admins.revoke": { label: "Permanently revoke an administrator", always: true },
   "always.admins.reset_2fa": { label: "Reset someone's two-factor sign-in", always: true },
+  "always.admins.enforce_action_2fa": { label: "Require two-factor prompts for an administrator", always: true },
   // accounts
   "customers.account": { label: "Suspend, reinstate and sign out customers" },
   "businesses.review": { label: "Approve, reject and verify businesses" },
   "businesses.suspend": { label: "Suspend and reinstate businesses" },
   "businesses.owner_account": { label: "Suspend, reinstate and sign out business owners" },
   "always.people.delete": { label: "Delete an account", always: true },
+  "always.people.suspend": { label: "Suspend or reinstate a candidate account", always: true },
   // marketplace
   "marketplace.categories": { label: "Manage categories" },
   "marketplace.listings": { label: "Remove and restore listings" },
@@ -35,6 +37,7 @@ export const KINDS = {
   "collections.manage": { label: "Manage collections" },
   // recruitment, support
   "recruitment.vacancies": { label: "Manage vacancies" },
+  "always.recruitment.vacancy_delete": { label: "Permanently delete a vacancy and its applications", always: true },
   "recruitment.applications": { label: "Decide on applications and offers" },
   "support.cases": { label: "Escalate, resolve and close support cases" },
   // platform
@@ -42,6 +45,8 @@ export const KINDS = {
   "owner.sessions": { label: "End all my sessions" },
   // your own account
   "always.me.password": { label: "Change your password", always: true },
+  "always.me.email": { label: "Add a sign-in email", always: true },
+  "always.me.action_2fa": { label: "Change two-factor prompts for sensitive actions", always: true },
   "always.me.security_key_add": { label: "Add a security key", always: true },
   "always.me.security_key_remove": { label: "Remove a security key", always: true },
 };
@@ -89,6 +94,9 @@ export function requireUnlock(kind) {
   const def = KINDS[kind];
   return async (req, res, next) => {
     try {
+      // This preference disables only action step-up prompts. Its own setting always
+      // requires a fresh factor, and sign-in verification is enforced in authService.
+      if (kind !== "always.me.action_2fa" && req.platform?.user?.action_2fa_required === false) return next();
       const at = req.platform?.unlocks?.[kind] || 0;
       const now = Math.floor(Date.now() / 1000);
       const win = await windowOf(kind);

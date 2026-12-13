@@ -297,6 +297,77 @@ export async function requestEmailChange(userId, input) {
   return { message: `We sent a 6-digit code to ${next}.`, pending_email: next };
 }
 
+async function activePlatformAdminForEmail(userId) {
+  const user = await prisma.user.findUnique({ where: { id: userId }, include: { platform_admin: true } });
+  if (!user || user.role !== "PLATFORM_ADMIN" || user.platform_admin?.status !== "ACTIVE") {
+    throw new AppError("Only an active administrator can add a sign-in email.", 403, "NOT_ALLOWED");
+  }
+  return user;
+}
+
+/** An active administrator can add a sign-in email to their own Account ID login. */
+export async function requestPlatformAdminEmailChange(userId, input, req = null) {
+  const user = await activePlatformAdminForEmail(userId);
+  if (!user.password_hash) throw new AppError("Set a password before adding a sign-in email.", 400, "NO_PASSWORD");
+  if (!(await bcrypt.compare(String(input.current_password || ""), user.password_hash))) {
+    throw new AppError("Current password is incorrect", 400, "WRONG_PASSWORD");
+  }
+  const next = cleanEmail(input.new_email);
+  if (next === user.platform_admin.signin_email) throw new AppError("That is already your Admin Portal sign-in email.", 400, "SAME_EMAIL");
+  const [collision, otherAdminEmail] = await Promise.all([prisma.platformAdmin.findFirst({
+    where: { OR: [{ signin_email: next }, { pending_signin_email: next }], user_id: { not: user.id } },
+    select: { user_id: true },
+  }), prisma.user.findFirst({ where: { role: { in: ["PLATFORM_OWNER", "PLATFORM_ADMIN"] }, email: next, id: { not: user.id } }, select: { id: true } })]);
+  if (collision || otherAdminEmail) throw EMAIL_TAKEN();
+
+  await tokens.cancelCodes(user.id, "CHANGE_EMAIL");
+  const code = await tokens.createCode(user.id, "CHANGE_EMAIL");
+  await prisma.platformAdmin.update({ where: { user_id: user.id }, data: { pending_signin_email: next, pending_signin_email_verified_at: null } });
+  const { via } = await email.sendNotice({ id: user.id, email: next, name: user.name }, {
+    kind: "email-change-code",
+    subject: `Your IsokoHub code: ${code}`,
+    heading: "Confirm your Admin Portal sign-in email",
+    lines: [`Enter this code in the Admin Portal to verify ${next} as your requested sign-in email: ${code}`, "The Platform Owner must approve the request before this email can be used to sign in. Your Account ID remains active."],
+  });
+  if (!via) throw new AppError("We couldn't send the code. Please try again in a few minutes.", 503, "EMAIL_DELIVERY_FAILED");
+  if (user.email) await email.sendNotice(user, {
+    kind: "email-change-requested",
+    subject: "A change to your Admin Portal sign-in was requested",
+    heading: "Sign-in email change requested",
+    lines: ["Someone signed in to your Admin Portal account and requested a new sign-in email. It becomes usable only after you verify it and the Platform Owner approves it.", "If this wasn't you, change your password now."],
+  });
+  await audit.record({ actor: { id: user.id, role: user.role, label: user.email ?? user.user_ref }, action: "platform.admin.signin_email.requested", target: { type: "User", id: user.id }, req });
+  return { message: `We sent a 6-digit code to ${next}. The email will work for Admin Portal sign-in after the Platform Owner approves it.`, pending_email: next };
+}
+
+/** Confirms control of the requested mailbox. It remains unusable until owner approval. */
+export async function confirmPlatformAdminEmailChange(userId, input, req = null) {
+  const code = cleanCode(input.code);
+  const user = await activePlatformAdminForEmail(userId);
+  if (!user.platform_admin.pending_signin_email) throw new AppError("There is no email request waiting. Start again.", 400, "NO_PENDING_EMAIL");
+  const result = await tokens.useCode(user.id, "CHANGE_EMAIL", code);
+  if (result.reason === "incorrect") {
+    const left = result.attemptsLeft;
+    throw new AppError(`That code is incorrect. ${left} ${left === 1 ? "attempt" : "attempts"} left.`, 400, "CODE_INCORRECT");
+  }
+  if (!result.ok) throw new AppError("This code has expired or was used too many times. Request a new one.", 400, "CODE_EXPIRED");
+  const { count } = await prisma.platformAdmin.updateMany({
+    where: { user_id: user.id, pending_signin_email: user.platform_admin.pending_signin_email },
+    data: { pending_signin_email_verified_at: new Date() },
+  });
+  if (!count) throw new AppError("The email request was cancelled. Start again.", 409, "NO_PENDING_EMAIL");
+  await audit.record({ actor: { id: user.id, role: user.role, label: user.email ?? user.user_ref }, action: "platform.admin.signin_email.verified", target: { type: "User", id: user.id }, req });
+  return { message: "Email verified. It will become an Admin Portal sign-in option after the Platform Owner approves it.", pending_email: user.platform_admin.pending_signin_email, awaitingApproval: true };
+}
+
+export async function cancelPlatformAdminEmailChange(userId) {
+  const user = await activePlatformAdminForEmail(userId);
+  await tokens.cancelCodes(userId, "CHANGE_EMAIL");
+  await prisma.platformAdmin.update({ where: { user_id: userId }, data: { pending_signin_email: null, pending_signin_email_verified_at: null } });
+  await audit.record({ actor: { id: user.id, role: user.role, label: user.email ?? user.user_ref }, action: "platform.admin.signin_email.cancelled", target: { type: "User", id: userId } });
+  return { message: "The pending email change was cancelled." };
+}
+
 export async function confirmEmailChange(userId, input) {
   const code = cleanCode(input.code);
   const user = await prisma.user.findUnique({ where: { id: userId } });

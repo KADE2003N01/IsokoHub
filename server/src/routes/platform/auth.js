@@ -58,6 +58,10 @@ router.get("/auth/me", requirePlatform, handle((req) => platformAuth.me(req.plat
 // ── My profile (the signed-in platform account's OWN details) ──
 router.get("/me/profile", requirePlatform, handle((req) => profile.myProfile(req.platform)));
 router.patch("/me/profile", requirePlatform, handle((req) => profile.updateMyProfile(req.platform, req.body, req)));
+router.post("/me/email", codesPerIp, requirePlatform, requireUnlock("always.me.email"), handle((req) => profile.requestMySignInEmail(req.platform, req.body, req)));
+router.patch("/me/security/action-2fa", codesPerIp, requirePlatform, requireUnlock("always.me.action_2fa"), handle((req) => profile.setActionTwoFactorRequired(req.platform, req.body, req)));
+router.post("/me/email/confirm", codesPerIp, requirePlatform, handle((req) => profile.confirmMySignInEmail(req.platform, req.body, req)));
+router.delete("/me/email", requirePlatform, handle((req) => profile.cancelMySignInEmail(req.platform)));
 router.post("/me/avatar", requirePlatform, upload.single("avatar"), handle(async (req) => {
   if (!req.file) throw new AppError("Choose a photo (JPG, PNG or WebP, up to 4 MB).", 400, "VALIDATION");
   await validateImageFiles([req.file]);

@@ -42,6 +42,8 @@ model User {
   google_id                 String?                  @unique
   /// Bumped on password change/reset; session tokens carrying an older value stop working.
   token_version             Int                      @default(0)
+  /// Controls fresh two-factor prompts for sensitive portal actions; login 2FA remains required.
+  action_2fa_required        Boolean                  @default(true)
   created_at                DateTime                 @default(now())
   /// Set when the platform suspends the account (with a reason). Null = not suspended.
   suspended_at              DateTime?
@@ -419,6 +421,12 @@ model PlatformAdmin {
   activated_at                   DateTime?
   activated_by_id                Int?
   activated_by                   User?                 @relation("PlatformAdminActivatedBy", fields: [activated_by_id], references: [id], onDelete: SetNull)
+  /// Separate Admin Portal login alias. Marketplace email ownership and account data stay untouched.
+  signin_email                    String?               @unique
+  pending_signin_email            String?               @unique
+  pending_signin_email_verified_at DateTime?
+  signin_email_approved_at        DateTime?
+  signin_email_approved_by_id      Int?
   responsibilities               AdminResponsibility[]
 }
 

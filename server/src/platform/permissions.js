@@ -30,6 +30,7 @@ export const PERMISSIONS = {
   "audit.view": "See the audit log (except administrator and owner activity)",
   "recruitment.view": "See vacancies and applications",
   "recruitment.assist": "Shortlist, request information, schedule interviews, add notes",
+  "candidates.suspend": "Suspend or reinstate candidate accounts",
 };
 
 /**

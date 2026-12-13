@@ -178,6 +178,25 @@ async function setVacancyStatus(actor, rawId, to, from, action, req, rawReason =
 export const publishVacancy = (actor, id, req, reason) => setVacancyStatus(actor, id, "PUBLISHED", ["DRAFT"], "recruitment.vacancy_published", req, reason);
 export const closeVacancy = (actor, id, req, reason) => setVacancyStatus(actor, id, "CLOSED", ["DRAFT", "PUBLISHED"], "recruitment.vacancy_closed", req, reason);
 
+/** Permanently remove a vacancy and every application record attached to it. */
+export async function deleteVacancy(actor, rawId, input = {}, req = null) {
+  owner(actor, "remove");
+  const id = parseId(rawId, "Vacancy");
+  const reason = parseReason(input.reason);
+  const files = await prisma.$transaction(async (tx) => {
+    const v = await tx.vacancy.findUnique({ where: { id }, include: { attachments: { select: { stored_name: true } }, applications: { select: { id: true, documents: { select: { stored_name: true } } } } } });
+    if (!v) throw NOT_FOUND("Vacancy");
+    const candidateFiles = v.applications.flatMap((a) => a.documents.map((d) => d.stored_name));
+    const attachmentFiles = v.attachments.map((a) => a.stored_name);
+    if (v.applications.length) await tx.application.deleteMany({ where: { vacancy_id: id } });
+    await tx.vacancy.delete({ where: { id } });
+    await audit.record({ actor: auditActor(actor), action: "recruitment.vacancy_deleted", target: { type: "Vacancy", id }, reason, details: auditDetails(actor, { title: v.title, applications_deleted: v.applications.length, attachments_deleted: v.attachments.length, candidate_documents_deleted: candidateFiles.length }), req }, tx);
+    return [...attachmentFiles, ...candidateFiles];
+  });
+  await Promise.all(files.map(async (name) => fs.promises.unlink(privatePath(name)).catch((error) => { if (error?.code !== "ENOENT") throw error; })));
+  return { message: "Vacancy and its applications were permanently deleted." };
+}
+
 /** Owner invites a specific person to apply (works for invite-only and public vacancies). */
 export async function inviteCandidate(actor, rawId, input = {}, req = null, { revealToken = false } = {}) {
   owner(actor);
@@ -217,7 +236,7 @@ export async function applications(actor, query = {}) {
   else if (APPLICATION_STATUSES.includes(query.status)) where.status = query.status;
   const [items, total] = await Promise.all([
     // candidate.user = the account that applied; its email is the applicant's account email.
-    prisma.application.findMany({ where, orderBy: { id: "desc" }, take: p.take, skip: p.skip, select: { id: true, status: true, invited: true, submitted_at: true, updated_at: true, vacancy: { select: { id: true, title: true, employment_type: true } }, candidate: { select: { id: true, headline: true, user: { select: { id: true, user_ref: true, name: true, email: true, role: true } } } } } }),
+    prisma.application.findMany({ where, orderBy: { id: "desc" }, take: p.take, skip: p.skip, select: { id: true, status: true, invited: true, submitted_at: true, updated_at: true, vacancy: { select: { id: true, title: true, employment_type: true } }, candidate: { select: { id: true, headline: true, user: { select: { id: true, user_ref: true, name: true, email: true, role: true, suspended_at: true, suspended_reason: true } } } } } }),
     prisma.application.count({ where }),
   ]);
   return pageResult(items, total, p);
@@ -271,6 +290,29 @@ export async function candidates(actor, query = {}) {
   }));
   return pageResult(items, total, p);
 }
+
+async function setCandidateAccountSuspension(actor, rawUserId, rawReason, req, suspended) {
+  authorize(actor, { permission: "candidates.suspend", kind: suspended ? "remove" : "grant" });
+  const id = parseId(rawUserId, "Candidate account");
+  const reason = parseReason(rawReason);
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+    const candidate = await tx.candidateProfile.findUnique({ where: { user_id: id }, select: { user: { select: { id: true, role: true, name: true, email: true, suspended_at: true, suspended_reason: true } } } });
+    const u = candidate?.user;
+    if (!u) throw NOT_FOUND("Candidate account");
+    if (u.suspended_reason === "Account deleted") throw CONFLICT("This account was deleted and can't be changed.");
+    const { count } = await tx.user.updateMany({
+      where: { id, suspended_at: suspended ? null : { not: null }, ...(suspended ? {} : { OR: [{ suspended_reason: null }, { suspended_reason: { not: "Account deleted" } }] }) },
+      data: suspended ? { suspended_at: new Date(), suspended_reason: reason, token_version: { increment: 1 } } : { suspended_at: null, suspended_reason: null },
+    });
+    if (count !== 1) throw CONFLICT(suspended ? "This account is already suspended." : "This account isn't suspended.");
+    await audit.record({ actor: auditActor(actor), action: suspended ? "recruitment.candidate_account_suspended" : "recruitment.candidate_account_reinstated", target: { type: "User", id }, reason, details: auditDetails(actor, { role: u.role, email: u.email, sessions_ended: suspended }), req }, tx);
+  });
+  return { message: suspended ? "Candidate account suspended. They can no longer sign in." : "Candidate account reinstated. They can sign in again." };
+}
+
+export const suspendCandidateAccount = (actor, id, reason, req) => setCandidateAccountSuspension(actor, id, reason, req, true);
+export const reinstateCandidateAccount = (actor, id, reason, req) => setCandidateAccountSuspension(actor, id, reason, req, false);
 
 export async function application(actor, rawId, req = null, { auditSensitive = true } = {}) {
   view(actor);

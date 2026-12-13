@@ -18,8 +18,11 @@ router.post("/admins/:id/suspend", ...ownerChangeAs("admins.access"), handle((re
 router.post("/admins/:id/restore", ...ownerChangeAs("admins.access"), handle((req) => admins.restore(req.actor, req.params.id, body(req).reason, req)));
 router.post("/admins/:id/revoke", ...ownerChangeAs("always.admins.revoke"), handle((req) => admins.revoke(req.actor, req.params.id, body(req).reason, req)));
 router.post("/admins/:id/sessions/end", ...ownerChangeAs("admins.access"), handle((req) => admins.endSessions(req.actor, req.params.id, body(req).reason, req)));
+router.post("/admins/:id/security/action-2fa/require", ...ownerChangeAs("always.admins.enforce_action_2fa"), handle((req) => admins.requireActionTwoFactor(req.actor, req.params.id, body(req).reason, req)));
 router.post("/admins/:id/2fa/reset", ...ownerChangeAs("always.admins.reset_2fa"), handle((req) => admins.resetTwoFactor(req.actor, req.params.id, body(req).reason, req)));
 router.post("/admins/:id/email/confirm", ...ownerChangeAs("admins.appoint"), handle((req) => admins.confirmEmail(req.actor, req.params.id, body(req).reason, req)));
+router.post("/admins/:id/signin-email/approve", ...ownerChangeAs("admins.appoint"), handle((req) => admins.approveSigninEmail(req.actor, req.params.id, body(req).reason, req)));
+router.post("/admins/:id/signin-email/reject", ...ownerChangeAs("admins.appoint"), handle((req) => admins.rejectSigninEmail(req.actor, req.params.id, body(req).reason, req)));
 router.post("/admins/:id/password-reset", ...ownerChangeAs("admins.access"), handle((req) => admins.passwordReset(req.actor, req.params.id, body(req).reason, req)));
 router.post("/admins/:id/activate", ...ownerChangeAs("admins.appoint"), handle((req) => admins.activate(req.actor, req.params.id, body(req), req)));
 router.post("/admins/:id/invitation/resend", ...ownerChangeAs("admins.appoint"), handle((req) => admins.resendInvitation(req.actor, req.params.id, body(req).reason, req)));

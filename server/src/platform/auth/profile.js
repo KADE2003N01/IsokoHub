@@ -1,8 +1,7 @@
 // "My profile" for platform accounts (the Owner and administrators): their OWN account only.
 // Reuses the marketplace account rules (services/authService.js) for validation, so names,
 // phones, addresses, photos and passwords follow one set of rules across IsokoHub.
-// Not here on purpose: the sign-in email (platform accounts change it through the owner),
-// role, responsibilities and two-factor (Security page / existing flows).
+// Role, responsibilities and two-factor remain on their existing protected flows.
 import prisma from "../../utils/prisma.js";
 import { AppError } from "../../utils/errors.js";
 import * as account from "../../services/authService.js";
@@ -14,7 +13,7 @@ const PROFILE_FIELDS = ["name", "phone", "address"];
 export async function myProfile(platform) {
   const u = await prisma.user.findUnique({
     where: { id: platform.id },
-    select: { id: true, user_ref: true, name: true, email: true, phone: true, address: true, avatar_url: true, role: true, created_at: true, password_hash: true, totp_enabled_at: true },
+    select: { id: true, user_ref: true, name: true, email: true, phone: true, address: true, avatar_url: true, role: true, created_at: true, password_hash: true, totp_enabled_at: true, action_2fa_required: true, platform_admin: { select: { signin_email: true, pending_signin_email: true, pending_signin_email_verified_at: true } } },
   });
   if (!u) throw new AppError("Account not found.", 404, "NOT_FOUND");
   const [recoveryCodesLeft, securityKeys] = await Promise.all([
@@ -26,6 +25,9 @@ export async function myProfile(platform) {
       userRef: u.user_ref,
       name: u.name,
       email: u.email,
+      signInEmail: u.platform_admin?.signin_email ?? u.email,
+      pendingEmail: u.platform_admin?.pending_signin_email ?? null,
+      pendingEmailVerifiedAt: u.platform_admin?.pending_signin_email_verified_at ?? null,
       phone: u.phone,
       address: u.address,
       avatarUrl: u.avatar_url,
@@ -33,8 +35,37 @@ export async function myProfile(platform) {
       memberSince: u.created_at,
       hasPassword: !!u.password_hash,
     },
-    security: { twoFactorEnabledAt: u.totp_enabled_at, recoveryCodesLeft, securityKeys, verifiedAt: new Date(platform.mfaAt * 1000).toISOString() },
+    security: { twoFactorEnabledAt: u.totp_enabled_at, actionTwoFactorRequired: u.action_2fa_required, recoveryCodesLeft, securityKeys, verifiedAt: new Date(platform.mfaAt * 1000).toISOString() },
   };
+}
+
+export async function setActionTwoFactorRequired(platform, input = {}, req = null) {
+  if (typeof input.required !== "boolean") throw new AppError("Choose whether sensitive actions require a fresh two-factor code.", 400, "VALIDATION");
+  const result = await prisma.$transaction(async (tx) => {
+    const before = await tx.user.findUnique({ where: { id: platform.id }, select: { action_2fa_required: true } });
+    if (!before) throw new AppError("Account not found.", 404, "NOT_FOUND");
+    if (before.action_2fa_required !== input.required) {
+      await tx.user.update({ where: { id: platform.id }, data: { action_2fa_required: input.required } });
+      await audit.record({ actor: audit.actorOf(platform), action: "platform.action_2fa_requirement.changed", target: { type: "User", id: platform.id }, details: { required: input.required, login_two_factor_unchanged: true }, req }, tx);
+    }
+    return input.required;
+  });
+  return { actionTwoFactorRequired: result, message: result ? "Sensitive actions will ask for a fresh two-factor code again." : "Sensitive actions will no longer ask for repeated two-factor codes. Two-factor remains required at sign-in." };
+}
+
+export async function requestMySignInEmail(platform, input = {}, req = null) {
+  return account.requestPlatformAdminEmailChange(platform.id, {
+    new_email: input.newEmail,
+    current_password: input.currentPassword,
+  }, req);
+}
+
+export async function confirmMySignInEmail(platform, input = {}, req = null) {
+  return account.confirmPlatformAdminEmailChange(platform.id, input, req);
+}
+
+export async function cancelMySignInEmail(platform) {
+  return account.cancelPlatformAdminEmailChange(platform.id);
 }
 
 /** Name, phone and address. Audited with the names of the fields that changed (not their values). */

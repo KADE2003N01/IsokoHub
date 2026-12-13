@@ -83,6 +83,7 @@ export function requireOwner(req, res, next) {
 
 export function requireStepUp(minutes = 10) {
   return (req, res, next) => {
+    if (req.platform?.user?.action_2fa_required === false) return next();
     const at = req.platform?.mfaAt || 0;
     if (Date.now() / 1000 - at <= minutes * 60) return next();
     next(new AppError("Enter a fresh two-factor code to continue.", 403, "STEP_UP_REQUIRED"));

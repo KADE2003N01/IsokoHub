@@ -17,6 +17,7 @@ import supportRoutes from "./support.js";
 import recruitmentRoutes from "./recruitment.js";
 import collectionRoutes from "./collections.js";
 import websiteRoutes from "./website.js";
+import notificationRoutes from "./notifications.js";
 
 const router = Router();
 router.use((req, res, next) => {
@@ -34,5 +35,6 @@ router.use(supportRoutes);
 router.use(recruitmentRoutes);
 router.use(collectionRoutes);
 router.use(websiteRoutes);
+router.use(notificationRoutes);
 
 export default router;

@@ -59,6 +59,7 @@ const SELECT = {
   role: true,
   suspended_at: true,
   totp_enabled_at: true,
+  action_2fa_required: true,
   created_at: true,
   email_verified_at: true,
   platform_admin: {
@@ -76,6 +77,11 @@ const SELECT = {
       appointed_by: { select: { id: true, name: true } },
       activated_by: { select: { id: true, name: true } },
       linked_user: { select: { id: true, name: true, email: true, role: true } },
+      signin_email: true,
+      pending_signin_email: true,
+      pending_signin_email_verified_at: true,
+      signin_email_approved_at: true,
+      signin_email_approved_by_id: true,
       responsibilities: { orderBy: { responsibility_key: "asc" }, select: { responsibility_key: true, assigned_at: true, responsibility: { select: { name: true, permissions: true } } } },
     },
   },
@@ -161,7 +167,11 @@ async function view(u, invitation = undefined, facts = undefined) {
     userRef: u.user_ref,
     name: u.name,
     email: u.email,
-    signInWith: u.email ? "email" : "accountId",
+    signinEmail: a.signin_email ?? u.email,
+    pendingSigninEmail: a.pending_signin_email,
+    pendingSigninEmailVerifiedAt: a.pending_signin_email_verified_at,
+    signinEmailApprovedAt: a.signin_email_approved_at,
+    signInWith: a.signin_email || u.email ? "email" : "accountId",
     workEmail: u.staff_records?.[0]?.work_email ?? null,
     status: a.status,
     accountSuspended: !!u.suspended_at,
@@ -191,6 +201,7 @@ async function view(u, invitation = undefined, facts = undefined) {
     security: {
       twoFactorEnabled: !!u.totp_enabled_at,
       twoFactorEnabledAt: u.totp_enabled_at,
+      actionTwoFactorRequired: u.action_2fa_required,
       recoveryCodesLeft: u._count.recovery_codes,
       securityKeys: u._count.webauthn_credentials,
       enrollmentPinPending: f.pinPending,
@@ -240,6 +251,62 @@ export async function get(actor, rawId) {
   return { admin: await view(u) };
 }
 
+/** Owner approval is required after the administrator has verified the mailbox. */
+export async function approveSigninEmail(actor, rawId, rawReason, req) {
+  ownerOnly(actor, "grant");
+  const id = parseId(rawId);
+  const reason = parseReason(rawReason);
+  let approvedEmail;
+  try {
+    await prisma.$transaction(async (tx) => {
+    const [target] = await tx.$queryRaw`SELECT "pending_signin_email" AS email, "pending_signin_email_verified_at" AS verified_at, status::text AS status FROM "PlatformAdmin" WHERE user_id = ${id} FOR UPDATE`;
+    if (!target) throw NOT_FOUND();
+    if (target.status !== "ACTIVE") throw CONFLICT("Only an active administrator can have an Admin Portal email approved.");
+    if (!target.email || !target.verified_at) throw CONFLICT("The administrator must first verify the requested email address.");
+    approvedEmail = target.email;
+    await tx.platformAdmin.update({
+      where: { user_id: id },
+      data: { signin_email: target.email, pending_signin_email: null, pending_signin_email_verified_at: null, signin_email_approved_at: new Date(), signin_email_approved_by_id: auditActor(actor).id },
+    });
+    await tx.user.update({ where: { id }, data: { token_version: { increment: 1 } } });
+    await audit.record({ actor: auditActor(actor), action: "platform.admin.signin_email.approved", target: { type: "User", id }, reason, details: auditDetails(actor, { email: target.email }), req }, tx);
+    });
+  } catch (error) {
+    if (error?.code === "P2002") throw CONFLICT("That email is already assigned to another administrator's Admin Portal sign-in.");
+    throw error;
+  }
+  await email.sendNotice({ id, email: approvedEmail, name: (await prisma.user.findUnique({ where: { id }, select: { name: true } }))?.name }, {
+    kind: "admin-signin-email-approved",
+    subject: "Your Admin Portal sign-in email was approved",
+    heading: "Admin Portal email approved",
+    lines: [`${approvedEmail} is now approved for Admin Portal sign-in. You can use it or your Account ID with your password and authenticator code.`],
+  }).catch(() => {});
+  return { message: "Verified Admin Portal sign-in email approved. The administrator can now sign in with it and their Account ID.", ...(await get(actor, id)) };
+}
+
+/** Owner rejection clears only the pending Admin Portal alias. */
+export async function rejectSigninEmail(actor, rawId, rawReason, req) {
+  ownerOnly(actor, "grant");
+  const id = parseId(rawId);
+  const reason = parseReason(rawReason);
+  let rejectedEmail;
+  await prisma.$transaction(async (tx) => {
+    const [target] = await tx.$queryRaw`SELECT "pending_signin_email" AS email FROM "PlatformAdmin" WHERE user_id = ${id} FOR UPDATE`;
+    if (!target?.email) throw CONFLICT("This administrator has no pending Admin Portal email request.");
+    rejectedEmail = target.email;
+    await tx.platformAdmin.update({ where: { user_id: id }, data: { pending_signin_email: null, pending_signin_email_verified_at: null } });
+    await tx.user.update({ where: { id }, data: { token_version: { increment: 1 } } });
+    await audit.record({ actor: auditActor(actor), action: "platform.admin.signin_email.rejected", target: { type: "User", id }, reason, details: auditDetails(actor, { email: target.email }), req }, tx);
+  });
+  await email.sendNotice({ id, email: rejectedEmail, name: (await prisma.user.findUnique({ where: { id }, select: { name: true } }))?.name }, {
+    kind: "admin-signin-email-rejected",
+    subject: "Your Admin Portal sign-in email request was rejected",
+    heading: "Admin Portal email request update",
+    lines: ["The Platform Owner did not approve this address for Admin Portal sign-in. Your Account ID continues to work. Contact the Platform Owner if you need more information."],
+  }).catch(() => {});
+  return { message: "Pending Admin Portal sign-in email rejected. The administrator can continue using their Account ID.", ...(await get(actor, id)) };
+}
+
 export async function auditHistory(actor, rawId, query = {}) {
   ownerOnly(actor, "read");
   const id = parseId(rawId);
@@ -257,7 +324,7 @@ export async function responsibilities(actor) {
 async function lockTarget(tx, actor, id) {
   if (actor.kind === "platform" && id === actor.id) throw NOT_FOUND();
   const [row] = await tx.$queryRaw`
-    SELECT u.id, u.email, u.name, u.role, a.status::text AS status, u.totp_enabled_at, a.invitation_accepted_at, a.recovery_codes_acknowledged_at, a.application_id
+    SELECT u.id, u.email, u.name, u.role, a.status::text AS status, u.totp_enabled_at, u.action_2fa_required, a.invitation_accepted_at, a.recovery_codes_acknowledged_at, a.application_id
     FROM "User" u JOIN "PlatformAdmin" a ON a.user_id = u.id
     WHERE u.id = ${id} FOR UPDATE OF u, a`;
   if (!row || row.role !== "PLATFORM_ADMIN") throw NOT_FOUND();
@@ -318,7 +385,55 @@ export async function endSessions(actor, rawId, rawReason, req) {
     await tx.user.update({ where: { id }, data: { token_version: { increment: 1 } } });
     await audit.record({ actor: auditActor(actor), action: "platform.admin.sessions_ended", target: { type: "User", id }, reason, details: auditDetails(actor, { email: t.email, status: t.status }), req }, tx);
   });
-  return { message: "Every Admin Portal session of this administrator has ended." };
+  const notification = await sendAdminSecurityNotice(id, "sessions-ended", reason);
+  return { message: "Every Admin Portal session of this administrator has ended.", notification };
+}
+
+/** Sends a security alert outside the portal so it still reaches an admin after sessions end. */
+async function sendAdminSecurityNotice(id, kind, reason) {
+  try {
+    const account = await prisma.platformAdmin.findUnique({ where: { user_id: id }, select: { signin_email: true, user: { select: { email: true, name: true } }, linked_user: { select: { email: true } } } });
+    const to = deliveryEmailFor(account?.signin_email || account?.user?.email, account?.linked_user?.email);
+    if (!to) return { via: null };
+    const forced2fa = kind === "action-2fa-required";
+    const delivery = await email.sendNotice({ id, email: to, name: account?.user?.name || "" }, {
+      kind: `platform-admin-security-${kind}`,
+      subject: forced2fa ? "IsokoHub security setting changed" : "IsokoHub Admin Portal sessions ended",
+      heading: forced2fa ? "Sensitive-action two-factor is required" : "Admin Portal sessions ended",
+      lines: [
+        forced2fa
+          ? "The Platform Owner has required two-factor confirmation for your sensitive Admin Portal actions. Two-factor sign-in remains required."
+          : "The Platform Owner ended your Admin Portal sessions. Sign in again with your account ID or approved email, password and authenticator code.",
+        `Reason recorded: ${reason}`,
+        "If you did not expect this security change, contact the Platform Owner using a trusted channel.",
+      ],
+      link: email.appUrl("/admin/login"),
+      linkLabel: "Open the Admin Portal",
+    });
+    return { via: delivery?.via ?? null };
+  } catch (error) {
+    console.error(`[platform-admin-security] ${kind} notification failed for account ${id} (${error?.name || "Error"}).`);
+    return { via: null };
+  }
+}
+
+/** Owner can force the sensitive-action 2FA preference on, but cannot weaken it for an admin. */
+export async function requireActionTwoFactor(actor, rawId, rawReason, req) {
+  ownerOnly(actor, "grant");
+  const id = parseId(rawId);
+  const reason = parseReason(rawReason);
+  let changed = false;
+  await prisma.$transaction(async (tx) => {
+    const t = await lockTarget(tx, actor, id);
+    if (!["ACTIVE", "SUSPENDED"].includes(t.status)) throw CONFLICT("Only an active or suspended administrator can have this setting changed.");
+    if (!t.action_2fa_required) {
+      await tx.user.update({ where: { id }, data: { action_2fa_required: true } });
+      changed = true;
+      await audit.record({ actor: auditActor(actor), action: "platform.admin.action_2fa_required", target: { type: "User", id }, reason, details: auditDetails(actor, { email: t.email, before: { action_2fa_required: false }, after: { action_2fa_required: true }, sessions_ended: false }), req }, tx);
+    }
+  });
+  const notification = changed ? await sendAdminSecurityNotice(id, "action-2fa-required", reason) : { via: null };
+  return { message: changed ? "Two-factor prompts are required again for this administrator's sensitive actions." : "This administrator already has sensitive-action two-factor prompts enabled.", changed, notification };
 }
 
 /**
