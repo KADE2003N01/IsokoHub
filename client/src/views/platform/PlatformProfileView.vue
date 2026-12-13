@@ -1,9 +1,7 @@
 <script setup>
 // /owner/profile and /admin/profile: the signed-in platform account's OWN profile.
-// Photo, name, phone and address; password (current password + fresh two-factor, then every
-// session ends); a security summary with recovery codes; and, for the Owner, shortcuts to the
-// pages where the platform itself is configured. The sign-in email is read-only here: platform
-// accounts don't change it themselves.
+// Photo, name, phone and address; administrators can request an owner-approved sign-in email
+// while retaining their Account ID; password, two-factor security, and owner shortcuts.
 import { ref, computed, onMounted } from "vue";
 import { useRouter } from "vue-router";
 import { Camera, ShieldCheck, KeyRound, Fingerprint, Settings, Users, ScrollText, BriefcaseBusiness, LogOut, ChevronRight } from "lucide-vue-next";
@@ -126,6 +124,61 @@ async function changePassword() {
   }
 }
 
+// Active administrators can request an owner-approved email login. Their Account ID stays valid.
+const emailForm = ref({ newEmail: "", currentPassword: "", code: "" });
+const emailBusy = ref(false);
+const emailError = ref("");
+async function requestSignInEmail() {
+  emailError.value = "";
+  if (!emailForm.value.newEmail.trim()) return (emailError.value = "Enter the email address you want to add.");
+  if (!emailForm.value.currentPassword) return (emailError.value = "Enter your current password.");
+  emailBusy.value = true;
+  try {
+    const { data: result } = await withStepUp(() => platformApi.post("/me/email", {
+      newEmail: emailForm.value.newEmail.trim(),
+      currentPassword: emailForm.value.currentPassword,
+    }));
+    data.value.profile.pendingEmail = result.pending_email;
+    emailForm.value.code = "";
+    toast.success(result.message || "Verification code sent.");
+  } catch (e) {
+    if (!e?.cancelled) emailError.value = platformError(e);
+  } finally {
+    emailBusy.value = false;
+    emailForm.value.currentPassword = "";
+  }
+}
+async function confirmSignInEmail() {
+  emailError.value = "";
+  if (!/^\d{6}$/.test(emailForm.value.code.replace(/\s/g, ""))) return (emailError.value = "Enter the 6-digit code sent to the new email.");
+  emailBusy.value = true;
+  try {
+    const { data: result } = await platformApi.post("/me/email/confirm", { code: emailForm.value.code });
+    data.value.profile.pendingEmailVerifiedAt = new Date().toISOString();
+    toast.success(result.message || "Email verified; awaiting Platform Owner approval.");
+  } catch (e) {
+    emailError.value = platformError(e);
+  } finally {
+    emailBusy.value = false;
+    emailForm.value.code = "";
+  }
+}
+async function cancelSignInEmail() {
+  emailError.value = "";
+  emailBusy.value = true;
+  try {
+    await platformApi.delete("/me/email");
+    data.value.profile.pendingEmail = null;
+    data.value.profile.pendingEmailVerifiedAt = null;
+    emailForm.value = { newEmail: "", currentPassword: "", code: "" };
+    toast.success("Pending email change cancelled.");
+  } catch (e) {
+    emailError.value = platformError(e);
+  } finally {
+    emailBusy.value = false;
+  }
+}
+
 // ── Sessions ──
 async function signOutEverywhere() {
   if (!(await confirmDialog({ title: "Sign out everywhere?", body: "Every Admin Portal session of your account ends, including this one. You'll sign in again with your password and two-factor.", confirmLabel: "Sign out everywhere", danger: true }))) return;
@@ -184,8 +237,8 @@ const ownerTools = [
             <div><label class="label" for="pf-address">Address or area (optional)</label><input id="pf-address" v-model="form.address" class="field" maxlength="200" autocomplete="street-address" /></div>
             <div>
               <p class="label">Sign-in email</p>
-              <p class="rounded-lg bg-paper-2 px-3 py-2 text-sm">{{ p.email }}</p>
-              <p class="hint">Platform accounts can't change their sign-in email here, to protect Admin Portal access.</p>
+              <p class="rounded-lg bg-paper-2 px-3 py-2 text-sm">{{ p.signInEmail || "Not set" }}</p>
+              <p class="hint">{{ p.role === "PLATFORM_ADMIN" ? "Your Account ID remains a sign-in option even after you add an email." : "Used for your Platform Owner sign-in." }}</p>
             </div>
           </div>
           <p v-if="formError" class="mt-3 rounded-md bg-danger-soft px-3 py-2 text-sm text-danger" role="alert">{{ formError }}</p>
@@ -205,6 +258,26 @@ const ownerTools = [
           <button class="btn btn-primary mt-4" :disabled="pwBusy">{{ pwBusy ? "Changing…" : "Change password" }}</button>
         </form>
       </div>
+
+      <section v-if="p.role === 'PLATFORM_ADMIN'" class="mt-6 rounded-xl border border-line bg-card p-5" aria-labelledby="admin-email-h">
+        <h2 id="admin-email-h" class="font-semibold">Admin Portal sign-in email</h2>
+        <p class="mt-1 text-sm text-ink-2">Request an Admin Portal email sign-in. You may use the same address as your customer, vendor or candidate account; it stays attached to that account too. After you verify it, the Platform Owner must approve it before it works for sign-in. Your Account ID remains available throughout.</p>
+        <p class="mt-3 text-sm"><span class="font-medium">Current Admin Portal email:</span> {{ p.signInEmail || "None" }}</p>
+        <p v-if="p.pendingEmail" class="mt-2 rounded-lg bg-paper-2 px-3 py-2 text-sm"><span v-if="p.pendingEmailVerifiedAt">You verified <strong>{{ p.pendingEmail }}</strong>. It is waiting for Platform Owner approval.</span><span v-else>A verification code was sent to <strong>{{ p.pendingEmail }}</strong>.</span></p>
+        <button v-if="p.pendingEmail && p.pendingEmailVerifiedAt" type="button" class="btn btn-outline mt-3" :disabled="emailBusy" @click="cancelSignInEmail">Cancel request</button>
+        <form v-if="!p.pendingEmail" class="mt-4 grid max-w-xl gap-3 sm:grid-cols-2" @submit.prevent="requestSignInEmail">
+          <div><label class="label" for="admin-signin-email">{{ p.signInEmail ? "New sign-in email" : "Email address" }}</label><input id="admin-signin-email" v-model="emailForm.newEmail" class="field" type="email" autocomplete="email" maxlength="254" required /></div>
+          <div><label class="label" for="admin-email-password">Current password</label><input id="admin-email-password" v-model="emailForm.currentPassword" class="field" type="password" autocomplete="current-password" required /></div>
+          <p v-if="emailError" class="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger sm:col-span-2" role="alert">{{ emailError }}</p>
+          <button class="btn bg-[#159B83] text-white hover:bg-[#12866f] disabled:opacity-50 sm:col-span-2 sm:w-fit" :disabled="emailBusy">{{ emailBusy ? "Sending code…" : p.signInEmail ? "Request email change" : "Request email" }}</button>
+        </form>
+        <form v-else-if="!p.pendingEmailVerifiedAt" class="mt-4 grid max-w-xl gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-end" @submit.prevent="confirmSignInEmail">
+          <div><label class="label" for="admin-email-code">6-digit verification code</label><input id="admin-email-code" v-model="emailForm.code" class="field font-mono" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required /></div>
+          <button class="btn bg-[#159B83] text-white hover:bg-[#12866f] disabled:opacity-50" :disabled="emailBusy">{{ emailBusy ? "Confirming…" : "Verify email" }}</button>
+          <button type="button" class="btn btn-outline" :disabled="emailBusy" @click="cancelSignInEmail">Cancel</button>
+          <p v-if="emailError" class="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger sm:col-span-3" role="alert">{{ emailError }}</p>
+        </form>
+      </section>
 
       <!-- Sign-in security -->
       <section class="mt-6 rounded-xl border border-line bg-card p-5" aria-labelledby="sec-h">

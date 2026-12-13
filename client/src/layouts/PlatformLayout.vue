@@ -3,7 +3,7 @@
 // Separate from the marketplace (ShopLayout) and the business workspace (VendorLayout):
 // no shopping or vendor navigation appears here. The menu comes from the server's /me
 // (role + permissions); it is display only, the server enforces every request.
-import { ref, computed, watch } from "vue";
+import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   LayoutDashboard, Users, Store, ShieldCheck, ShoppingBag, ReceiptText, LifeBuoy, BarChart3, Settings, ScrollText, BriefcaseBusiness,
@@ -16,6 +16,8 @@ import UnlockBadge from "../components/platform/UnlockBadge.vue";
 import { usePlatformStore } from "../stores/platform.js";
 import { menuSections } from "../lib/platformNav.js";
 import { assetUrl } from "../lib/urls.js";
+import platformApi from "../lib/platformApi.js";
+import { when } from "../lib/format.js";
 
 const platform = usePlatformStore();
 const route = useRoute();
@@ -32,14 +34,46 @@ const initials = computed(() => (platform.me?.user?.name || "?").split(/\s+/).ma
 const drawer = ref(false);
 const bell = ref(false);
 const menu = ref(false);
+const attentionItems = ref([]);
+const attentionError = ref("");
+const attentionLoading = ref(false);
+let attentionTimer;
 watch(() => route.fullPath, () => {
   drawer.value = false;
   bell.value = false;
   menu.value = false;
+  loadAttention();
 });
 
 const linkTo = (s) => (s.path ? `${base.value}/${s.path}` : base.value);
 const isActive = (s) => (s.path ? [s.path, ...(s.alsoActive || [])].some((p) => route.path.startsWith(`${base.value}/${p}`)) : route.path === base.value);
+
+async function loadAttention() {
+  if (attentionLoading.value) return;
+  attentionLoading.value = true;
+  attentionError.value = "";
+  try {
+    attentionItems.value = (await platformApi.get("/notifications")).data.items || [];
+  } catch {
+    attentionError.value = "Couldn't load items needing attention.";
+  } finally {
+    attentionLoading.value = false;
+  }
+}
+function toggleBell() {
+  bell.value = !bell.value;
+  menu.value = false;
+  if (bell.value) loadAttention();
+}
+function openAttention(item) {
+  bell.value = false;
+  router.push(`${base.value}${item.to}`);
+}
+onMounted(() => {
+  loadAttention();
+  attentionTimer = setInterval(loadAttention, 30_000);
+});
+onBeforeUnmount(() => clearInterval(attentionTimer));
 
 const signingOut = ref(false);
 async function signOut() {
@@ -102,14 +136,25 @@ async function signOut() {
         <!-- Kinds of sensitive action unlocked by a two-factor check, with "Lock now" -->
         <UnlockBadge />
 
-        <!-- Notifications: none exist yet, said plainly -->
         <div class="relative">
-          <button class="rounded-md p-2 text-ink-2 hover:bg-paper-2" :aria-expanded="bell" aria-label="Notifications" @click="bell = !bell; menu = false">
+          <button class="relative rounded-md p-2 text-ink-2 hover:bg-paper-2" :aria-expanded="bell" :aria-label="attentionItems.length ? `Needs attention, ${attentionItems.length} items` : 'Needs attention'" @click="toggleBell">
             <Bell class="h-5 w-5" />
+            <span v-if="attentionItems.length" class="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-bold text-white">{{ attentionItems.length > 99 ? "99+" : attentionItems.length }}</span>
           </button>
-          <div v-if="bell" class="absolute right-0 mt-2 w-72 rounded-lg border border-line bg-card p-4 text-sm shadow-lg" role="status">
-            <p class="font-semibold">Notifications</p>
-            <p class="mt-1 text-ink-2">No notifications yet. Alerts for platform events will appear here once they're built.</p>
+          <div v-if="bell" class="absolute right-0 z-30 mt-2 max-h-[70vh] w-[min(24rem,calc(100vw-2rem))] overflow-y-auto rounded-lg border border-line bg-card p-3 text-sm shadow-lg" role="region" aria-label="Items needing attention">
+            <div class="flex items-center justify-between gap-3 px-2 py-1"><p class="font-semibold">Needs attention</p><button class="act" :disabled="attentionLoading" @click="loadAttention">Refresh</button></div>
+            <p v-if="attentionError" class="m-2 rounded-md bg-danger-soft p-2 text-danger" role="alert">{{ attentionError }} <button class="font-semibold underline" @click="loadAttention">Retry</button></p>
+            <p v-else-if="attentionLoading && !attentionItems.length" class="p-3 text-ink-2">Loading…</p>
+            <p v-else-if="!attentionItems.length" class="p-3 text-ink-2">Nothing needs attention right now.</p>
+            <ul v-else class="mt-2 divide-y divide-line">
+              <li v-for="item in attentionItems" :key="item.id">
+                <button class="w-full rounded-md px-2 py-3 text-left hover:bg-paper-2" @click="openAttention(item)">
+                  <span class="block font-medium">{{ item.title }}</span>
+                  <span class="mt-0.5 block text-xs text-ink-2">{{ item.detail }}</span>
+                  <span class="mt-1 block text-[11px] text-muted">{{ when(item.at) }} · {{ item.kind === "VENDOR_REVIEW" ? "Vendor review" : item.kind === "CANDIDATE_REVIEW" ? "Candidate review" : "Support case" }}</span>
+                </button>
+              </li>
+            </ul>
           </div>
         </div>
 

@@ -173,8 +173,11 @@ async function act(kind, extra = {}) {
       path: "revoke",
     },
     sessions: { title: `End ${a.name}'s sessions`, body: "Every Admin Portal session of this administrator ends.", confirmLabel: "End sessions", path: "sessions/end" },
+    require2fa: { title: `Require sensitive-action two-factor for ${a.name}`, body: "Turns their sensitive-action two-factor prompts back on. Sign-in two-factor remains required either way. This does not end their sessions; use End sessions separately if you suspect account compromise.", confirmLabel: "Require two-factor", danger: true, path: "security/action-2fa/require" },
     reset2fa: { title: `Reset ${a.name}'s two-factor`, body: "Removes their authenticator, recovery codes and security keys, ends their sessions and gives you a one-time enrolment PIN (30 minutes) to pass to them over a trusted channel.", confirmLabel: "Reset two-factor", danger: true, path: "2fa/reset" },
     confirmEmail: { title: `Confirm ${a.name}'s email`, body: `Marks ${a.email || `Account ID ${a.userRef}`} as confirmed without a confirmation email. Do this only if you have checked that this address belongs to them. It is recorded in the audit log with your reason.`, confirmLabel: "Confirm email", path: "email/confirm" },
+    approveSigninEmail: { title: `Approve ${a.name}'s Admin Portal email`, body: `Approving ${a.pendingSigninEmail} allows it to be used for Admin Portal sign-in with this administrator's password and authenticator code. The administrator has verified control of the mailbox.`, confirmLabel: "Approve email", path: "signin-email/approve" },
+    rejectSigninEmail: { title: `Reject ${a.name}'s Admin Portal email`, body: `Reject ${a.pendingSigninEmail}. It will not be usable for Admin Portal sign-in; their Account ID continues to work.`, confirmLabel: "Reject email", danger: true, path: "signin-email/reject" },
     password: { title: `Send ${a.name} a password reset`, body: "A reset code goes to their platform email. Two-factor stays required.", confirmLabel: "Send reset email", path: "password-reset" },
     addResp: { title: "Add a responsibility", confirmLabel: "Add", path: "responsibilities", fields: [{ key: "key", label: "Responsibility", type: "select", options: respOptions.value.filter((o) => !a.responsibilities.some((r) => r.key === o.value)), required: true }] },
   };
@@ -184,6 +187,10 @@ async function act(kind, extra = {}) {
   if (res.enrollmentPin) pin.value = res.enrollmentPin;
   if (kind === "resend") showInvitationDelivery(res.invitation, `Invitation for ${a.email || `Account ID ${a.userRef}`}`);
   else toast.success(res.message || "Done.");
+  if (["sessions", "require2fa"].includes(kind) && res.notification) {
+    if (res.notification.via) toast.info(`Security notice delivery: ${res.notification.via}.`);
+    else toast.warning("The security change is complete, but its email notice could not be sent.");
+  }
   await Promise.all([show(a.id), load()]);
 }
 async function removeAdmin(a) {
@@ -233,7 +240,7 @@ async function removeResp(r) {
               <td class="px-4 py-3"><p class="min-w-[9rem] font-medium">{{ a.name }}</p></td>
               <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ a.employment?.title || "—" }}</td>
               <td class="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold">{{ a.userRef }}</td>
-              <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ a.email || (a.workEmail ? `${a.workEmail} (work email; signs in with Account ID)` : "— (signs in with Account ID)") }}</td>
+              <td class="px-4 py-3 text-ink-2"><span>{{ a.signinEmail || (a.workEmail ? `${a.workEmail} (work email; signs in with Account ID)` : "— (signs in with Account ID)") }}</span><span v-if="a.pendingSigninEmail" class="mt-1 block text-xs text-[#c27716]">{{ a.pendingSigninEmail }} · {{ a.pendingSigninEmailVerifiedAt ? "verified; awaiting approval" : "awaiting verification" }}</span></td>
               <td class="px-4 py-3"><Badge :value="a.accountSuspended ? 'SUSPENDED' : a.status" /></td>
               <td class="whitespace-nowrap px-4 py-3" :class="a.emailVerified === false ? 'font-semibold text-[#c27716]' : 'text-ink-2'">{{ a.emailVerified === false ? "No" : "Yes" }}</td>
               <td class="whitespace-nowrap px-4 py-3" :class="a.onboarding.readyForActivation ? 'font-semibold text-[#c27716]' : 'text-ink-2'">{{ a.status !== "PENDING_ONBOARDING" ? "—" : a.onboarding.readyForActivation ? "Yes" : "No" }}</td>
@@ -281,6 +288,7 @@ async function removeResp(r) {
     <Drawer :open="!!open" :title="open?.name" @close="open = null">
       <template v-if="open">
         <AccountIdentity class="mb-4" :name="open.name" :account-id="open.userRef" :email="open.email" :status="open.accountSuspended ? 'SUSPENDED' : open.status" :joined="open.joinedAt"><Badge v-if="open.emailVerified === false" tone="warn">Email not confirmed</Badge></AccountIdentity>
+        <div v-if="open.pendingSigninEmail" class="mb-4 rounded-lg border border-[#F4A340]/50 bg-[#F4A340]/10 p-3 text-sm"><p class="font-semibold">Admin Portal email request</p><p class="mt-1">{{ open.pendingSigninEmail }} · {{ open.pendingSigninEmailVerifiedAt ? "Mailbox verified; awaiting your approval." : "Waiting for the administrator to verify this mailbox." }}</p><p class="mt-1 text-xs text-muted">The existing marketplace account and its email remain unchanged.</p></div>
         <p v-if="open.emailVerified === false && open.status !== 'REVOKED'" class="mb-4 rounded-lg border border-[#F4A340]/50 bg-[#F4A340]/10 p-3 text-sm">This administrator can't sign in until their email is confirmed. If the address can't receive mail, use <strong>Confirm email</strong> below after checking it belongs to them.</p>
         <Tabs :model-value="tab" :tabs="[{ key: 'profile', label: 'Profile' }, { key: 'permissions', label: 'Permissions', count: open.permissions.length }, { key: 'history', label: 'History' }]" @update:model-value="(v) => (v === 'history' ? loadHistory() : (tab = v))" />
         <template v-if="tab === 'profile'">
@@ -304,7 +312,7 @@ async function removeResp(r) {
               ['Appointment', `${open.appointment.source.replace('_', ' ').toLowerCase()} · ${when(open.appointment.appointedAt)}`], ['Appointed by', open.appointment.appointedBy?.name],
               ['Reason', open.appointment.reason], ['Linked marketplace account', open.appointment.linkedAccount && `${open.appointment.linkedAccount.name} (${open.appointment.linkedAccount.role.toLowerCase()})`],
               ['Employment', open.employment && `${open.employment.title} · ${open.employment.type.toLowerCase()}`], ['Activated', open.onboarding.activatedAt && `${when(open.onboarding.activatedAt)}${open.onboarding.activatedBy ? ` by ${open.onboarding.activatedBy.name}` : ''}`],
-              ['Two-factor', open.security.twoFactorEnabled ? `On since ${when(open.security.twoFactorEnabledAt)}` : 'Off'], ['Recovery codes left', open.security.recoveryCodesLeft],
+              ['Two-factor', open.security.twoFactorEnabled ? `On since ${when(open.security.twoFactorEnabledAt)}` : 'Off'], ['Sensitive-action two-factor prompts', open.security.actionTwoFactorRequired ? 'Required' : 'Disabled by administrator'], ['Recovery codes left', open.security.recoveryCodesLeft],
               ['Security keys', open.security.securityKeys], ['Enrolment PIN pending', open.security.enrollmentPinPending ? 'Yes' : 'No'], ['Codes locked', open.security.codesLocked ? 'Yes (too many wrong codes)' : 'No'],
             ]"
           />
@@ -345,6 +353,7 @@ async function removeResp(r) {
       <template #actions>
         <template v-if="open">
           <button v-if="open.emailVerified === false && open.status !== 'REVOKED'" class="btn btn-sm bg-[#159B83] text-white hover:bg-[#12866f]" @click="act('confirmEmail')">Confirm email</button>
+          <template v-if="open.pendingSigninEmail && open.pendingSigninEmailVerifiedAt && open.status === 'ACTIVE'"><button class="btn btn-sm bg-[#159B83] text-white hover:bg-[#12866f]" @click="act('approveSigninEmail')">Approve sign-in email</button><button class="btn btn-sm btn-danger" @click="act('rejectSigninEmail')">Reject email</button></template>
           <template v-if="open.status === 'PENDING_ONBOARDING'">
             <button class="btn btn-sm bg-[#159B83] text-white hover:bg-[#12866f] disabled:opacity-50" :disabled="!open.onboarding.readyForActivation" @click="act('activate')">Activate</button>
             <button v-if="!open.onboarding.invitationAccepted" class="btn btn-sm btn-outline" @click="act('resend')">Resend invitation</button>
@@ -352,6 +361,7 @@ async function removeResp(r) {
           <button v-if="open.status === 'ACTIVE'" class="btn btn-sm btn-danger" @click="act('suspend')">Suspend</button>
           <button v-if="open.status === 'SUSPENDED'" class="btn btn-sm btn-outline" @click="act('restore')">Restore</button>
           <template v-if="['ACTIVE', 'SUSPENDED'].includes(open.status)">
+            <button v-if="open.security.actionTwoFactorRequired === false" class="btn btn-sm btn-danger" @click="act('require2fa')">Require action 2FA</button>
             <button class="btn btn-sm btn-outline" @click="act('sessions')">End sessions</button>
             <button class="btn btn-sm btn-outline" @click="act('reset2fa')">Reset two-factor</button>
             <button class="btn btn-sm btn-outline" @click="act('password')">Send password reset</button>

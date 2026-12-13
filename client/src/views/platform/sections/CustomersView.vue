@@ -12,6 +12,7 @@ import platformApi from "../../../lib/platformApi.js";
 import { runAction } from "../../../lib/platformActions.js";
 import { useToast } from "../../../composables/useToast.js";
 import { deleteAccount } from "../../../lib/deleteAccount.js";
+import { Search, X } from "lucide-vue-next";
 
 /** `embedded`: shown as a tab inside People (no page header of its own). */
 defineProps({ embedded: { type: Boolean, default: false } });
@@ -50,9 +51,17 @@ async function act(c, kind) {
 <template>
   <div>
     <PageHeader v-if="!embedded" eyebrow="Accounts" title="Customers" description="Customer accounts on the marketplace. Emails and phone numbers are shown only to accounts allowed to see customers." />
+    <div class="mb-4">
+      <label class="relative block w-full max-w-xl">
+        <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
+        <input v-model="q" type="search" class="field h-11 w-full pl-10 pr-10" placeholder="Search customers by name, email, phone or Account ID" aria-label="Search customers" />
+        <button v-if="q" type="button" class="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-muted hover:bg-paper-2 hover:text-ink" aria-label="Clear customer search" @click="q = ''">
+          <X class="h-4 w-4" aria-hidden="true" />
+        </button>
+      </label>
+    </div>
     <DataTable :state="list" title="Customers" empty-text="No customers match.">
       <template #filters>
-        <input v-model="q" type="search" class="field max-w-sm" placeholder="Search name, email, phone or Account ID" aria-label="Search customers" />
         <select v-model="status" class="field w-auto" aria-label="Status filter">
           <option value="">All statuses</option>
           <option value="active">Active</option>

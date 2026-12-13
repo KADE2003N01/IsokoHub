@@ -59,7 +59,7 @@ const maskedEmail = computed(() => {
   return name ? `${name.slice(0, 1)}•••@${domain}` : "";
 });
 
-// Administrators appointed without a sign-in email of their own sign in with their Account ID.
+// An administrator without a verified sign-in email can still use their Account ID.
 const ACCOUNT_ID_RE = /^[1-9][0-9]{7}$/;
 
 const NOTICES = {

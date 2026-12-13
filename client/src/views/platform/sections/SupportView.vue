@@ -3,6 +3,7 @@
 // requester; internal notes never are. support.manage: reply, notes, assign, escalate,
 // resolve, close, reopen.
 import { ref, onMounted, watch, computed } from "vue";
+import { useRoute } from "vue-router";
 import platformApi from "../../../lib/platformApi.js";
 import { runAction, platformError } from "../../../lib/platformActions.js";
 import { usePlatformList } from "../../../composables/usePlatformList.js";
@@ -17,6 +18,7 @@ import Drawer from "../../../components/platform/Drawer.vue";
 import Facts from "../../../components/platform/Facts.vue";
 
 const platform = usePlatformStore();
+const route = useRoute();
 const toast = useToast();
 const canManage = computed(() => platform.can("support.manage"));
 const status = ref("active");
@@ -27,7 +29,11 @@ const list = usePlatformList("/support/cases", () => ({ status: status.value, ca
 let t;
 watch(q, () => (clearTimeout(t), (t = setTimeout(() => list.load(1), 300))));
 watch([status, category, mine], () => list.load(1));
-onMounted(() => list.load(1));
+onMounted(() => {
+  list.load(1);
+  const caseId = Number(route.query.case);
+  if (Number.isSafeInteger(caseId) && caseId > 0) show(caseId);
+});
 
 const open = ref(null);
 const reply = ref("");

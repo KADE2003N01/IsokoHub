@@ -21,10 +21,12 @@ import Drawer from "../../../components/platform/Drawer.vue";
 import Facts from "../../../components/platform/Facts.vue";
 import Tabs from "../../../components/platform/Tabs.vue";
 import { readStoredFile, downloadStoredFile } from "../../../composables/useStoredFile.js";
+import { deleteAccount } from "../../../lib/deleteAccount.js";
 
 const platform = usePlatformStore();
 const toast = useToast();
 const isOwner = computed(() => platform.isOwner);
+const canManageCandidateAccount = computed(() => platform.isOwner || platform.can("candidates.suspend"));
 const canAssist = computed(() => platform.can("recruitment.assist"));
 const view = ref("applications");
 const status = ref("active");
@@ -119,6 +121,7 @@ async function vacancyAction(v, kind) {
     unarchive: { title: `Unarchive “${v.title}”`, body: "It returns to your list with its previous status. A closed vacancy stays closed.", confirmLabel: "Unarchive", path: "unarchive", reason: true },
     announce: { title: `Announce “${v.title}” again`, body: "Use this after a meaningful update. The job notice appears again at the top of the site, including for people who dismissed the earlier one. The vacancy itself doesn't change.", confirmLabel: "Announce", path: "announce", reason: true },
     invite: { title: `Invite a candidate to “${v.title}”`, body: "They get a personal link by email (valid 14 days). Applying gives no access to IsokoHub systems.", confirmLabel: "Send invitation", path: "invitations", fields: [{ key: "email", label: "Candidate's email", type: "email", required: true }] },
+    delete: { title: `Permanently delete “${v.title}” and its applications?`, body: `This permanently deletes the vacancy, every linked application, candidate-uploaded document, interview, offer and application event, plus vacancy documents and invitations. Candidate accounts themselves are not deleted. This cannot be undone.`, confirmLabel: "Delete vacancy and applications", danger: true, path: "delete", reason: true },
   };
   const s = specs[kind];
   const res = await runAction({ reason: false, ...s, request: (vals) => platformApi.post(`/recruitment/vacancies/${v.id}/${s.path}`, vals) });
@@ -126,6 +129,29 @@ async function vacancyAction(v, kind) {
     toast.success(res.message || "Done.");
     loadVacancies();
   }
+}
+
+async function candidateAccountAction(kind, x) {
+  const u = x.candidate.user;
+  const suspended = kind === "suspend";
+  const res = await runAction({
+    title: `${suspended ? "Suspend" : "Reinstate"} ${u.name}'s account`,
+    body: `${suspended ? "They will lose sign-in access and their sessions will end." : "They will be able to sign in again."}${["CUSTOMER", "VENDOR"].includes(u.role) ? ` This is also their ${u.role.toLowerCase()} account, so the change applies across both areas.` : ""}`,
+    danger: suspended,
+    confirmLabel: suspended ? "Suspend account" : "Reinstate account",
+    request: (values) => platformApi.post(`/recruitment/candidates/${u.id}/${suspended ? "suspend" : "reinstate"}`, values),
+  });
+  if (!res) return;
+  toast.success(res.message || "Done.");
+  await apps.load();
+}
+
+async function deleteApplicantAccount(x) {
+  const u = x.candidate.user;
+  const res = await deleteAccount({ id: u.id, name: u.name }, { alsoCustomer: u.role === "CUSTOMER" });
+  if (!res) return;
+  toast.success(res.message || "Deleted.");
+  await apps.load();
 }
 const vacancyState = (v) => {
   if (v.archived_at) return "ARCHIVED";
@@ -467,7 +493,7 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
                 <td class="whitespace-nowrap px-4 py-3 font-mono text-xs">{{ appRef(x.id) }}</td>
                 <td class="px-4 py-3"><Badge :value="x.status" /></td>
                 <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ stamp(x.submitted_at) }}</td>
-                <td class="px-4 py-3"><div class="acts"><button class="act" @click="show(x.id)">Details</button></div></td>
+                <td class="px-4 py-3"><div class="acts"><button class="act" @click="show(x.id)">Details</button><template v-if="canManageCandidateAccount && x.candidate.user.suspended_reason !== 'Account deleted'"><button v-if="!x.candidate.user.suspended_at" class="act act-danger" @click="candidateAccountAction('suspend', x)">Suspend</button><button v-else class="act" @click="candidateAccountAction('reinstate', x)">Reinstate</button></template><button v-if="isOwner && x.candidate.user.suspended_reason !== 'Account deleted'" class="act act-danger" @click="deleteApplicantAccount(x)">Delete</button></div></td>
               </tr>
             </tbody>
           </table>
@@ -484,18 +510,16 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
             </div>
             <p class="mt-1 text-sm text-ink-2">{{ v.summary }}</p>
             <p class="mt-2 text-xs text-muted">{{ v.employment_type.toLowerCase() }} · {{ v.visibility === "PUBLIC" ? "public" : "invite only" }} · {{ v._count.applications }} applications · {{ v._count.attachments || 0 }} documents<template v-if="v.applications_open_at && vacancyState(v) === 'UPCOMING'"> · opens {{ stamp(v.applications_open_at) }}</template><template v-if="v.deadline"> · closes {{ stamp(v.deadline) }}</template><template v-if="v.announced_at"> · announced {{ stamp(v.announced_at) }}</template></p>
-            <div v-if="isOwner && v.archived_at" class="mt-3 flex flex-wrap gap-2">
-              <button class="btn btn-sm btn-outline" @click="vacancyAction(v, 'unarchive')">Unarchive</button>
-              <button class="btn btn-sm btn-ghost" @click="openDocs(v)">Documents</button>
-            </div>
-            <div v-else-if="isOwner" class="mt-3 flex flex-wrap gap-2">
-              <button v-if="v.status !== 'CLOSED'" class="btn btn-sm btn-outline" @click="editVacancy(v)">Edit</button>
+            <div v-if="isOwner" class="mt-3 flex flex-wrap gap-2">
+              <button class="btn btn-sm btn-outline" :disabled="v.status === 'CLOSED' || !!v.archived_at" :title="v.archived_at ? 'Unarchive before editing' : v.status === 'CLOSED' ? 'Closed vacancies cannot be edited' : ''" @click="editVacancy(v)">Edit</button>
               <button class="btn btn-sm btn-outline" @click="openDocs(v)">Documents</button>
-              <button v-if="v.status === 'PUBLISHED' && v.visibility === 'PUBLIC'" class="btn btn-sm btn-ghost" @click="vacancyAction(v, 'announce')">Announce again</button>
-              <button v-if="v.status === 'DRAFT' || v.status === 'CLOSED'" class="btn btn-sm btn-ghost" @click="vacancyAction(v, 'archive')">Archive</button>
-              <button v-if="v.status === 'DRAFT'" class="btn btn-sm bg-[#159B83] text-white" @click="vacancyAction(v, 'publish')">Publish</button>
-              <button v-if="v.status === 'PUBLISHED'" class="btn btn-sm btn-outline" @click="vacancyAction(v, 'invite')">Invite candidate</button>
-              <button v-if="v.status === 'PUBLISHED'" class="btn btn-sm btn-ghost text-danger" @click="vacancyAction(v, 'close')">Close</button>
+              <button class="btn btn-sm btn-outline" :disabled="v.status !== 'PUBLISHED' || !!v.archived_at" :title="v.status !== 'PUBLISHED' || v.archived_at ? 'Publish and unarchive the vacancy before inviting' : ''" @click="vacancyAction(v, 'invite')">Invite candidate</button>
+              <button class="btn btn-sm btn-ghost text-danger" :disabled="!['DRAFT', 'PUBLISHED'].includes(v.status) || !!v.archived_at" @click="vacancyAction(v, 'close')">Close</button>
+              <button v-if="v.status === 'PUBLISHED' && v.visibility === 'PUBLIC' && !v.archived_at" class="btn btn-sm btn-ghost" @click="vacancyAction(v, 'announce')">Announce again</button>
+              <button v-if="(v.status === 'DRAFT' || v.status === 'CLOSED') && !v.archived_at" class="btn btn-sm btn-ghost" @click="vacancyAction(v, 'archive')">Archive</button>
+              <button v-if="v.archived_at" class="btn btn-sm btn-ghost" @click="vacancyAction(v, 'unarchive')">Unarchive</button>
+              <button v-if="v.status === 'DRAFT' && !v.archived_at" class="btn btn-sm bg-[#159B83] text-white" @click="vacancyAction(v, 'publish')">Publish</button>
+              <button class="btn btn-sm btn-danger" @click="vacancyAction(v, 'delete')">Delete</button>
             </div>
           </article>
         </div>

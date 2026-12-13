@@ -11,6 +11,10 @@ const platform = usePlatformStore();
 const values = ref({});
 const error = ref("");
 const busy = ref(false);
+// An administrator who opts out of action 2FA also opts out of typing an audit reason each
+// time. Keep the action confirmation and record an explicit audit marker. The Owner always
+// retains the reason prompt.
+const promptReason = computed(() => !!actionState.value?.reason && (platform.isOwner || platform.me?.actionTwoFactorRequired !== false));
 // Long forms (e.g. a vacancy) get a wide, two-column dialog; short ones a comfortable single column.
 const wide = computed(() => (actionState.value?.fields?.length || 0) > 4);
 
@@ -44,7 +48,7 @@ function cancel() {
 async function confirm() {
   const a = actionState.value;
   error.value = "";
-  if (a.reason && String(values.value.reason || "").trim().length < 5) return (error.value = "Give a reason of at least 5 characters. It's recorded in the audit log.");
+  if (promptReason.value && String(values.value.reason || "").trim().length < 5) return (error.value = "Give a reason of at least 5 characters. It's recorded in the audit log.");
   for (const f of a.fields) {
     if (f.type === "readonly") continue;
     const v = values.value[f.key];
@@ -64,6 +68,7 @@ async function confirm() {
   try {
     const out = { ...values.value };
     if (!a.reason) delete out.reason;
+    else if (!promptReason.value) out.reason = "Reason omitted: administrator disabled sensitive-action prompts.";
     const res = await withStepUp(() => attempt(out));
     if (actionState.value !== a) return; // stopped meanwhile: the caller already got null
     actionState.value = null;
@@ -139,7 +144,7 @@ async function stepConfirm(useKey = false) {
         </template>
       </div>
       </div>
-      <div v-if="actionState.reason" class="mt-4">
+      <div v-if="promptReason" class="mt-4">
         <label class="label" for="af-reason">Reason (recorded in the audit log)</label>
         <textarea id="af-reason" v-model="values.reason" class="field min-h-20" placeholder="Why are you doing this?" />
       </div>

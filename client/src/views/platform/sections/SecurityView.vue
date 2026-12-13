@@ -68,6 +68,23 @@ async function removeKey(k) {
   if (res) (await loadKeys(), platform.loadMe());
 }
 
+async function setActionTwoFactor(required) {
+  const res = await runAction({
+    title: required ? "Require two-factor for sensitive actions" : "Stop repeated two-factor prompts",
+    body: required
+      ? "Sensitive actions will ask for a fresh authenticator code again. Two-factor remains required at sign-in either way."
+      : "You won't be asked for a fresh code again when performing sensitive actions. Two-factor remains required at sign-in, and permissions, reasons and audit logging still apply.",
+    reason: false,
+    danger: !required,
+    confirmLabel: required ? "Require codes" : "Stop repeated prompts",
+    request: () => platformApi.patch("/me/security/action-2fa", { required }),
+  });
+  if (res) {
+    platform.me = { ...platform.me, actionTwoFactorRequired: required };
+    toast.success(res.message || "Security preference saved.");
+  }
+}
+
 // ── Owner ──
 const sec = ref(null);
 const ownerStatus = ref(null);
@@ -105,6 +122,15 @@ onMounted(loadKeys);
     <Tabs v-model="tab" :tabs="tabs" />
 
     <template v-if="tab === 'mine'">
+      <section class="mb-5 rounded-xl border border-line bg-card p-5">
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div class="max-w-2xl">
+            <h2 class="font-semibold">Two-factor confirmation for sensitive actions</h2>
+            <p class="mt-1 text-sm text-ink-2">{{ platform.me?.actionTwoFactorRequired === false ? "Repeated codes and the per-action reason field are off for your internal actions. The audit log records when a reason was omitted." : "Two-factor confirmation and an audit reason are enabled for sensitive internal actions; some action groups stay unlocked for the configured period." }} Two-factor is always required when signing in.</p>
+          </div>
+          <button class="btn btn-sm" :class="platform.me?.actionTwoFactorRequired === false ? 'btn-outline' : 'btn-danger'" @click="setActionTwoFactor(platform.me?.actionTwoFactorRequired === false)">{{ platform.me?.actionTwoFactorRequired === false ? "Require codes for actions" : "Stop repeated prompts" }}</button>
+        </div>
+      </section>
       <section class="rounded-xl border border-line bg-card p-5">
         <h2 class="font-semibold">Security keys & passkeys</h2>
         <p class="mt-1 text-sm text-ink-2">An additional way to confirm sign-ins and sensitive actions. Your authenticator app and recovery codes stay in place as before.</p>
