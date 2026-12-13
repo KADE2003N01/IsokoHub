@@ -11,6 +11,7 @@
 // typed back as confirmation.
 import prisma from "../../utils/prisma.js";
 import * as audit from "../audit.js";
+import { deleteImageKitFile } from "../../services/imageKit.js";
 import { AppError } from "../../utils/errors.js";
 import { isVendorVisible, businessCode } from "../../utils/marketplace.js";
 import { authorize, auditActor, auditDetails, parseId, parseReason, cleanText, paging, pageResult, NOT_FOUND, CONFLICT } from "../actors.js";
@@ -124,7 +125,11 @@ export async function update(actor, rawId, input = {}, req = null) {
     if (before.status === "DRAFT" && data.title !== before.title) data.slug = await uniqueSlug(slugify(data.title), prisma, id);
   }
   if (input.description !== undefined) data.description = cleanText(input.description, { field: "Description", max: 500, optional: true });
-  if (input.coverUrl !== undefined) data.cover_url = coverUrl(input.coverUrl);
+  if (input.coverUrl !== undefined) {
+    data.cover_url = coverUrl(input.coverUrl);
+    data.cover_file_id = input.coverFileId || null;
+    data.cover_storage_provider = input.coverStorageProvider || null;
+  }
   if (typeof input.showOnHome === "boolean") data.show_on_home = input.showOnHome;
   if (input.homePosition !== undefined) data.home_position = Number.parseInt(input.homePosition, 10) || 0;
   if (!Object.keys(data).length) throw new AppError("Nothing to change.", 400, "VALIDATION");
@@ -132,6 +137,7 @@ export async function update(actor, rawId, input = {}, req = null) {
     await tx.collection.update({ where: { id }, data });
     await record(actor, "collection.updated", id, req, tx, { fields: Object.keys(data) });
   });
+  if (input.coverUrl !== undefined && before.cover_file_id && before.cover_file_id !== input.coverFileId) await deleteImageKitFile(before.cover_file_id);
   return detail(id);
 }
 
@@ -218,13 +224,16 @@ export async function remove(actor, rawId, input = {}, req = null) {
   owner(actor, "remove");
   const id = parseId(rawId, KIND);
   const reason = parseReason(input.reason);
+  let coverFileId = null;
   await prisma.$transaction(async (tx) => {
     const c = await load(id, tx);
+    coverFileId = c.cover_file_id;
     if (c.status === "PUBLISHED") throw CONFLICT("Unpublish or archive the collection before deleting it.");
     if (String(input.confirmTitle || "").trim() !== c.title) throw new AppError("Type the collection's title exactly to confirm.", 400, "CONFIRMATION_REQUIRED");
     const entries = await tx.collectionItem.count({ where: { collection_id: id } });
     await tx.collection.delete({ where: { id } }); // entries cascade; listings untouched
     await record(actor, "collection.deleted", id, req, tx, { title: c.title, slug: c.slug, entries }, reason);
   });
+  if (coverFileId) await deleteImageKitFile(coverFileId);
   return { deleted: true };
 }

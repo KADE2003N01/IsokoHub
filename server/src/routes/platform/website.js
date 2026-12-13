@@ -2,6 +2,7 @@
 // Site images keep their own routes under /marketplace/site-images (unchanged addresses).
 import { Router } from "express";
 import * as content from "../../platform/website/content.js";
+import * as adminPortal from "../../platform/website/adminPortal.js";
 import { mediaUpload, validateMediaFiles } from "../../middleware/upload.js";
 import { handle, signedIn, body } from "./util.js";
 import { requireUnlock } from "../../platform/auth/unlocks.js";
@@ -22,6 +23,8 @@ const KIND = "website.content";
 const change = [...signedIn, canManage, requireUnlock(KIND)];
 
 router.get("/website/content", ...signedIn, handle((req) => content.overview(req.actor)));
+router.get("/website/admin-portal/public", handle(() => adminPortal.publicContent()));
+router.get("/website/admin-portal", ...signedIn, handle((req) => adminPortal.get(req.actor)));
 // A tiny request the page sends before a large upload: it asks for the two-factor code (or
 // confirms the unlock) while nothing big is on the wire. Changes nothing.
 router.post("/website/check", ...change, handle(() => ({ ok: true })));
@@ -37,4 +40,5 @@ router.post(
 );
 router.post("/website/media/:id/delete", ...change, handle((req) => content.deleteMedia(req.actor, req.params.id, body(req), req)));
 router.put("/website/pages/:page", ...change, handle((req) => content.publishPage(req.actor, req.params.page, body(req), req)));
+router.put("/website/admin-portal", ...change, handle((req) => adminPortal.update(req.actor, body(req), req)));
 export default router;

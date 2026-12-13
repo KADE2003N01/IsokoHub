@@ -3,7 +3,8 @@ import prisma from "../utils/prisma.js";
 import { AppError } from "../utils/errors.js";
 import { authenticate } from "../middleware/auth.js";
 import { businessContext, allow, ownerOnly, currentVendor } from "../business/context.js";
-import { upload, fileUrl } from "../middleware/upload.js";
+import { upload, validateImageFiles } from "../middleware/upload.js";
+import { storeImage, deleteImageKitFile } from "../services/imageKit.js";
 import { toInt, isValidHHMM } from "../utils/helpers.js";
 import { serializeReview } from "../utils/format.js";
 import { notify, orderEvent } from "../realtime.js";
@@ -121,12 +122,19 @@ router.put("/profile", allow("profile.manage"), async (req, res, next) => {
 
 router.post("/profile/images", allow("profile.manage"), upload.fields([{ name: "cover", maxCount: 1 }, { name: "logo", maxCount: 1 }]), async (req, res, next) => {
   try {
-    currentVendor(req);
+    const existing = currentVendor(req);
+    const files = [req.files?.cover?.[0], req.files?.logo?.[0]].filter(Boolean);
+    await validateImageFiles(files);
     const data = {};
-    if (req.files?.cover?.[0]) data.cover_url = fileUrl(req.files.cover[0]);
-    if (req.files?.logo?.[0]) data.image_url = fileUrl(req.files.logo[0]);
+    const stored = await Promise.all(files.map((file) => storeImage(file, `shops/${existing.id}`)));
+    if (req.files?.cover?.[0]) Object.assign(data, { cover_url: stored[files.indexOf(req.files.cover[0])].url, cover_file_id: stored[files.indexOf(req.files.cover[0])].fileId, cover_storage_provider: stored[files.indexOf(req.files.cover[0])].provider });
+    if (req.files?.logo?.[0]) Object.assign(data, { image_url: stored[files.indexOf(req.files.logo[0])].url, image_file_id: stored[files.indexOf(req.files.logo[0])].fileId, image_storage_provider: stored[files.indexOf(req.files.logo[0])].provider });
     if (!Object.keys(data).length) throw new AppError("Choose an image to upload", 400);
-    const vendor = await prisma.vendor.update({ where: { id: currentVendor(req).id }, data });
+    const vendor = await prisma.vendor.update({ where: { id: existing.id }, data });
+    const oldIds = [];
+    if (data.cover_url && existing.cover_file_id) oldIds.push(existing.cover_file_id);
+    if (data.image_url && existing.image_file_id) oldIds.push(existing.image_file_id);
+    await Promise.all(oldIds.map(deleteImageKitFile));
     res.json({ vendor: { ...vendor, business_code: businessCode(vendor.id) } });
   } catch (err) {
     next(err);
@@ -204,7 +212,11 @@ router.post("/menu", allow("menu.manage"), upload.single("image"), async (req, r
   try {
     const vendor = currentVendor(req);
     const data = menuData(req.body);
-    if (req.file) data.image_url = fileUrl(req.file);
+    if (req.file) {
+      await validateImageFiles([req.file]);
+      const stored = await storeImage(req.file, `products/${vendor.id}`);
+      Object.assign(data, { image_url: stored.url, image_file_id: stored.fileId, image_storage_provider: stored.provider });
+    }
     else if (req.body.image_url && /^https?:\/\//.test(req.body.image_url)) data.image_url = req.body.image_url;
     const item = await prisma.menuItem.create({ data: { ...data, vendor_id: vendor.id } });
     res.status(201).json({ item: { ...item, sold_30d: 0, revenue_30d: 0 } });
@@ -218,9 +230,14 @@ router.put("/menu/:id", allow("menu.manage"), upload.single("image"), async (req
     const vendor = currentVendor(req);
     const existing = notRemoved(await ownItem(req, vendor));
     const data = menuData(req.body);
-    if (req.file) data.image_url = fileUrl(req.file);
-    else if (req.body.remove_image === "1") data.image_url = null;
+    if (req.file) {
+      await validateImageFiles([req.file]);
+      const stored = await storeImage(req.file, `products/${vendor.id}`);
+      Object.assign(data, { image_url: stored.url, image_file_id: stored.fileId, image_storage_provider: stored.provider });
+    } else if (req.body.remove_image === "1") Object.assign(data, { image_url: null, image_file_id: null, image_storage_provider: null });
     const item = await prisma.menuItem.update({ where: { id: existing.id }, data });
+    if (req.file && existing.image_file_id) await deleteImageKitFile(existing.image_file_id);
+    if (!req.file && req.body.remove_image === "1" && existing.image_file_id) await deleteImageKitFile(existing.image_file_id);
     res.json({ item });
   } catch (err) {
     next(err);

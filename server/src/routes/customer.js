@@ -5,7 +5,8 @@ import { authenticate } from "../middleware/auth.js";
 import { requireRole } from "../middleware/roleGuard.js";
 import { notify, orderEvent } from "../realtime.js";
 import fs from "node:fs";
-import { upload, fileUrl } from "../middleware/upload.js";
+import { upload, validateImageFiles } from "../middleware/upload.js";
+import { storeImage, deleteImageKitFile } from "../services/imageKit.js";
 import { uniqueOrderCode, toInt, hhmm, evaluatePromo, recomputeRating, slotLoad } from "../utils/helpers.js";
 import { VISIBLE_VENDOR } from "../utils/marketplace.js";
 import * as settings from "../platform/settings.js";
@@ -240,6 +241,7 @@ router.post("/orders/:id/cancel", async (req, res, next) => {
 });
 
 router.post("/orders/:id/review", upload.array("photos", 4), async (req, res, next) => {
+  const storedImages = [];
   try {
     const order = await ownOrder(req);
     if (order.status !== "COMPLETED") throw new AppError("You can review an order once you've picked it up", 400);
@@ -249,6 +251,8 @@ router.post("/orders/:id/review", upload.array("photos", 4), async (req, res, ne
     const rating = parseInt(req.body.rating);
     if (!(rating >= 1 && rating <= 5)) throw new AppError("Rating must be between 1 and 5", 400);
     const comment = req.body.comment ? String(req.body.comment).replace(/[<>]/g, "").trim().slice(0, 1000) : null;
+    await validateImageFiles(req.files || []);
+    for (const file of req.files || []) storedImages.push(await storeImage(file, "reviews"));
 
     const review = await prisma.$transaction(async (tx) => {
       const r = await tx.review.create({
@@ -258,7 +262,7 @@ router.post("/orders/:id/review", upload.array("photos", 4), async (req, res, ne
           vendor_id: order.vendor_id,
           rating,
           comment: comment || null,
-          photos: { create: (req.files || []).map((f) => ({ url: fileUrl(f) })) },
+          photos: { create: storedImages.map((image) => ({ url: image.url, image_file_id: image.fileId, image_storage_provider: image.provider })) },
         },
         include: { photos: true },
       });
@@ -269,6 +273,7 @@ router.post("/orders/:id/review", upload.array("photos", 4), async (req, res, ne
     res.status(201).json(review);
   } catch (err) {
     for (const f of req.files || []) fs.unlink(f.path, () => {});
+    for (const image of storedImages) if (image.fileId) await deleteImageKitFile(image.fileId).catch(() => {});
     next(err);
   }
 });

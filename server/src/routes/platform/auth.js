@@ -2,15 +2,17 @@
 // Stage A: sign-in, two-factor, session. Every route after sign-in uses requirePlatform.
 // Every answer is Cache-Control: no-store (setup keys, QR codes and recovery codes pass here).
 import { Router } from "express";
-import rateLimit, { ipKeyGenerator } from "express-rate-limit";
+import { rateLimit, ipKeyGenerator } from "express-rate-limit";
 import * as platformAuth from "../../platform/auth/authService.js";
 import { requirePlatform } from "../../platform/guard.js";
 import { requireUnlock } from "../../platform/auth/unlocks.js";
 import * as admins from "../../platform/admins/adminService.js";
 import * as webauthn from "../../platform/auth/webauthn.js";
 import * as profile from "../../platform/auth/profile.js";
-import { upload, fileUrl, validateImageFiles } from "../../middleware/upload.js";
+import { upload, validateImageFiles } from "../../middleware/upload.js";
 import { AppError } from "../../utils/errors.js";
+import prisma from "../../utils/prisma.js";
+import { storeImage, deleteImageKitFile } from "../../services/imageKit.js";
 import { PgStore } from "../../utils/pgRateLimit.js";
 
 const router = Router();
@@ -48,6 +50,8 @@ router.post("/auth/2fa/setup", codesPerIp, handle((req) => platformAuth.startSet
 router.post("/auth/2fa/confirm", codesPerIp, handle((req) => platformAuth.confirmSetup(req.body, req)));
 router.post("/auth/2fa/verify", codesPerIp, handle((req) => platformAuth.verify(req.body, req)));
 router.post("/auth/recovery", codesPerIp, handle((req) => platformAuth.useRecoveryCode(req.body, req)));
+// Public recovery: the caller already knows the account identifier and proves possession of its enrolled authenticator.
+router.post("/auth/password-reset/totp", codesPerIp, handle((req) => platformAuth.startPasswordResetWithTotp(req.body, req)));
 
 router.get("/auth/me", requirePlatform, handle((req) => platformAuth.me(req.platform)));
 
@@ -57,9 +61,18 @@ router.patch("/me/profile", requirePlatform, handle((req) => profile.updateMyPro
 router.post("/me/avatar", requirePlatform, upload.single("avatar"), handle(async (req) => {
   if (!req.file) throw new AppError("Choose a photo (JPG, PNG or WebP, up to 4 MB).", 400, "VALIDATION");
   await validateImageFiles([req.file]);
-  return profile.setMyAvatar(req.platform, fileUrl(req.file), req);
+  const image = await storeImage(req.file, "profiles");
+  const previous = await prisma.user.findUnique({ where: { id: req.platform.id }, select: { avatar_file_id: true } });
+  const result = await profile.setMyAvatar(req.platform, image, req);
+  if (previous?.avatar_file_id) await deleteImageKitFile(previous.avatar_file_id);
+  return result;
 }));
-router.delete("/me/avatar", requirePlatform, handle((req) => profile.setMyAvatar(req.platform, null, req)));
+router.delete("/me/avatar", requirePlatform, handle(async (req) => {
+  const previous = await prisma.user.findUnique({ where: { id: req.platform.id }, select: { avatar_file_id: true } });
+  const result = await profile.setMyAvatar(req.platform, null, req);
+  if (previous?.avatar_file_id) await deleteImageKitFile(previous.avatar_file_id);
+  return result;
+}));
 // Current password + fresh two-factor; ends every session of the account.
 router.post("/me/password", codesPerIp, requirePlatform, requireUnlock("always.me.password"), handle((req) => profile.changeMyPassword(req.platform, req.body, req)));
 router.post("/auth/logout", requirePlatform, handle((req) => platformAuth.logout(req.platform, req)));

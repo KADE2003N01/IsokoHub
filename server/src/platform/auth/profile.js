@@ -50,9 +50,9 @@ export async function updateMyProfile(platform, input = {}, req) {
 }
 
 /** Sets (url) or removes (null) the profile photo. */
-export async function setMyAvatar(platform, url, req) {
-  await account.setAvatar(platform.id, url);
-  await audit.record({ actor: audit.actorOf(platform), action: url ? "platform.profile.photo_set" : "platform.profile.photo_removed", target: { type: "User", id: platform.id }, req });
+export async function setMyAvatar(platform, image, req) {
+  await account.setAvatar(platform.id, image);
+  await audit.record({ actor: audit.actorOf(platform), action: image ? "platform.profile.photo_set" : "platform.profile.photo_removed", target: { type: "User", id: platform.id }, req });
   return myProfile(platform);
 }
 

@@ -21,6 +21,7 @@ import * as loginLimits from "./loginLimits.js";
 import * as pins from "./enrollmentPin.js";
 import * as webauthn from "./webauthn.js";
 import * as temporaryTwoFactor from "./temporaryTwoFactor.js";
+import * as authTokens from "../../services/authTokens.js";
 import { createMfaTicket, createPlatformSession, readMfaTicket } from "./session.js";
 import * as unlocks from "./unlocks.js";
 import { effectivePermissions, ADMIN_WITH_PERMISSIONS } from "../permissions.js";
@@ -269,6 +270,39 @@ export async function useRecoveryCode(input, req) {
   await audit.record({ actor: actorOf(user), action: "platform.recovery_code.used", target: { type: "User", id: user.id }, details: { codes_left: left }, req });
   await audit.record({ actor: actorOf(user), action: "platform.login.success", target: { type: "User", id: user.id }, details: { method: "recovery_code" }, req });
   return { token: createPlatformSession(user), destination: destinationOf(user), recoveryCodesLeft: left };
+}
+
+/** Public password reset using an already-enrolled authenticator, without signing in. */
+export async function startPasswordResetWithTotp(input, req) {
+  assertConfigured();
+  const raw = typeof input?.identifier === "string" ? input.identifier.trim() : "";
+  const byId = /^[1-9][0-9]{7}$/.test(raw);
+  let user = null;
+  try {
+    user = await prisma.user.findUnique({
+      where: byId ? { user_ref: raw } : { email: cleanEmail(raw) },
+      include: WITH_ADMIN,
+    });
+  } catch {
+    // Use the same answer for malformed identifiers, unknown accounts and invalid codes.
+  }
+  const eligible = user && PLATFORM_ROLES.includes(user.role) && user.totp_enabled_at && !accessProblem(user);
+  if (!eligible) {
+    // Do a TOTP calculation here as well, so an unknown account isn't an instant response.
+    totp.verifyCode(Buffer.alloc(20), input?.code);
+    throw new AppError("We couldn't verify that account and authenticator code. Check them and try again.", 400, "PLATFORM_RESET_INVALID");
+  }
+  try {
+    await checkTotp(user, input?.code, req, "password_reset");
+    await audit.record({
+      actor: actorOf(user), action: "platform.password.reset_totp_verified",
+      target: { type: "User", id: user.id }, details: { method: "authenticator" }, req,
+    });
+    return authTokens.createResetTicket(user);
+  } catch {
+    // Keep account state and code correctness out of the public response.
+    throw new AppError("We couldn't verify that account and authenticator code. Check them and try again.", 400, "PLATFORM_RESET_INVALID");
+  }
 }
 
 // ── Onboarding (appointed administrators) ──

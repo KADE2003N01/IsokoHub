@@ -3,7 +3,7 @@ import { config } from "./config/env.js";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import authRoutes from "./routes/auth.js";
 import catalogRoutes from "./routes/catalog.js";
 import productRoutes from "./routes/products.js";
@@ -76,7 +76,7 @@ app.use("/api", (req, res) => res.status(404).json({ error: "Not found" }));
 app.use(errorHandler);
 
 // Only the configured port is used. Express 5 passes listen errors to this callback.
-app.listen(port, (err) => {
+app.listen(port, "0.0.0.0", (err) => {
   if (err) {
     console.error(
       err.code === "EADDRINUSE"
@@ -85,7 +85,7 @@ app.listen(port, (err) => {
     );
     process.exit(1);
   }
-  console.log(`Server running on http://localhost:${port}`);
+  console.log(`Server listening on 0.0.0.0:${port}`);
   // Modes only, never keys.
   console.log(`  Email: ${config.brevo.enabled ? "Brevo HTTP API" : "dev console (emails are printed here, not sent)"}`);
   console.log(`  Google sign-in: ${config.google.enabled ? `on (callback ${config.google.callbackUrl})` : "off (GOOGLE_CLIENT_ID/SECRET not set)"}`);

@@ -10,13 +10,12 @@
 // Every write is validated field by field (unknown fields are dropped), needs the
 // "website.content" unlock (route), and is audited.
 import fs from "node:fs";
-import path from "node:path";
 import crypto from "node:crypto";
 import prisma from "../../utils/prisma.js";
 import { AppError } from "../../utils/errors.js";
 import * as audit from "../audit.js";
 import { authorize, auditActor, auditDetails, parseReason } from "../actors.js";
-import { UPLOAD_DIR } from "../../middleware/upload.js";
+import { storeImage, deleteImageKitFile } from "../../services/imageKit.js";
 
 const CONTENT_KEY = "site.content";
 const MEDIA_KEY = "site.media";
@@ -92,11 +91,19 @@ function cleanDate(v) {
 
 function cleanMedia(v) {
   if (!v || typeof v !== "object") return null;
-  const url = typeof v.url === "string" && UPLOAD_RE.test(v.url) ? v.url : null;
+  const url = typeof v.url === "string" && (UPLOAD_RE.test(v.url) || isImageKitUrl(v.url)) ? v.url : null;
   if (!url || typeof v.id !== "string" || !/^m_[a-f0-9]{12}$/.test(v.id)) return null;
-  const kind = /\.(mp4|webm)$/.test(url) ? "video" : "image";
-  const poster = kind === "video" && typeof v.poster === "string" && IMAGE_RE.test(v.poster) ? v.poster : null;
-  return { id: v.id, kind, url, poster, name: text(v.name, 80) || "Untitled", size: Number(v.size) || 0, uploadedAt: typeof v.uploadedAt === "string" ? v.uploadedAt : null, by: Number(v.by) || null };
+  const kind = v.kind === "video" || /\.(mp4|webm)(?:\?|$)/.test(url) ? "video" : "image";
+  const poster = kind === "video" && typeof v.poster === "string" && (IMAGE_RE.test(v.poster) || isImageKitUrl(v.poster)) ? v.poster : null;
+  return { id: v.id, kind, url, poster, fileId: typeof v.fileId === "string" ? v.fileId : null, storageProvider: typeof v.storageProvider === "string" ? v.storageProvider : null, posterFileId: typeof v.posterFileId === "string" ? v.posterFileId : null, posterStorageProvider: typeof v.posterStorageProvider === "string" ? v.posterStorageProvider : null, name: text(v.name, 80) || "Untitled", size: Number(v.size) || 0, uploadedAt: typeof v.uploadedAt === "string" ? v.uploadedAt : null, by: Number(v.by) || null };
+}
+
+function isImageKitUrl(value) {
+  try {
+    const host = new URL(value).hostname;
+    const endpointHost = process.env.IMAGEKIT_URL_ENDPOINT ? new URL(process.env.IMAGEKIT_URL_ENDPOINT).hostname : "";
+    return value.startsWith("https://") && (host === endpointHost || host.endsWith(".imagekit.io") || host === "imagekit.io");
+  } catch { return false; }
 }
 
 /** Validates one block against the media library; returns the clean block (or throws). */
@@ -220,8 +227,8 @@ export async function overview(actor) {
 export const assertCanManage = (actor) => authorize(actor, { permission: PERMISSION, kind: "change" });
 
 function removeFile(url) {
-  if (!url || !UPLOAD_RE.test(url)) return;
-  fs.promises.unlink(path.join(UPLOAD_DIR, path.basename(url))).catch(() => {});
+  // Legacy local files are intentionally retained; only ImageKit files with a stored file ID
+  // are eligible for provider deletion.
 }
 
 /** Adds an uploaded photo, or a video with its cover photo, to the media library. */
@@ -229,6 +236,9 @@ export async function addMedia(actor, files, rawName, req = null) {
   const file = files?.file?.[0];
   const poster = files?.poster?.[0];
   const all = [file, poster].filter(Boolean);
+  let storedImage = null;
+  let storedPoster = null;
+  let committed = false;
   try {
     assertCanManage(actor);
     if (!file) throw bad("Choose a photo or video.");
@@ -236,12 +246,18 @@ export async function addMedia(actor, files, rawName, req = null) {
     if (isVideo && !poster) throw bad("A video needs a cover photo. It shows while the video loads and on slow connections.");
     if (poster && !poster.mimetype.startsWith("image/")) throw bad("The cover must be a photo.");
     if (!isVideo && poster) throw bad("Only videos have a cover photo.");
+    if (!isVideo) storedImage = await storeImage(file, "banners");
+    if (poster) storedPoster = await storeImage(poster, "banners");
     const by = auditActor(actor).id;
     const item = {
       id: `m_${crypto.randomBytes(6).toString("hex")}`,
       kind: isVideo ? "video" : "image",
-      url: `/uploads/${file.filename}`,
-      poster: poster ? `/uploads/${poster.filename}` : null,
+      url: storedImage?.url || `/uploads/${file.filename}`,
+      poster: storedPoster?.url || (poster ? `/uploads/${poster.filename}` : null),
+      fileId: storedImage?.fileId || null,
+      storageProvider: storedImage?.provider || null,
+      posterFileId: storedPoster?.fileId || null,
+      posterStorageProvider: storedPoster?.provider || null,
       name: text(rawName, 80) || text(file.originalname, 80) || "Untitled",
       size: file.size + (poster?.size || 0),
       uploadedAt: new Date().toISOString(),
@@ -256,9 +272,14 @@ export async function addMedia(actor, files, rawName, req = null) {
         tx,
       );
     });
+    committed = true;
     return overview(actor);
   } catch (err) {
-    for (const f of all) if (f?.path) fs.promises.unlink(f.path).catch(() => {});
+    if (!committed) {
+      for (const f of all) if (f?.path) fs.promises.unlink(f.path).catch(() => {});
+      if (storedImage?.fileId) await deleteImageKitFile(storedImage.fileId).catch(() => {});
+      if (storedPoster?.fileId) await deleteImageKitFile(storedPoster.fileId).catch(() => {});
+    }
     throw err;
   }
 }
@@ -320,8 +341,8 @@ export async function deleteMedia(actor, rawId, input = {}, req = null) {
     );
   });
   cache = null;
-  removeFile(gone.url);
-  removeFile(gone.poster);
+  if (gone.fileId) await deleteImageKitFile(gone.fileId); else removeFile(gone.url);
+  if (gone.posterFileId) await deleteImageKitFile(gone.posterFileId); else removeFile(gone.poster);
   return overview(actor);
 }
 

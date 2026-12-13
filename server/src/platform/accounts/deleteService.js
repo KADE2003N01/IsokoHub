@@ -14,6 +14,7 @@
 import prisma from "../../utils/prisma.js";
 import * as audit from "../audit.js";
 import * as admins from "../admins/adminService.js";
+import { deleteImageKitFile } from "../../services/imageKit.js";
 import { authorize, auditActor, auditDetails, parseId, parseReason, NOT_FOUND, CONFLICT } from "../actors.js";
 
 export const DELETED_REASON = "Account deleted";
@@ -44,6 +45,8 @@ async function erase(tx, id, now) {
       totp_secret_enc: null,
       totp_enabled_at: null,
       avatar_url: null,
+      avatar_file_id: null,
+      avatar_storage_provider: null,
       address: null,
       pending_email: null,
       suspended_at: now,
@@ -63,7 +66,10 @@ export async function deleteAccount(actor, rawId, rawReason, req = null) {
   authorize(actor, { ownerOnly: true, kind: "remove" });
   const id = parseId(rawId, "Account");
   const reason = parseReason(rawReason);
-  const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true, email: true, suspended_reason: true } });
+  const target = await prisma.user.findUnique({ where: { id }, select: {
+    id: true, role: true, email: true, suspended_reason: true, avatar_file_id: true,
+    vendor: { select: { image_file_id: true, cover_file_id: true, menu_items: { select: { image_file_id: true } } } },
+  } });
   if (!target) throw NOT_FOUND("Account");
   if (target.role === "PLATFORM_OWNER") throw CONFLICT("The platform owner's account can't be deleted.");
   if (target.role === "PLATFORM_ADMIN") {
@@ -87,5 +93,10 @@ export async function deleteAccount(actor, rawId, rawReason, req = null) {
     await audit.record({ ...base, action: "account.deleted", details: auditDetails(actor, { role: target.role, email: target.email, method: "erased", kept: history }) }, tx);
     return { result: "erased", message: "Personal details erased and sign-in blocked. Orders, payments and other records were kept." };
   });
+  if (target.avatar_file_id) await deleteImageKitFile(target.avatar_file_id);
+  if (outcome.result === "removed" && target.vendor) {
+    const fileIds = [target.vendor.image_file_id, target.vendor.cover_file_id, ...target.vendor.menu_items.map((item) => item.image_file_id)].filter(Boolean);
+    await Promise.all(fileIds.map(deleteImageKitFile));
+  }
   return outcome;
 }

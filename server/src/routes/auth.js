@@ -1,14 +1,16 @@
 // /api/v1/auth: thin HTTP layer. Business rules live in services/authService.js.
 import { Router } from "express";
+import prisma from "../utils/prisma.js";
 import crypto from "node:crypto";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import { authenticate } from "../middleware/auth.js";
 import { config } from "../config/env.js";
 import { AppError } from "../utils/errors.js";
 import { normaliseEmail } from "../utils/validation.js";
 import * as auth from "../services/authService.js";
 import { googleAuthUrl, googleProfileFromCode } from "../services/googleOAuth.js";
-import { upload, fileUrl, validateImageFiles } from "../middleware/upload.js";
+import { upload, validateImageFiles } from "../middleware/upload.js";
+import { storeImage, deleteImageKitFile } from "../services/imageKit.js";
 
 const router = Router();
 
@@ -73,9 +75,18 @@ router.post("/me/password", authenticate, handle((req) => auth.changePassword(re
 router.post("/me/avatar", authenticate, upload.single("avatar"), handle(async (req) => {
   if (!req.file) throw new AppError("Choose a photo (JPG, PNG or WebP, up to 4 MB).", 400, "VALIDATION");
   await validateImageFiles([req.file]);
-  return auth.setAvatar(req.user.id, fileUrl(req.file));
+  const image = await storeImage(req.file, "profiles");
+  const previous = await prisma.user.findUnique({ where: { id: req.user.id }, select: { avatar_file_id: true } });
+  const result = await auth.setAvatar(req.user.id, image);
+  if (previous?.avatar_file_id) await deleteImageKitFile(previous.avatar_file_id);
+  return result;
 }));
-router.delete("/me/avatar", authenticate, handle((req) => auth.setAvatar(req.user.id, null)));
+router.delete("/me/avatar", authenticate, handle(async (req) => {
+  const previous = await prisma.user.findUnique({ where: { id: req.user.id }, select: { avatar_file_id: true } });
+  const result = await auth.setAvatar(req.user.id, null);
+  if (previous?.avatar_file_id) await deleteImageKitFile(previous.avatar_file_id);
+  return result;
+}));
 // Changing the sign-in email: password + a code sent to the new address.
 router.post("/me/email", emailLimit, authenticate, handle((req) => auth.requestEmailChange(req.user.id, req.body)));
 router.post("/me/email/confirm", codeLimit, authenticate, handle((req) => auth.confirmEmailChange(req.user.id, req.body)));

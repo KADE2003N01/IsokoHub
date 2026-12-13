@@ -1,7 +1,7 @@
 // Server-Sent Events hub: pushes order changes to the people involved the moment they happen.
 // In-memory, so it assumes a single API process (fine for this prototype).
 import { Router } from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import { authenticate } from "./middleware/auth.js";
 
 // ── Limits ─────────────────────────────────────────────────

@@ -59,6 +59,7 @@ test("platform account profile", async (t) => {
   r = await api.call("DELETE", "/platform/me/avatar", { token: session });
   await check(t, r.status === 200 && !(await prisma.user.findUnique({ where: { id: owner.id } })).avatar_url, "the photo can be removed", r.data);
 
+
   // Password: fresh two-factor required.
   const stale = platformToken({ typ: "platform", id: owner.id, tv: ownerAfter.token_version, mfa: Math.floor(Date.now() / 1000) - 3600 });
   r = await api.call("POST", "/platform/me/password", { token: stale, body: { currentPassword: PW, newPassword: "Brand-New-Pass-22" } });

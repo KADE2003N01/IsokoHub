@@ -82,6 +82,8 @@ model User {
   // Account profile (migration f). Optional; never used for sign-in or permissions.
   /// Profile photo (public /uploads image the account uploaded itself).
   avatar_url                String?
+  avatar_file_id            String?
+  avatar_storage_provider   String?
   /// Free-text address or area the person chooses to share (e.g. for pickups).
   address                   String?
   /// A new sign-in email waiting for its confirmation code (AuthToken purpose CHANGE_EMAIL).
@@ -116,45 +118,49 @@ model AuthToken {
 }
 
 model Vendor {
-  id                    Int                  @id @default(autoincrement())
-  user_id               Int                  @unique
-  user                  User                 @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  shop_name             String
-  description           String?
-  cuisine               String?
-  location              String
-  phone                 String
-  is_open               Boolean              @default(false)
-  image_url             String?
-  cover_url             String?
-  opens_at              String               @default("07:00")
-  closes_at             String               @default("20:00")
-  prep_minutes          Int                  @default(15)
-  slot_capacity         Int                  @default(8)
-  rating_avg            Float                @default(0)
-  rating_count          Int                  @default(0)
-  created_at            DateTime             @default(now())
+  id                     Int                  @id @default(autoincrement())
+  user_id                Int                  @unique
+  user                   User                 @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  shop_name              String
+  description            String?
+  cuisine                String?
+  location               String
+  phone                  String
+  is_open                Boolean              @default(false)
+  image_url              String?
+  cover_url              String?
+  image_file_id          String?
+  image_storage_provider String?
+  cover_file_id          String?
+  cover_storage_provider String?
+  opens_at               String               @default("07:00")
+  closes_at              String               @default("20:00")
+  prep_minutes           Int                  @default(15)
+  slot_capacity          Int                  @default(8)
+  rating_avg             Float                @default(0)
+  rating_count           Int                  @default(0)
+  created_at             DateTime             @default(now())
   /// Marketplace approval (migration 6). Shops that existed before it are APPROVED with basis
   /// LEGACY: kept running, but nobody checked their identity or ownership (both dates stay null).
-  approval_status       VendorApprovalStatus @default(PENDING)
-  approval_basis        VendorApprovalBasis?
-  submitted_at          DateTime?
-  reviewed_at           DateTime?
-  reviewed_by_id        Int?
-  reviewed_by           User?                @relation("VendorReviewedBy", fields: [reviewed_by_id], references: [id], onDelete: SetNull)
-  rejection_reason      String?
-  identity_verified_at  DateTime?
-  ownership_verified_at DateTime?
+  approval_status        VendorApprovalStatus @default(PENDING)
+  approval_basis         VendorApprovalBasis?
+  submitted_at           DateTime?
+  reviewed_at            DateTime?
+  reviewed_by_id         Int?
+  reviewed_by            User?                @relation("VendorReviewedBy", fields: [reviewed_by_id], references: [id], onDelete: SetNull)
+  rejection_reason       String?
+  identity_verified_at   DateTime?
+  ownership_verified_at  DateTime?
   /// Business suspension: hides the shop and stops new orders. Not the owner's login (User.suspended_at).
-  suspended_at          DateTime?
-  suspended_reason      String?
-  menu_items            MenuItem[]
-  orders                Order[]
-  reviews               Review[]
-  promos                Promo[]
-  favorites             Favorite[]
-  members               BusinessMember[]
-  support_cases         SupportCase[]
+  suspended_at           DateTime?
+  suspended_reason       String?
+  menu_items             MenuItem[]
+  orders                 Order[]
+  reviews                Review[]
+  promos                 Promo[]
+  favorites              Favorite[]
+  members                BusinessMember[]
+  support_cases          SupportCase[]
 }
 
 enum VendorApprovalStatus {
@@ -171,26 +177,28 @@ enum VendorApprovalBasis {
 }
 
 model MenuItem {
-  id               Int              @id @default(autoincrement())
-  vendor_id        Int
-  vendor           Vendor           @relation(fields: [vendor_id], references: [id], onDelete: Cascade)
-  name             String
-  description      String?
-  price            Int
-  category         String?
-  image_url        String?
-  is_available     Boolean          @default(true)
-  is_archived      Boolean          @default(false)
-  created_at       DateTime         @default(now())
+  id                     Int              @id @default(autoincrement())
+  vendor_id              Int
+  vendor                 Vendor           @relation(fields: [vendor_id], references: [id], onDelete: Cascade)
+  name                   String
+  description            String?
+  price                  Int
+  category               String?
+  image_url              String?
+  image_file_id          String?
+  image_storage_provider String?
+  is_available           Boolean          @default(true)
+  is_archived            Boolean          @default(false)
+  created_at             DateTime         @default(now())
   /// Product or service (migration e). Null = not stated: restaurant menu items and anything
   /// listed before this field existed. Never guessed for existing rows.
-  kind             ItemKind?
+  kind                   ItemKind?
   /// Removed from the marketplace by IsokoHub (moderation). Hidden publicly and can't be ordered;
   /// the business can't re-publish it. Kept (not deleted) so past orders and audit stay intact.
-  removed_at       DateTime?
-  removed_reason   String?
-  order_items      OrderItem[]
-  collection_items CollectionItem[]
+  removed_at             DateTime?
+  removed_reason         String?
+  order_items            OrderItem[]
+  collection_items       CollectionItem[]
 
   @@index([vendor_id])
   @@index([created_at])
@@ -214,22 +222,24 @@ enum CollectionStatus {
 }
 
 model Collection {
-  id            Int              @id @default(autoincrement())
-  title         String
-  slug          String           @unique
-  description   String?
-  cover_url     String?
-  status        CollectionStatus @default(DRAFT)
+  id                     Int              @id @default(autoincrement())
+  title                  String
+  slug                   String           @unique
+  description            String?
+  cover_url              String?
+  cover_file_id          String?
+  cover_storage_provider String?
+  status                 CollectionStatus @default(DRAFT)
   /// Shown on the public homepage (only while PUBLISHED), in home_position order.
-  show_on_home  Boolean          @default(false)
-  home_position Int              @default(0)
-  created_by_id Int?
-  created_by    User?            @relation("CollectionCreatedBy", fields: [created_by_id], references: [id], onDelete: SetNull)
-  published_at  DateTime?
-  archived_at   DateTime?
-  created_at    DateTime         @default(now())
-  updated_at    DateTime         @updatedAt
-  items         CollectionItem[]
+  show_on_home           Boolean          @default(false)
+  home_position          Int              @default(0)
+  created_by_id          Int?
+  created_by             User?            @relation("CollectionCreatedBy", fields: [created_by_id], references: [id], onDelete: SetNull)
+  published_at           DateTime?
+  archived_at            DateTime?
+  created_at             DateTime         @default(now())
+  updated_at             DateTime         @updatedAt
+  items                  CollectionItem[]
 
   @@index([status, show_on_home, home_position])
 }
@@ -338,10 +348,12 @@ model Review {
 }
 
 model ReviewPhoto {
-  id        Int    @id @default(autoincrement())
-  review_id Int
-  review    Review @relation(fields: [review_id], references: [id], onDelete: Cascade)
-  url       String
+  id                     Int     @id @default(autoincrement())
+  review_id              Int
+  review                 Review  @relation(fields: [review_id], references: [id], onDelete: Cascade)
+  url                    String
+  image_file_id          String?
+  image_storage_provider String?
 }
 
 model Promo {
@@ -738,36 +750,36 @@ enum ApplicationStatus {
 }
 
 model Application {
-  id                    Int                   @id @default(autoincrement())
-  vacancy_id            Int
-  vacancy               Vacancy               @relation(fields: [vacancy_id], references: [id])
-  candidate_id          Int
-  candidate             CandidateProfile      @relation(fields: [candidate_id], references: [id], onDelete: Cascade)
-  status                ApplicationStatus     @default(SUBMITTED)
-  cover_letter          String?
+  id                              Int                   @id @default(autoincrement())
+  vacancy_id                      Int
+  vacancy                         Vacancy               @relation(fields: [vacancy_id], references: [id])
+  candidate_id                    Int
+  candidate                       CandidateProfile      @relation(fields: [candidate_id], references: [id], onDelete: Cascade)
+  status                          ApplicationStatus     @default(SUBMITTED)
+  cover_letter                    String?
   /// Candidate-provided contact, education, experience, skills and availability snapshot.
-  application_data      Json?
-  invited               Boolean               @default(false)
-  identity_verified_at  DateTime?
-  references_checked_at DateTime?
-  decided_at            DateTime?
+  application_data                Json?
+  invited                         Boolean               @default(false)
+  identity_verified_at            DateTime?
+  references_checked_at           DateTime?
+  decided_at                      DateTime?
   /// Owner appointment decision saved without an IsokoHub work email (pending onboarding).
   /// Pending while status is ACCEPTED and appointment_decided_at is set. No platform account,
   /// invitation or candidate-visible event exists until the Owner adds the work email.
   appointment_decided_at          DateTime?
   appointment_decided_by_id       Int?
-  appointment_decided_by          User?     @relation("ApplicationAppointmentDecidedBy", fields: [appointment_decided_by_id], references: [id], onDelete: SetNull)
+  appointment_decided_by          User?                 @relation("ApplicationAppointmentDecidedBy", fields: [appointment_decided_by_id], references: [id], onDelete: SetNull)
   appointment_reason              String?
-  appointment_responsibility_keys String[]  @default([])
-  submitted_at          DateTime              @default(now())
-  updated_at            DateTime              @updatedAt
-  requests              ApplicationRequest[]
-  documents             ApplicationDocument[]
-  notes                 ApplicationNote[]
-  interviews            Interview[]
-  offers                Offer[]
-  events                ApplicationEvent[]
-  platform_admin        PlatformAdmin?
+  appointment_responsibility_keys String[]              @default([])
+  submitted_at                    DateTime              @default(now())
+  updated_at                      DateTime              @updatedAt
+  requests                        ApplicationRequest[]
+  documents                       ApplicationDocument[]
+  notes                           ApplicationNote[]
+  interviews                      Interview[]
+  offers                          Offer[]
+  events                          ApplicationEvent[]
+  platform_admin                  PlatformAdmin?
 
   @@unique([vacancy_id, candidate_id])
   @@index([status])

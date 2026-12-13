@@ -250,8 +250,9 @@ function cleanAddress(raw) {
 }
 
 /** Sets or clears the profile photo (an image already stored under /uploads). */
-export async function setAvatar(userId, url) {
-  const user = await prisma.user.update({ where: { id: userId }, data: { avatar_url: url } });
+export async function setAvatar(userId, image) {
+  const data = image ? { avatar_url: image.url, avatar_file_id: image.fileId, avatar_storage_provider: image.provider } : { avatar_url: null, avatar_file_id: null, avatar_storage_provider: null };
+  const user = await prisma.user.update({ where: { id: userId }, data });
   return { user: publicUser(user) };
 }
 

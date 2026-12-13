@@ -3,7 +3,8 @@
 // other Owner change.
 import { Router } from "express";
 import * as collections from "../../platform/marketplace/collections.js";
-import { upload, fileUrl, validateImageFiles } from "../../middleware/upload.js";
+import { upload, validateImageFiles } from "../../middleware/upload.js";
+import { storeImage } from "../../services/imageKit.js";
 import { AppError } from "../../utils/errors.js";
 import { handle, ownerOnly, ownerChange, body, ownerChangeAs } from "./util.js";
 
@@ -15,7 +16,8 @@ router.patch("/collections/:id", ...ownerChangeAs("collections.manage"), handle(
 router.post("/collections/:id/cover", ...ownerChangeAs("collections.manage"), upload.single("cover"), handle(async (req) => {
   if (!req.file) throw new AppError("Choose an image (JPG, PNG or WebP, up to 4 MB).", 400, "VALIDATION");
   await validateImageFiles([req.file]);
-  return collections.update(req.actor, req.params.id, { coverUrl: fileUrl(req.file) }, req);
+  const image = await storeImage(req.file, "banners");
+  return collections.update(req.actor, req.params.id, { coverUrl: image.url, coverFileId: image.fileId, coverStorageProvider: image.provider }, req);
 }));
 router.post("/collections/:id/status", ...ownerChangeAs("collections.manage"), handle((req) => collections.setStatus(req.actor, req.params.id, body(req).action, req)));
 router.post("/collections/:id/items", ...ownerChangeAs("collections.manage"), handle((req) => collections.addItems(req.actor, req.params.id, body(req), req)));

@@ -9,13 +9,12 @@
 //
 // Who: the Platform Owner, or an administrator holding "website.manage" (Admin Portal → Website).
 // Every change needs a fresh two-factor check (route), a reason, and is audited.
-import fs from "node:fs";
-import path from "node:path";
 import prisma from "../../utils/prisma.js";
+import fs from "node:fs/promises";
 import { AppError } from "../../utils/errors.js";
 import * as audit from "../audit.js";
 import { authorize, auditActor, auditDetails, parseReason } from "../actors.js";
-import { UPLOAD_DIR } from "../../middleware/upload.js";
+import { storeImage, deleteImageKitFile } from "../../services/imageKit.js";
 
 const KEY = "site.images";
 const PERMISSION = "website.manage";
@@ -23,6 +22,7 @@ const PERMISSION = "website.manage";
 /** Every slot that can be replaced. Keep in step with client/src/lib/siteImages.js. */
 export const SLOTS = [
   { key: "auth.login", group: "Sign-in & sign-up", label: "Log in page" },
+  { key: "auth.admin", group: "Sign-in & sign-up", label: "Admin Portal recovery page" },
   { key: "auth.register.shop", group: "Sign-in & sign-up", label: "Sign up: “I want to shop”" },
   { key: "auth.register.sell", group: "Sign-in & sign-up", label: "Sign up: “I want to sell”" },
   { key: "home.hero.1", group: "Home page", label: "Top banner, large photo" },
@@ -54,7 +54,10 @@ async function readMap(db = prisma) {
   const v = row?.value;
   if (!v || typeof v !== "object" || Array.isArray(v)) return {};
   // only known slots with a well-formed upload path ever leave this module
-  return Object.fromEntries(Object.entries(v).filter(([k, url]) => SLOT_KEYS.has(k) && typeof url === "string" && UPLOAD_RE.test(url)));
+  return Object.fromEntries(Object.entries(v).flatMap(([k, item]) => {
+    const entry = typeof item === "string" ? { url: item, fileId: null, provider: null } : item;
+    return SLOT_KEYS.has(k) && typeof entry?.url === "string" && (UPLOAD_RE.test(entry.url) || /^https:\/\//.test(entry.url)) ? [[k, { url: entry.url, fileId: entry.fileId || null, provider: entry.provider || null }]] : [];
+  }));
 }
 
 let cache = null;
@@ -64,7 +67,8 @@ const TTL_MS = 30_000;
 export async function publicImages() {
   if (cache && cache.at > Date.now() - TTL_MS) return { images: cache.images };
   try {
-    const images = await readMap();
+    const stored = await readMap();
+    const images = Object.fromEntries(Object.entries(stored).map(([k, v]) => [k, v.url]));
     cache = { images, at: Date.now() };
     return { images };
   } catch {
@@ -77,7 +81,7 @@ export async function list(actor) {
   authorize(actor, { permission: PERMISSION });
   const [map, row] = await Promise.all([readMap(), prisma.platformSetting.findUnique({ where: { key: KEY } })]);
   return {
-    slots: SLOTS.map((s) => ({ ...s, url: map[s.key] || null })),
+    slots: SLOTS.map((s) => ({ ...s, url: map[s.key]?.url || null })),
     changedAt: row?.updated_at ?? null,
   };
 }
@@ -86,11 +90,6 @@ function slotOf(raw) {
   const key = String(raw || "");
   if (!SLOT_KEYS.has(key)) throw new AppError("Unknown image.", 404, "NOT_FOUND");
   return key;
-}
-
-function removeFile(url) {
-  if (!url || !UPLOAD_RE.test(url)) return;
-  fs.promises.unlink(path.join(UPLOAD_DIR, path.basename(url))).catch(() => {});
 }
 
 async function write(actor, slot, url, reason, req) {
@@ -120,17 +119,22 @@ async function write(actor, slot, url, reason, req) {
 
 /** Replace one slot with an uploaded file (already saved and byte-checked by the route). */
 export async function replace(actor, rawSlot, file, rawReason, req = null) {
+  let stored = null;
+  let committed = false;
   try {
     authorize(actor, { permission: PERMISSION, kind: "change" });
     const slot = slotOf(rawSlot);
     if (!file) throw new AppError("Choose an image (JPG, PNG or WebP, up to 4 MB).", 400, "VALIDATION");
     const reason = parseReason(rawReason);
-    const url = `/uploads/${file.filename}`;
-    const previous = await write(actor, slot, url, reason, req);
-    removeFile(previous); // the old replacement is no longer used anywhere
+    stored = await storeImage(file, "banners");
+    const previous = await write(actor, slot, stored, reason, req);
+    committed = true;
+    stored = null;
+    if (previous?.fileId) await deleteImageKitFile(previous.fileId);
     return list(actor);
   } catch (err) {
-    if (file?.path) fs.promises.unlink(file.path).catch(() => {}); // don't keep a refused upload
+    if (file?.path) fs.unlink(file.path).catch(() => {});
+    if (!committed && stored?.fileId) await deleteImageKitFile(stored.fileId).catch(() => {});
     throw err;
   }
 }
@@ -141,6 +145,6 @@ export async function reset(actor, rawSlot, rawReason, req = null) {
   const slot = slotOf(rawSlot);
   const reason = parseReason(rawReason);
   const previous = await write(actor, slot, null, reason, req);
-  removeFile(previous);
+  if (previous?.fileId) await deleteImageKitFile(previous.fileId);
   return list(actor);
 }
