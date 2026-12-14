@@ -21,6 +21,7 @@
 // recovery codes) are printed once to the terminal only, by the command that issues them.
 import { authorize, maskEmail, terminalActor } from "../../src/platform/actors.js";
 import { PRIVATE_KEYS, maskValue, revealScope } from "../../src/platform/privacy.js";
+import { syncRefusal } from "../../src/sync/dbRefusals.js";
 
 export const READ = "read";
 export const REMOVE = "remove";
@@ -221,6 +222,7 @@ def("vendor:application:review", {
 def("vendor:verify", { area: "Vendors and businesses", kind: GRANT, reason: true, summary: "Record identity/ownership checks on an approved business [Owner code] (--id, --identity, --ownership)", preview: (c) => describeBusiness(c), run: (c) => c.svc.vendors.markVerified(c.actor, idArg(c.opts), { identity: c.opts.identity === true, ownership: c.opts.ownership === true, reason: c.reason }) });
 def("vendor:suspend", { area: "Vendors and businesses", kind: REMOVE, reason: true, summary: "Suspend the BUSINESS (hide, no new orders) or with --account the vendor's sign-in (--id)", preview: (c) => describeBusiness(c), run: (c) => (c.opts.account ? c.svc.vendors.suspendAccount(c.actor, idArg(c.opts), c.reason) : c.svc.vendors.suspendBusiness(c.actor, idArg(c.opts), c.reason)) });
 def("vendor:reinstate", { area: "Vendors and businesses", kind: GRANT, reason: true, summary: "Reinstate the business, or with --account the vendor's sign-in [Owner code] (--id)", preview: (c) => describeBusiness(c), run: (c) => (c.opts.account ? c.svc.vendors.reinstateAccount(c.actor, idArg(c.opts), c.reason) : c.svc.vendors.reinstateBusiness(c.actor, idArg(c.opts), c.reason)) });
+def("vendor:note", { area: "Vendors and businesses", kind: REMOVE, reason: true, summary: "OFFLINE: set (or with an empty --note clear) an internal note on a business, kept in this workspace only (--id, --note)", preview: (c) => describeBusiness(c), run: (c) => c.svc.vendors.setLocalNote(c.actor, idArg(c.opts), c.opts.note === true ? "" : String(c.opts.note ?? ""), c.reason) });
 def("vendor:sessions:revoke", { area: "Vendors and businesses", kind: REMOVE, reason: true, summary: "End every session of the business owner (--id)", preview: (c) => describeBusiness(c), run: (c) => c.svc.vendors.endSessions(c.actor, idArg(c.opts), c.reason) });
 def("vendor:password-reset", { area: "Vendors and businesses", kind: REMOVE, reason: true, summary: "Email the business owner a password-reset code (--id)", preview: (c) => describeBusiness(c), run: (c) => c.svc.vendors.passwordReset(c.actor, idArg(c.opts), c.reason) });
 
@@ -506,6 +508,229 @@ async function describeAdmin(c) {
 }
 
 // ── Running ──
+// Synchronization (src/sync/*). Owner-only on both sides (D-4 a); every change needs the
+// Owner's current authenticator code (D-10 b). Run on the machine named in each summary.
+const SYNC = "Synchronization";
+const strArg = (opts, flag, what) => {
+  const v = opts[flag];
+  if (v === undefined || v === true || !String(v).trim()) throw new CliError(`Give ${what}: --${flag} <value>.`);
+  return String(v).trim();
+};
+const syncPage = (q) => ({ page: q.page, pageSize: q["page-size"], status: q.status, all: q.all === true });
+const pkgCols = [["Manifest", (r) => r.manifestId], ["Type", (r) => r.type], ["Status", (r) => r.status], ["Entries", (r) => r.entityCount], ["Submitted by", (r) => dash(r.submittedBy)], ["Assembled", (r) => at(r.assembledAt)], ["Signed by", (r) => r.signedBy?.slice(0, 16)]];
+const nextLine = (d) => (d?.next ? `\n  Next: ${d.next}` : "");
+const keyForPeer = (k) => ({ purpose: k.purpose, environment: k.environment, fingerprint: k.fingerprint, keyToInstallOnPeer: k.publicKey, status: k.status });
+def("sync:status", { area: SYNC, kind: READ, summary: "Synchronization overview: role, outbox, packages, checkpoints, keys and what needs attention", run: (c) => c.svc.sync.status.overview(c.reader), show: (d) => [
+  `  Role: ${d.syncRole ?? "none (synchronization disabled here)"}`,
+  `  Outbox: ${JSON.stringify(d.outbox)}   Packages: ${JSON.stringify(d.packages)}`,
+  "  Checkpoints:", table(d.checkpoints, [["Entity", (r) => r.entity], ["Direction", (r) => r.direction], ["Synced up to", (r) => at(r.lastSyncedAt)], ["Package", (r) => dash(r.manifestId)]]),
+  "  Active keys:", table(d.activeKeys, [["Whose", (r) => r.ownership], ["Environment", (r) => r.environment], ["Purpose", (r) => r.purpose], ["Fingerprint", (r) => r.fingerprint]]),
+  d.needsAttention.length ? `  Needs attention:\n${d.needsAttention.map((n) => `   • ${n}`).join("\n")}` : "  Nothing needs attention.",
+].join("\n") });
+def("sync:key:list", { area: SYNC, kind: READ, summary: "This environment's own keys and the installed peer keys (fingerprints, status)", run: async (c) => { const d = await c.svc.sync.keys.list(c.reader); return { syncRole: d.syncRole, keys: d.keys.map((k) => ({ id: k.id, ownership: k.ownership, ...keyForPeer(k), createdAt: k.createdAt })) }; }, show: (d) => table(d.keys, [["ID", (r) => r.id], ["Whose", (r) => r.ownership], ["Environment", (r) => r.environment], ["Purpose", (r) => r.purpose], ["Status", (r) => r.status], ["Fingerprint", (r) => r.fingerprint], ["Created", (r) => at(r.createdAt)]]) });
+def("sync:key:generate", { area: SYNC, kind: GRANT, reason: true, summary: "Create this environment's key (--purpose SIGNING | SEALING; SEALING offline only). Rotates the previous one", preview: (c) => `Create a new ${strArg(c.opts, "purpose", "the purpose (SIGNING or SEALING)").toUpperCase()} key for this environment. An existing active key of that purpose is retired; the other side must install the new public key.`, run: async (c) => { const r = await c.svc.sync.keys.generate(c.actor, { purpose: strArg(c.opts, "purpose", "the purpose").toUpperCase(), reason: c.reason }); return { key: keyForPeer(r.key), retiredFingerprint: r.retired?.fingerprint ?? null, next: r.next }; }, show: (d) => `  Fingerprint: ${d.key.fingerprint}\n  Key to install on the other side: ${d.key.keyToInstallOnPeer}${nextLine(d)}\n  Read the fingerprint aloud to the other Owner; they type it when installing.` });
+def("sync:key:install", { area: SYNC, kind: GRANT, reason: true, summary: "Install the other environment's public key after comparing its fingerprint (--environment, --purpose, --key, --fingerprint)", preview: (c) => `Trust the ${strArg(c.opts, "environment", "the environment (PRODUCTION or OFFLINE)").toUpperCase()} ${strArg(c.opts, "purpose", "the purpose").toUpperCase()} key with fingerprint ${strArg(c.opts, "fingerprint", "the fingerprint the other Owner read to you")}. Packages signed by it will be accepted here.`, run: async (c) => { const r = await c.svc.sync.keys.installPeer(c.actor, { environment: strArg(c.opts, "environment", "the environment").toUpperCase(), purpose: strArg(c.opts, "purpose", "the purpose").toUpperCase(), publicKey: strArg(c.opts, "key", "the key the other side printed"), fingerprint: strArg(c.opts, "fingerprint", "the fingerprint"), reason: c.reason }); return { installed: keyForPeer(r.key), retiredFingerprint: r.retired?.fingerprint ?? null }; } });
+def("sync:key:revoke", { area: SYNC, kind: GRANT, reason: true, summary: "Revoke a key at once (loss or compromise): packages it signed are refused from now on (--id)", preview: (c) => `Revoke synchronization key #${idArg(c.opts)}. This cannot be undone.`, run: async (c) => { const r = await c.svc.sync.keys.revoke(c.actor, { id: idArg(c.opts), reason: c.reason }); return { revoked: keyForPeer(r.key), next: r.next }; } });
+def("sync:full:prepare", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE, once before the first full import: keep rows created here as local-only drafts (D-6)", preview: async (c) => (await c.svc.sync.importer.preparePreview(c.reader)).effect, run: (c) => c.svc.sync.importer.prepare(c.actor, { reason: c.reason }) });
+def("sync:request", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE: write a signed incremental request (your checkpoints) to carry to Production", preview: () => "Write a signed incremental-synchronization request into the sync folder.", run: (c) => c.svc.sync.extract.createIncrementalRequest(c.actor, { reason: c.reason }), show: (d) => `  Request: ${d.requestId}\n  Folder: ${d.path}${nextLine(d)}` });
+def("sync:extract", { area: SYNC, kind: GRANT, reason: true, summary: "PRODUCTION: write a sealed, signed package for the offline workspace (--type FULL, or --type INCREMENTAL --request <folder>)", preview: (c) => `Extract a ${strArg(c.opts, "type", "the type (FULL or INCREMENTAL)").toUpperCase()} package: approved businesses, their menus, categories, collections, orders and reviews, and the customer/vendor accounts they reference (no passwords, 2FA or tokens). Sealed to the installed offline key.`, run: (c) => c.svc.sync.extract.extract(c.actor, { type: strArg(c.opts, "type", "the type").toUpperCase(), requestPath: c.opts.request && c.opts.request !== true ? String(c.opts.request) : null, reason: c.reason }), show: (d) => `  Package: ${d.manifestId} (${d.packageType}, sealed)\n  Folder: ${d.path}\n  Records: ${JSON.stringify(d.counts)}${nextLine(d)}` });
+def("sync:import:preview", { area: SYNC, kind: READ, summary: "OFFLINE: verify a package and show what it holds, without importing (--path <folder>)", run: (c) => c.svc.sync.importer.importPreview(c.reader, { path: strArg(c.opts, "path", "the package folder") }) });
+def("sync:import", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE: verify, decrypt and import a Production package (--path <folder>)", preview: async (c) => { const p = await c.svc.sync.importer.importPreview(c.reader, { path: strArg(c.opts, "path", "the package folder") }); return `Import ${p.packageType} package ${p.manifestId} (signature verified, ${p.alreadyImported ? "ALREADY IMPORTED: nothing will change" : "not yet imported"}). Records: ${JSON.stringify(p.counts)}; deletions: ${p.deletions}.`; }, run: (c) => c.svc.sync.importer.importPackage(c.actor, { path: strArg(c.opts, "path", "the package folder"), reason: c.reason }) });
+def("sync:errors", { area: SYNC, kind: READ, summary: "OFFLINE: unresolved import issues (deferred, failed, protected removals) (--all, --page)", run: (c) => c.svc.sync.status.importErrors(c.reader, syncPage(c.opts)), show: (d, c) => `${grid(d.items, [["ID", (r) => r.id], ["Kind", (r) => r.kind], ["Entity", (r) => r.entityType], ["Ref", (r) => dash(r.syncRef)], ["Problem", (r) => r.message], ["Attempts", (r) => r.attempts], ["Resolved", (r) => at(r.resolvedAt)]], c)}\n  Page ${d.page}/${d.pages}, ${d.total} total` });
+def("sync:error:resolve", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE: mark an import issue resolved after fixing its cause (--id, --resolution)", preview: (c) => `Mark import issue #${idArg(c.opts)} resolved.`, run: (c) => c.svc.sync.importer.resolveError(c.actor, { id: idArg(c.opts), resolution: c.opts.resolution === true ? undefined : c.opts.resolution, reason: c.reason }) });
+def("sync:outbox", { area: SYNC, kind: READ, summary: "OFFLINE: local changes waiting for or sent to Production (--status PENDING|PACKAGED|SUBMITTED|ACCEPTED|REJECTED|FAILED)", run: (c) => c.svc.sync.status.outbox(c.reader, syncPage(c.opts)), show: (d, c) => `${grid(d.items, [["ID", (r) => r.id], ["Entity", (r) => r.entityType], ["Change", (r) => r.operation], ["Status", (r) => r.status], ["By", (r) => r.actor], ["Captured", (r) => at(r.capturedAt)], ["Package", (r) => dash(r.manifestId)], ["Outcome", (r) => dash(r.outcome)]], c)}\n  Page ${d.page}/${d.pages}, ${d.total} total` });
+def("sync:packages", { area: SYNC, kind: READ, summary: "Packages on this side and their lifecycle status (--page)", run: (c) => c.svc.sync.status.packages(c.reader, syncPage(c.opts)), show: (d, c) => `${grid(d.items, pkgCols, c)}\n  Page ${d.page}/${d.pages}, ${d.total} total` });
+def("sync:package:show", { area: SYNC, kind: READ, summary: "One package: lifecycle, entries and receipt (--manifest <id>)", run: (c) => c.svc.sync.status.packageDetail(c.reader, strArg(c.opts, "manifest", "the manifest id")) });
+def("sync:submit:preview", { area: SYNC, kind: READ, summary: "OFFLINE: what the next submission would contain", run: (c) => c.svc.sync.submission.assemblePreview(c.reader) });
+def("sync:submit:assemble", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE: package all pending local changes into a signed submission", preview: async (c) => { const p = await c.svc.sync.submission.assemblePreview(c.reader); return `Package ${p.pendingEntries} pending change(s): ${JSON.stringify(p.byType)}.`; }, run: (c) => c.svc.sync.submission.assemble(c.actor, { reason: c.reason }), show: (d) => `  Package: ${d.package.manifestId} (${d.package.entityCount} entries, ${d.files} image file(s))${nextLine(d)}` });
+def("sync:package:export", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE: copy a submission to the transfer medium and verify the copy (--manifest, --to <folder>)", preview: (c) => `Copy package ${strArg(c.opts, "manifest", "the manifest id")} to ${strArg(c.opts, "to", "the destination folder")} and verify the copy.`, run: (c) => c.svc.sync.submission.exportPackage(c.actor, { manifestId: strArg(c.opts, "manifest", "the manifest id"), to: strArg(c.opts, "to", "the destination folder"), reason: c.reason }) });
+def("sync:package:transfer", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE: record that the submission was handed to Production (--manifest)", preview: (c) => `Record that package ${strArg(c.opts, "manifest", "the manifest id")} was delivered to Production. After this it can no longer be abandoned.`, run: (c) => c.svc.sync.submission.transfer(c.actor, { manifestId: strArg(c.opts, "manifest", "the manifest id"), reason: c.reason }) });
+def("sync:package:abandon", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE: abandon an assembled/exported submission; its changes return to pending (--manifest)", preview: (c) => `Abandon package ${strArg(c.opts, "manifest", "the manifest id")}. Its changes go back to the pending outbox.`, run: (c) => c.svc.sync.submission.abandon(c.actor, { manifestId: strArg(c.opts, "manifest", "the manifest id"), reason: c.reason }) });
+def("sync:package:receive", { area: SYNC, kind: GRANT, reason: true, summary: "PRODUCTION: verify and record an offline submission; nothing is applied yet (--path <folder>)", preview: (c) => `Verify the submission in ${strArg(c.opts, "path", "the package folder")} (signature, hashes, allowed fields). Nothing is applied by this step.`, run: (c) => c.svc.sync.submission.receive(c.actor, { path: strArg(c.opts, "path", "the package folder"), reason: c.reason }) });
+def("sync:package:review", { area: SYNC, kind: READ, summary: "PRODUCTION: the entries of a received submission, before applying (--manifest)", run: (c) => c.svc.sync.submission.review(c.reader, { manifestId: strArg(c.opts, "manifest", "the manifest id") }), show: (d, c) => `${grid(d.entries, [["Entry", (r) => r.outboxEntryId], ["Entity", (r) => r.entityType], ["Change", (r) => r.operation], ["Name", (r) => dash(r.name)], ["Offline actor", (r) => dash(r.origin?.actor_label || r.origin?.actor_role)]], c)}\n  ${d.note}` });
+def("sync:package:apply", { area: SYNC, kind: GRANT, reason: true, summary: "PRODUCTION: validate each entry under Production's rules, apply what passes, write the signed receipt (--manifest)", preview: (c) => `Apply submission ${strArg(c.opts, "manifest", "the manifest id")}. New businesses are created as PENDING approval and collections as drafts; anything that fails Production's rules is rejected, not forced.`, run: (c) => c.svc.sync.submission.apply(c.actor, { manifestId: strArg(c.opts, "manifest", "the manifest id"), reason: c.reason }), show: (d) => `  Package ${d.package.manifestId}: ${d.package.status}\n${table(d.receipt.entries, [["Entry", (r) => r.outbox_entry_id], ["Change", (r) => r.operation], ["Outcome", (r) => r.outcome], ["Reason", (r) => dash(r.reason_code)], ["Production id", (r) => dash(r.production_id)]])}\n  Receipt: ${d.receiptPath}${nextLine(d)}` });
+def("sync:package:confirm", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE: read Production's signed receipt and update the outbox (--receipt <folder>)", preview: (c) => `Read the receipt in ${strArg(c.opts, "receipt", "the receipt folder")} and record Production's decision for each change.`, run: (c) => c.svc.sync.submission.confirm(c.actor, { receiptPath: strArg(c.opts, "receipt", "the receipt folder"), reason: c.reason }) });
+def("sync:outbox:requeue", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE: send a REJECTED or FAILED change again after correcting it (--id)", preview: (c) => `Put outbox entry #${idArg(c.opts)} back in the pending queue.`, run: (c) => c.svc.sync.submission.requeue(c.actor, { id: idArg(c.opts), reason: c.reason }) });
+
+// ── Operations: storage, backup, monitoring, investigations, offline, diagnostics ──
+// Same registry, same safety pipeline as every other command. `guide` adds operation guidance
+// shown by `help <command>` and the interactive menu; anything not given is derived (guidance()).
+const OPS = { storage: "Storage & files", backup: "Backup & recovery", monitor: "Monitoring", inv: "Investigations", offline: "Offline operations", diag: "Diagnostics" };
+const optArg = (o, f) => (o[f] === undefined || o[f] === true ? undefined : String(o[f]));
+const opsPage = (o) => ({ page: o.page, pageSize: o["page-size"], status: o.status, q: o.q, rule: o.rule, subject: o.subject, area: o.area });
+const bytes = (n) => (n == null ? NONE : n >= 1073741824 ? `${(n / 1073741824).toFixed(2)} GB` : `${(n / 1048576).toFixed(1)} MB`);
+const pageLine = (d) => `\n  Page ${d.page}/${d.pages}, ${d.total} total`;
+const areaOpt = (o) => strArg(o, "area", "the storage area (PUBLIC_UPLOADS, PRIVATE_DOCUMENTS, SYNC_PACKAGES, BACKUPS, RUNTIME)").toUpperCase();
+
+def("storage:usage", { area: OPS.storage, kind: READ, summary: "Storage use per area (public images, private documents, sync packages, backups, runtime), quotas, growth", run: (c) => c.svc.ops.storage.usage(c.reader), show: (d, c) => `  Environment: ${d.environment} · storage folder ${d.storageRoot} · total ${bytes(d.totalBytes)}${d.disk ? ` · disk free ${bytes(d.disk.freeBytes)} of ${bytes(d.disk.totalBytes)}` : ""}\n${grid(d.areas, [["Area", (r) => r.area], ["Files", (r) => r.files], ["Used", (r) => bytes(r.bytes)], ["Quota", (r) => (r.quota ? bytes(r.quota.limitBytes) : "none")], ["% used", (r) => dash(r.percentOfQuota)], ["State", (r) => r.state], ["Retention", (r) => (r.quota?.retentionDays ? `${r.quota.retentionDays} d` : NONE)], ["Added 7 d", (r) => bytes(r.growth.last7Days)]], c)}` });
+def("storage:files", { area: OPS.storage, kind: READ, summary: "Files of one area and why each is kept (--area, --status REFERENCED|PROTECTED|ORPHANED|EXPIRED, --q, --page)", run: (c) => c.svc.ops.storage.files(c.reader, { ...opsPage(c.opts), area: areaOpt(c.opts) }), show: (d, c) => `  ${d.area}: ${Object.entries(d.counts).map(([k, v]) => `${k} ${v}`).join(", ") || "no files"}\n${grid(d.items, [["File", (r) => r.file], ["Size", (r) => bytes(r.bytes)], ["Modified", (r) => at(r.modifiedAt)], ["Status", (r) => r.status], ["Why", (r) => r.why]], c)}${pageLine(d)}` });
+def("storage:integrity", { area: OPS.storage, kind: READ, summary: "Check files are what they claim (image/PDF signatures, synchronized image hashes, package hashes, backup checksums) (--area)", run: (c) => c.svc.ops.storage.verifyIntegrity(c.reader, { area: areaOpt(c.opts) }), show: (d) => `  ${d.area}: ${d.checked} checked, ${d.problems.length} problem(s)\n${table(d.problems, [["File", (r) => r.file], ["Problem", (r) => r.problem]])}` });
+def("storage:quota:set", { area: OPS.storage, kind: GRANT, reason: true, summary: "Set an area's quota, warning level and retention (--area, --limit-mb, --warn-percent, --retention-days)", guide: { changes: "The quota of one storage area (before and after are audited).", risk: "Too low a quota refuses new uploads, packages or backups in that area until space is freed. Reversible: set it again or storage:quota:remove." }, preview: (c) => `Set the ${areaOpt(c.opts)} quota to ${strArg(c.opts, "limit-mb", "the limit in MB")} MB (warning at ${optArg(c.opts, "warn-percent") ?? 80}%, retention ${optArg(c.opts, "retention-days") ? `${c.opts["retention-days"]} days` : "none"}).`, run: (c) => c.svc.ops.storage.setQuota(c.actor, { area: areaOpt(c.opts), limitBytes: Math.round(Number(strArg(c.opts, "limit-mb", "the limit in MB")) * 1048576), warnPercent: optArg(c.opts, "warn-percent") ?? 80, retentionDays: optArg(c.opts, "retention-days") ?? null, reason: c.reason }) });
+def("storage:quota:remove", { area: OPS.storage, kind: GRANT, reason: true, summary: "Remove an area's quota: no limit, no retention policy (--area)", preview: (c) => `Remove the quota of ${areaOpt(c.opts)}: no limit and no retention policy.`, run: (c) => c.svc.ops.storage.removeQuota(c.actor, { area: areaOpt(c.opts), reason: c.reason }) });
+def("storage:cleanup:preview", { area: OPS.storage, kind: READ, summary: "What a cleanup of one area would move to quarantine, and what is kept and why (--area)", run: (c) => c.svc.ops.storage.cleanupPreview(c.reader, { area: areaOpt(c.opts) }), show: (d, c) => `  ${d.note ?? d.effect}\n  Kept: ${Object.entries(d.kept || {}).map(([k, v]) => `${k} ${v}`).join(", ") || NONE}\n${grid(d.candidates, [["File", (r) => r.file], ["Size", (r) => bytes(r.bytes)], ["Status", (r) => r.status], ["Why", (r) => r.why]], c)}` });
+def("storage:cleanup", { area: OPS.storage, kind: GRANT, reason: true, summary: "Move orphaned / expired files of one area to quarantine; recoverable (--area)", guide: { changes: "Moves exactly the previewed files to storage/quarantine/<batch>. Files referenced by records, pending submissions, open sync errors, evidence, audit entries, active packages, protected backups or the latest verified backup are never touched.", risk: "Recoverable with storage:quarantine:restore until the batch is purged. If the set of files changed after the preview, nothing moves.", next: "Check the site, then storage:quarantine:purge the batch once sure." }, preview: async (c) => { const p = await c.svc.ops.storage.cleanupPreview(c.reader, { area: areaOpt(c.opts) }); c.cleanupToken = p.token; return `${p.note ?? p.effect}\n${p.candidates.slice(0, 20).map((f) => `  - ${f.file} (${f.status}: ${f.why})`).join("\n")}${p.candidates.length > 20 ? `\n  … and ${p.candidates.length - 20} more` : ""}`; }, run: (c) => c.svc.ops.storage.cleanup(c.actor, { area: areaOpt(c.opts), token: c.cleanupToken, reason: c.reason }) });
+def("storage:quarantine", { area: OPS.storage, kind: READ, summary: "Cleanup batches waiting in quarantine", run: (c) => c.svc.ops.storage.quarantine(c.reader), show: (d) => table(d.batches, [["Batch", (r) => r.batch], ["Area", (r) => r.area], ["Files", (r) => r.files], ["Size", (r) => bytes(r.bytes)], ["Moved", (r) => at(r.movedAt)], ["By", (r) => r.by]]) });
+def("storage:quarantine:restore", { area: OPS.storage, kind: GRANT, reason: true, summary: "Put a cleanup batch back where it was (--batch)", preview: (c) => `Restore quarantine batch ${strArg(c.opts, "batch", "the batch id")} to its original folder.`, run: (c) => c.svc.ops.storage.restoreQuarantine(c.actor, { batch: strArg(c.opts, "batch", "the batch id"), reason: c.reason }) });
+def("storage:quarantine:purge", { area: OPS.storage, kind: GRANT, reason: true, summary: "PERMANENTLY delete a quarantine batch (--batch)", guide: { risk: "Irreversible: the files are deleted from disk." }, preview: (c) => `PERMANENTLY delete quarantine batch ${strArg(c.opts, "batch", "the batch id")}. This cannot be undone.`, run: (c) => c.svc.ops.storage.purgeQuarantine(c.actor, { batch: strArg(c.opts, "batch", "the batch id"), reason: c.reason }) });
+
+const backupCols = [["ID", (r) => r.id], ["File", (r) => r.file], ["Kind", (r) => r.kind], ["Status", (r) => r.status], ["Size", (r) => bytes(r.sizeBytes)], ["Created", (r) => at(r.createdAt)], ["Verified", (r) => at(r.verifiedAt)], ["Protected", (r) => yes(r.protected)]];
+const checksTable = (d) => table(d.checks || [], [["Check", (r) => r.check], ["Result", (r) => (r.ok ? "OK" : "FAILED")], ["Detail", (r) => r.detail]]);
+def("backup:list", { area: OPS.backup, kind: READ, summary: "Backups of this database, newest first, and the latest verified one (--page)", run: (c) => c.svc.ops.backup.list(c.reader, opsPage(c.opts)), show: (d, c) => `  Environment: ${d.environment}${d.available ? "" : " (backups are for local databases only)"} · latest verified: ${d.latestVerified ? `#${d.latestVerified.id} ${at(d.latestVerified.createdAt)}` : "none"}\n${grid(d.items, backupCols, c)}${pageLine(d)}` });
+def("backup:create", { area: OPS.backup, kind: GRANT, reason: true, summary: "LOCAL databases only: back up this database (pg_dump custom format) and verify it", guide: { why: "A verified backup is the way back after a mistake, a failed migration or a broken disk.", changes: "Writes <name>.dump and <name>.dump.json to storage/backups and records them. The database itself is not changed.", risk: "None to data. Uses disk space (BACKUPS quota).", next: "Keep a copy of important backups off this computer." }, preview: () => "Back up the whole database this process uses, then verify the file (checksum, readability, identity, PostgreSQL and migration compatibility).", run: (c) => c.svc.ops.backup.create(c.actor, { reason: c.reason }), show: (d) => `  Backup #${d.backup.id} ${d.backup.file}: ${d.backup.status} (${bytes(d.backup.sizeBytes)})\n${checksTable(d.verification)}` });
+def("backup:verify", { area: OPS.backup, kind: GRANT, reason: true, summary: "Re-check a backup: checksum, readability, identity, PostgreSQL and migration compatibility (--id)", guide: { changes: "The backup's verification status (and an audit entry).", risk: "None." }, preview: (c) => `Verify backup #${idArg(c.opts)}; its status is updated and the check is audited.`, run: (c) => c.svc.ops.backup.verify(c.actor, { id: idArg(c.opts) }), show: (d) => `  Backup #${d.backup.id}: ${d.status}\n${checksTable(d)}` });
+def("backup:protect", { area: OPS.backup, kind: GRANT, reason: true, summary: "Protect a backup from retention cleanup, or --off to unprotect (--id)", preview: (c) => `${c.opts.off ? "Unprotect" : "Protect"} backup #${idArg(c.opts)}.`, run: (c) => c.svc.ops.backup.setProtected(c.actor, { id: idArg(c.opts), protect: !c.opts.off, reason: c.reason }) });
+def("backup:restore:preview", { area: OPS.backup, kind: READ, summary: "What a restore would do, compatibility, and whether it is allowed (--id)", run: (c) => c.svc.ops.backup.restorePreview(c.reader, { id: idArg(c.opts) }) });
+def("backup:restore", { area: OPS.backup, kind: GRANT, reason: true, summary: "LOCAL only: replace this database with a verified backup after a safety backup (--id, --confirm-database)", guide: { why: "Return a local workspace or test database to an earlier verified state.", changes: "EVERY table of the target database is replaced by the backup in one transaction. A verified SAFETY backup is taken first; backup history is carried over.", risk: "Changes made after the backup are lost (recoverable from the safety backup). Refused for Production, unknown or remote databases, unverified or incompatible backups, cross-environment restores, and while an IsokoHub server is running on the target.", next: "Start the server again and check offline:status / system:diagnostics." }, preview: async (c) => { const p = await c.svc.ops.backup.restorePreview(c.reader, { id: idArg(c.opts) }); return [`Restore backup #${p.backup.id} (${p.backup.file}${p.source ? `, ${p.source.environment}/${p.source.database}` : ""}, ${at(p.backup.createdAt)})`, `into ${p.target ? `${p.target.environment}/${p.target.database} on ${p.target.host}:${p.target.port}` : NONE}.`, `Migrations: ${p.migrationCompatibility.explain}`, p.impact, p.recovery, p.canRestore ? "Allowed." : `REFUSED: ${p.blockers.join(" ")}`].join("\n"); }, run: (c) => c.svc.ops.backup.restore(c.actor, { id: idArg(c.opts), confirmDatabase: optArg(c.opts, "confirm-database"), reason: c.reason }) });
+
+def("monitor:overview", { area: OPS.monitor, kind: READ, summary: "Rules by stage, open alerts, investigations, pending enforcement and appeals", run: (c) => c.svc.ops.monitoring.overview(c.reader) });
+def("monitor:rules", { area: OPS.monitor, kind: READ, summary: "Monitoring rules, their stage (OBSERVATION → SHADOW → REVIEW → ACTIVE, or RETIRED) and settings", run: (c) => c.svc.ops.monitoring.rules(c.reader), show: (d, c) => `${d.initialized ? "" : "  Rules are created by the first monitor:evaluate.\n"}${grid(d.rules, [["Rule", (r) => r.key], ["Stage", (r) => r.stage], ["Severity", (r) => r.severity], ["Settings", (r) => JSON.stringify(r.params)], ["Signals", (r) => r.signals], ["Alerts", (r) => r.alerts], ["Last run", (r) => at(r.lastEvaluatedAt)]], c)}` });
+def("monitor:evaluate", { area: OPS.monitor, kind: GRANT, reason: true, summary: "Run every non-retired rule now; records signals (alerts only for REVIEW/ACTIVE rules)", guide: { why: "Monitoring runs only when asked: there is no background polling.", changes: "New signals (one per subject per rule window) and, for REVIEW/ACTIVE rules, alerts. Nothing is enforced.", risk: "None: observation only." }, preview: () => "Evaluate all monitoring rules once.", run: (c) => c.svc.ops.monitoring.evaluate(c.actor, { reason: c.reason }), show: (d) => table(d.rules, [["Rule", (r) => r.rule], ["Stage", (r) => r.stage], ["Findings", (r) => r.findings], ["New signals", (r) => r.newSignals], ["New alerts", (r) => r.newAlerts]]) });
+def("monitor:rule:stage", { area: OPS.monitor, kind: GRANT, reason: true, summary: "Move a rule one stage forward, demote it, or RETIRE it (--rule, --stage)", guide: { risk: "Promotion is never automatic. ACTIVE rules can lead to enforcement, but only through an investigation and the Owner's approval. Reversible: demote or retire." }, preview: (c) => `Move rule ${strArg(c.opts, "rule", "the rule key")} to ${strArg(c.opts, "stage", "the stage").toUpperCase()}.`, run: (c) => c.svc.ops.monitoring.setStage(c.actor, { key: strArg(c.opts, "rule", "the rule key"), stage: strArg(c.opts, "stage", "the stage"), reason: c.reason }) });
+def("monitor:rule:params", { area: OPS.monitor, kind: GRANT, reason: true, summary: "Calibrate a rule's thresholds (--rule, --set count=3,days=30)", preview: (c) => `Change the settings of ${strArg(c.opts, "rule", "the rule key")} to ${strArg(c.opts, "set", "the settings, e.g. count=3")}.`, run: (c) => c.svc.ops.monitoring.setParams(c.actor, { key: strArg(c.opts, "rule", "the rule key"), params: Object.fromEntries(strArg(c.opts, "set", "the settings").split(",").map((kv) => kv.split("=").map((x) => x.trim()))), reason: c.reason }) });
+def("monitor:signals", { area: OPS.monitor, kind: READ, summary: "Recorded signals (--rule, --subject, --page)", run: (c) => c.svc.ops.monitoring.signals(c.reader, opsPage(c.opts)), show: (d, c) => `${grid(d.items, [["ID", (r) => r.id], ["Rule", (r) => r.rule], ["Stage", (r) => r.stage], ["Subject", (r) => r.subject], ["Summary", (r) => r.summary], ["Seen", (r) => at(r.observedAt)], ["Alert", (r) => dash(r.alert?.status)]], c)}${pageLine(d)}` });
+def("monitor:alerts", { area: OPS.monitor, kind: READ, summary: "Alerts (--status OPEN|ACKNOWLEDGED|DISMISSED|ESCALATED, --page)", run: (c) => c.svc.ops.monitoring.alerts(c.reader, opsPage(c.opts)), show: (d, c) => `${grid(d.items, [["ID", (r) => r.id], ["Rule", (r) => r.rule], ["Severity", (r) => r.severity], ["Status", (r) => r.status], ["Subject", (r) => r.subject], ["Summary", (r) => r.summary], ["Investigation", (r) => dash(r.investigation)]], c)}${pageLine(d)}` });
+def("monitor:alert:handle", { area: OPS.monitor, kind: GRANT, reason: true, summary: "Acknowledge or dismiss an alert (--id, --action acknowledge|dismiss, --note)", preview: (c) => `${strArg(c.opts, "action", "acknowledge or dismiss")} alert #${idArg(c.opts)}.`, run: (c) => c.svc.ops.monitoring.handleAlert(c.actor, { id: idArg(c.opts), action: strArg(c.opts, "action", "the action"), note: optArg(c.opts, "note"), reason: c.reason }) });
+
+const invArg = (o) => strArg(o, "ref", "the investigation reference (INV-YYYY-NNNN) or id");
+def("investigation:list", { area: OPS.inv, kind: READ, summary: "Investigations (--status OPEN|IN_REVIEW|FINDINGS_RECORDED|CLOSED, --q, --page)", run: (c) => c.svc.ops.monitoring.listInvestigations(c.reader, opsPage(c.opts)), show: (d, c) => `${grid(d.items, [["Reference", (r) => r.reference], ["Title", (r) => r.title], ["Subject", (r) => r.subject], ["Status", (r) => r.status], ["Outcome", (r) => dash(r.outcome)], ["Evidence", (r) => r.evidence], ["Assigned", (r) => dash(r.assignedTo)], ["Opened", (r) => at(r.openedAt)]], c)}${pageLine(d)}` });
+def("investigation:show", { area: OPS.inv, kind: READ, summary: "One investigation: alerts, evidence (with integrity check), enforcement, appeals (--ref)", run: (c) => c.svc.ops.monitoring.getInvestigation(c.reader, { investigation: invArg(c.opts) }) });
+def("investigation:open", { area: OPS.inv, kind: GRANT, reason: true, summary: "Open an investigation (--title, --subject-type, --subject-id, --alerts 1,2, --assign)", guide: { changes: "A new investigation (INV-YYYY-NNNN); the listed alerts are escalated; the signals and a snapshot of the subject are preserved as evidence." }, preview: (c) => `Open investigation "${strArg(c.opts, "title", "a title")}" about ${strArg(c.opts, "subject-type", "the subject type (User, Vendor, Review, …)")} ${optArg(c.opts, "subject-id") ?? ""}${c.opts.alerts ? ` with alerts ${c.opts.alerts}` : ""}.`, run: (c) => c.svc.ops.monitoring.openInvestigation(c.actor, { title: strArg(c.opts, "title", "a title"), subjectType: strArg(c.opts, "subject-type", "the subject type"), subjectId: optArg(c.opts, "subject-id"), alertIds: list(c.opts.alerts), assignedTo: optArg(c.opts, "assign"), reason: c.reason }) });
+def("investigation:note", { area: OPS.inv, kind: GRANT, reason: true, summary: "Add a note to the evidence; append-only (--ref, --note)", preview: (c) => `Add a note to ${invArg(c.opts)}. Evidence can never be edited or deleted.`, run: (c) => c.svc.ops.monitoring.addNote(c.actor, { investigation: invArg(c.opts), note: strArg(c.opts, "note", "the note"), reason: c.reason }) });
+def("investigation:evidence:audit", { area: OPS.inv, kind: GRANT, reason: true, summary: "Preserve the subject's audit trail (up to 500 entries) as evidence (--ref)", preview: (c) => `Copy the audit trail of ${invArg(c.opts)}'s subject into its evidence.`, run: (c) => c.svc.ops.monitoring.collectAuditEvidence(c.actor, { investigation: invArg(c.opts), reason: c.reason }) });
+def("investigation:assign", { area: OPS.inv, kind: GRANT, reason: true, summary: "Assign an investigation (--ref, --to; leave --to out to unassign)", preview: (c) => `Assign ${invArg(c.opts)} to ${optArg(c.opts, "to") ?? "nobody"}.`, run: (c) => c.svc.ops.monitoring.assign(c.actor, { investigation: invArg(c.opts), assignedTo: optArg(c.opts, "to"), reason: c.reason }) });
+def("investigation:findings", { area: OPS.inv, kind: GRANT, reason: true, summary: "Record findings (--ref, --outcome CONFIRMED|NOT_CONFIRMED|FALSE_POSITIVE|INCONCLUSIVE, --finding)", guide: { risk: "CONFIRMED needs evidence and is what allows enforcement to be proposed." }, preview: (c) => `Record outcome ${strArg(c.opts, "outcome", "the outcome").toUpperCase()} for ${invArg(c.opts)}.`, run: (c) => c.svc.ops.monitoring.recordFindings(c.actor, { investigation: invArg(c.opts), outcome: strArg(c.opts, "outcome", "the outcome"), finding: strArg(c.opts, "finding", "the finding"), reason: c.reason }) });
+def("investigation:close", { area: OPS.inv, kind: GRANT, reason: true, summary: "Close an investigation after findings (--ref, --resolution)", preview: (c) => `Close ${invArg(c.opts)}.`, run: (c) => c.svc.ops.monitoring.close(c.actor, { investigation: invArg(c.opts), resolution: optArg(c.opts, "resolution"), reason: c.reason }) });
+def("investigation:reopen", { area: OPS.inv, kind: GRANT, reason: true, summary: "Reopen a closed investigation (--ref)", preview: (c) => `Reopen ${invArg(c.opts)}.`, run: (c) => c.svc.ops.monitoring.reopen(c.actor, { investigation: invArg(c.opts), reason: c.reason }) });
+def("enforcement:propose", { area: OPS.inv, kind: GRANT, reason: true, summary: "Propose an action after CONFIRMED findings (--ref, --action WARNING|VENDOR_LOCAL_SUSPENSION|REVIEW_HIDE|ACCOUNT_SUSPENSION|OTHER, --subject-id)", guide: { changes: "A PROPOSED enforcement record. Nothing happens to the subject until the Owner approves and it is applied." }, preview: (c) => `Propose ${strArg(c.opts, "action", "the action").toUpperCase()} in ${invArg(c.opts)}.`, run: (c) => c.svc.ops.monitoring.proposeEnforcement(c.actor, { investigation: invArg(c.opts), action: strArg(c.opts, "action", "the action"), subjectId: optArg(c.opts, "subject-id"), reason: c.reason }) });
+def("enforcement:decide", { area: OPS.inv, kind: GRANT, reason: true, summary: "Owner decision on a proposed action (--id, --approve or --reject)", preview: (c) => `${c.opts.approve ? "APPROVE" : c.opts.reject ? "REJECT" : "(give --approve or --reject)"} enforcement #${idArg(c.opts)}.`, run: (c) => { if (!c.opts.approve === !c.opts.reject) throw new CliError("Give exactly one of --approve or --reject. Nothing was changed."); return c.svc.ops.monitoring.decideEnforcement(c.actor, { id: idArg(c.opts), approve: !!c.opts.approve, reason: c.reason }); } });
+def("enforcement:apply", { area: OPS.inv, kind: GRANT, reason: true, summary: "Apply an approved action through the normal platform service; before/after kept as evidence (--id)", guide: { risk: "Takes effect at once (for example a suspension). Reversible with enforcement:reverse or an overturned appeal." }, preview: (c) => `Apply approved enforcement #${idArg(c.opts)}.`, run: (c) => c.svc.ops.monitoring.applyEnforcement(c.actor, { id: idArg(c.opts), reason: c.reason }) });
+def("enforcement:reverse", { area: OPS.inv, kind: GRANT, reason: true, summary: "Reverse an applied action (--id)", preview: (c) => `Reverse enforcement #${idArg(c.opts)}.`, run: (c) => c.svc.ops.monitoring.reverseEnforcement(c.actor, { id: idArg(c.opts), reason: c.reason }) });
+def("appeal:submit", { area: OPS.inv, kind: GRANT, reason: true, summary: "Record an appeal against an enforcement action (--enforcement, --statement)", preview: (c) => `Record an appeal against enforcement #${strArg(c.opts, "enforcement", "the enforcement id")}.`, run: (c) => c.svc.ops.monitoring.submitAppeal(c.actor, { enforcement: strArg(c.opts, "enforcement", "the enforcement id"), statement: strArg(c.opts, "statement", "the statement"), reason: c.reason }) });
+def("appeal:decide", { area: OPS.inv, kind: GRANT, reason: true, summary: "Decide an appeal: UNDER_REVIEW, UPHELD or OVERTURNED; overturned reverses the action (--id, --decision)", preview: (c) => `Decide appeal #${idArg(c.opts)}: ${strArg(c.opts, "decision", "the decision").toUpperCase()}.`, run: (c) => c.svc.ops.monitoring.decideAppeal(c.actor, { id: idArg(c.opts), decision: strArg(c.opts, "decision", "the decision"), reason: c.reason }) });
+
+def("offline:status", { area: OPS.offline, kind: READ, summary: "The offline workspace: last Production import, local drafts, pending changes, session, backup, migrations", run: (c) => c.svc.ops.offline.status(c.reader) });
+def("offline:sessions", { area: OPS.offline, kind: READ, summary: "Offline working sessions with the sync state at start and end (--page)", run: (c) => c.svc.ops.offline.sessions(c.reader, opsPage(c.opts)), show: (d, c) => `${grid(d.items, [["ID", (r) => r.id], ["Started", (r) => at(r.startedAt)], ["Ended", (r) => at(r.endedAt)], ["Operator", (r) => dash(r.operator)], ["Pending at end", (r) => dash(r.atEnd?.outbox?.PENDING)], ["Notes", (r) => dash(r.notes)]], c)}${pageLine(d)}` });
+def("offline:session:start", { area: OPS.offline, kind: GRANT, reason: true, summary: "OFFLINE: open a working session; records the sync state now (--notes)", preview: () => "Open an offline working session.", run: (c) => c.svc.ops.offline.startSession(c.actor, { notes: optArg(c.opts, "notes"), reason: c.reason }) });
+def("offline:session:end", { area: OPS.offline, kind: GRANT, reason: true, summary: "OFFLINE: close the working session; records the sync state now (--notes)", preview: () => "Close the open offline working session.", run: (c) => c.svc.ops.offline.endSession(c.actor, { notes: optArg(c.opts, "notes"), reason: c.reason }) });
+def("system:diagnostics", { area: OPS.diag, kind: READ, summary: "Environment, database, migrations with checksums, process, running servers, sync keys and health checks", run: (c) => c.svc.ops.diagnostics.report(c.reader), show: (d) => `  ${d.environment} · ${d.database.type} ${d.database.name} on ${d.database.host}:${d.database.port} · PostgreSQL ${d.database.serverVersion} · ${d.database.latencyMs} ms · read-only connection: ${yes(d.database.readOnlyConnection)}\n  Node ${d.process.node} · memory ${d.process.rssMB} MB · migrations ${d.migrations.applied}/${d.migrations.code}\n${table(d.checks, [["Check", (r) => r.check], ["Result", (r) => (r.ok ? "OK" : "PROBLEM")], ["Detail", (r) => r.detail]])}\n  Running servers: ${d.runningServers.filter((s) => s.alive).map((s) => `${s.environment}/${s.database} pid ${s.pid} port ${s.port}`).join("; ") || "none"}` });
+
+// ── The 12 areas of the interactive menu (every command belongs to exactly one) ──
+export const MENU = [
+  { key: "overview", title: "Platform Overview", about: "What is happening on the platform right now.", match: (n) => ["platform:overview", "platform:security-status", "sync:status", "monitor:overview"].includes(n) },
+  { key: "offline", title: "Offline Operations", about: "The offline workspace: its state and working sessions.", match: (n) => n.startsWith("offline:") || n === "vendor:note" },
+  { key: "sync", title: "Synchronization", about: "Keys, Production → Offline packages, Offline → Production submissions, receipts and recovery.", match: (n) => n.startsWith("sync:") },
+  { key: "marketplace", title: "Marketplace Management", about: "Customers, businesses, business staff, reviews and categories.", match: (n) => /^(customer|vendor|business|staff|review|category):/.test(n) },
+  { key: "admins", title: "Platform Administration", about: "Administrators: appointment, responsibilities, access.", match: (n) => n.startsWith("admin:") },
+  { key: "people", title: "Support & Recruitment", about: "Support cases, vacancies, applications, interviews and offers.", match: (n) => /^(support|recruitment|vacancy|application|interview|offer):/.test(n) },
+  { key: "monitoring", title: "Monitoring & Investigations", about: "Rules, signals, alerts, investigations, evidence, enforcement and appeals.", match: (n) => /^(monitor|investigation|enforcement|appeal):/.test(n) },
+  { key: "storage", title: "Storage & File Management", about: "Usage, quotas, protected files, cleanup, quarantine and integrity.", match: (n) => n.startsWith("storage:") },
+  { key: "backup", title: "Backup & Recovery", about: "Local database backups, verification, restore preview and restore.", match: (n) => n.startsWith("backup:") },
+  { key: "security", title: "Security & Access Control", about: "The Owner account, two-factor, sessions, recovery and account lookup.", match: (n) => n.startsWith("owner:") || n === "user:find" },
+  { key: "audit", title: "Audit & Reports", about: "The platform audit log and reports.", match: (n) => n === "platform:audit:list" || n.endsWith(":audit") || n === "investigation:evidence:audit" },
+  { key: "system", title: "System Configuration & Diagnostics", about: "Platform settings and system health.", match: (n) => /^(settings|system):/.test(n) },
+];
+export const menuOf = (name) => MENU.find((m) => m.match(name)) ?? null;
+
+const FLAG_HELP = {
+  id: "the record's numeric id", reason: "why (kept in the audit log)", q: "search text", page: "page number", "page-size": "rows per page", status: "a status filter", layout: "table | cards",
+  area: "PUBLIC_UPLOADS | PRIVATE_DOCUMENTS | SYNC_PACKAGES | BACKUPS | RUNTIME", "limit-mb": "the limit in MB", "warn-percent": "warning level, % of the quota", "retention-days": "keep files this many days",
+  rule: "a monitoring rule key", stage: "OBSERVATION | SHADOW | REVIEW | ACTIVE | RETIRED", ref: "INV-YYYY-NNNN", outcome: "CONFIRMED | NOT_CONFIRMED | FALSE_POSITIVE | INCONCLUSIVE", decision: "UNDER_REVIEW | UPHELD | OVERTURNED", batch: "a quarantine batch id", "confirm-database": "the target database name, typed in full",
+};
+const EXAMPLE_VALUE = { id: "12", area: "PUBLIC_UPLOADS", stage: "SHADOW", outcome: "CONFIRMED", decision: "UPHELD", ref: "INV-2026-0001", "limit-mb": "2048", rule: "reviews.burst", action: "acknowledge" };
+
+/** Guidance for one command: its explicit `guide` where given, otherwise derived from its definition. */
+export function guidance(cmd) {
+  const g = cmd.guide || {};
+  const env = /^(OFFLINE|PRODUCTION|LOCAL[a-z ]*)\b[^:]*:/.exec(cmd.summary);
+  const flags = [...new Set([...cmd.summary.matchAll(/--([a-z][a-z0-9-]*)/g)].map((m) => m[1]))];
+  const ownerCode = cmd.kind === GRANT || !!cmd.ownerAuthorization;
+  const menu = menuOf(cmd.name);
+  const rw = typeof cmd.kind === "function" ? "write" : cmd.kind;
+  return {
+    name: cmd.name, area: menu?.title ?? cmd.area, what: cmd.summary,
+    why: g.why ?? menu?.about ?? "",
+    environment: g.environment ?? (env ? `${env[1].trim()} only (refused elsewhere)` : "Any: it acts on the database this process is connected to (shown first when it runs)"),
+    permission: rw === READ ? "Platform owner at the server terminal; read-only database connection; personal data masked (--show-private needs the Owner code)." : rw === "external" ? "Its own guided script." : `An interactive terminal, typed confirmation, your name and a reason${ownerCode ? ", and the platform owner's current authenticator code" : ""}. Audited. Cannot be piped or scripted.`,
+    inputs: flags.map((f) => ({ flag: `--${f}`, meaning: FLAG_HELP[f] ?? "" })),
+    example: `npm run ops -- ${cmd.name}${flags.filter((f) => !["page", "page-size", "layout", "q", "status"].includes(f)).slice(0, 3).map((f) => ` --${f} ${EXAMPLE_VALUE[f] ?? "<value>"}`).join("")}`,
+    changes: g.changes ?? (rw === READ ? "Nothing." : "What the preview shows, saved with an audit entry."),
+    outcome: g.outcome ?? (rw === READ ? "A table (JSON with --json)." : "\"✓ Done.\" and the stored result, printed only after it is saved. Cancelling says \"Nothing was changed.\""),
+    risk: g.risk ?? (rw === READ ? "None." : rw === REMOVE ? "Takes access away at once; reversible with the matching reinstate/restore command." : "Check the preview. Reversible only where a matching command exists."),
+    next: g.next ?? "",
+  };
+}
+
+export function commandHelp(name) {
+  const cmd = COMMANDS[name];
+  if (!cmd) return null;
+  const g = guidance(cmd);
+  return [
+    `${g.name}  (${g.area})`, "",
+    `  What it does   ${g.what}`, g.why && `  Why            ${g.why}`, `  Environment    ${g.environment}`, `  Permission     ${g.permission}`,
+    `  Inputs         ${g.inputs.length ? g.inputs.map((i) => `${i.flag}${i.meaning ? ` (${i.meaning})` : ""}`).join(", ") : "none"}`,
+    `  Example        ${g.example}`, `  What changes   ${g.changes}`, `  Result         ${g.outcome}`, `  Risk           ${g.risk}`, g.next && `  Next           ${g.next}`,
+  ].filter(Boolean).join("\n");
+}
+
+export function searchCommands(text) {
+  const words = String(text || "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  return Object.values(COMMANDS).filter((c) => { const hay = `${c.name} ${c.summary} ${c.area} ${menuOf(c.name)?.title ?? ""}`.toLowerCase(); return words.every((w) => hay.includes(w)); });
+}
+
+const kindTag = (c) => (typeof c.kind === "function" ? "write" : c.kind === READ ? "read " : c.kind === "external" ? "ext. " : "write");
+export function catalogue(cmds = Object.values(COMMANDS)) {
+  return MENU.map((m, i) => { const mine = cmds.filter((c) => menuOf(c.name)?.key === m.key); return mine.length ? [`${i + 1}. ${m.title}`, ...mine.map((c) => `   ${c.name.padEnd(32)} ${kindTag(c)}  ${c.summary}`), ""].join("\n") : null; }).filter(Boolean).join("\n");
+}
+
+/**
+ * The interactive menu (npm run ops with no command, in a terminal). Every command it starts goes
+ * through run(): the same checks, confirmations, reasons and Owner code as when typed directly.
+ */
+export async function interactive(io, deps) {
+  const say = (s) => io.print(s);
+  say(`\nIsokoHub Operations  ·  ${deps.environment ?? "environment unknown"}  ·  database: ${deps.hostLabel ? deps.hostLabel() : "?"}\n  Numbers choose · B back · H help · S search · L list all · Q quit`);
+  let area = null;
+  for (;;) {
+    // An area lists its own commands and shortcuts to related ones (e.g. every *:audit under Audit).
+    const items = area ? Object.values(COMMANDS).filter((c) => area.match(c.name)) : MENU;
+    say(area ? `\n${area.title}: ${area.about}` : "\nMain menu");
+    items.forEach((it, i) => say(`  ${String(i + 1).padStart(2)}. ${area ? `${it.name.padEnd(30)} ${kindTag(it)}  ${it.summary.slice(0, 90)}` : it.title}`));
+    const answer = (await io.ask(area ? "\nNumber (H <n> help, B back, S search, Q quit): " : "\nArea number (S search, L list, H help, Q quit): ")).trim();
+    const key = answer.toLowerCase();
+    if (key === "" ) continue;
+    if (key === "q" || key === "quit") { say("Goodbye."); return 0; }
+    if (key === "b") { area = null; continue; }
+    if (key === "l") { say(catalogue()); continue; }
+    if (key === "s" || key.startsWith("s ")) {
+      const q = key === "s" ? (await io.ask("Search for: ")).trim() : answer.slice(2).trim();
+      const found = searchCommands(q);
+      say(found.length ? catalogue(found) : `No command matches "${q}".`);
+      continue;
+    }
+    if (key === "h" || key.startsWith("h ")) {
+      const n = Number(key.slice(1).trim());
+      const named = COMMANDS[answer.slice(2).trim()];
+      say(named ? commandHelp(named.name) : area && items[n - 1] ? commandHelp(items[n - 1].name) : area ? catalogue(items) : catalogue());
+      continue;
+    }
+    const n = Number(key);
+    if (!Number.isInteger(n) || n < 1 || n > items.length) { say("Choose a number from the list."); continue; }
+    if (!area) { area = items[n - 1]; continue; }
+    const cmd = items[n - 1];
+    say(`\n${commandHelp(cmd.name)}\n`);
+    const argv = [cmd.name];
+    for (const input of guidance(cmd).inputs) {
+      if (input.flag === "--reason") continue; // asked by the safety steps of run()
+      const v = (await io.ask(`  ${input.flag}${input.meaning ? ` (${input.meaning})` : ""}; Enter to skip: `)).trim();
+      if (v) argv.push(input.flag, v);
+    }
+    if ((await io.ask(`Run: ${argv.join(" ")} ? [y/N] `)).trim().toLowerCase() !== "y") { say("Not run. Nothing was changed."); continue; }
+    if (deps.runCommand) deps.runCommand(argv);
+    else await run(argv, io, deps);
+  }
+}
+
 export function helpText(areaFilter = "") {
   const areas = {};
   for (const cmd of Object.values(COMMANDS)) (areas[cmd.area] ||= []).push(cmd);
@@ -564,6 +789,17 @@ async function authorizeReveal(data, { name, io, deps, status }) {
 export async function run(argv, io, deps) {
   const opts = parseArgs(argv);
   const name = opts._.shift();
+  // No command in a real terminal: the interactive 12-area menu (same safety steps as below).
+  if (!name && io.isTTY && !opts.json && opts.help === undefined) return interactive(io, deps);
+  if (name === "list") { io.print(catalogue()); return 0; }
+  if (name === "search") {
+    const words = [...opts._, typeof opts.q === "string" ? opts.q : ""].join(" ").trim();
+    const found = searchCommands(words);
+    io.print(found.length ? catalogue(found) : `No command matches "${words}". Run: npm run ops -- list`);
+    return found.length ? 0 : 1;
+  }
+  if (name === "help" && COMMANDS[opts._[0]]) { io.print(commandHelp(opts._[0])); return 0; }
+  if (name && name !== "help" && opts.help === true && COMMANDS[name]) { io.print(commandHelp(name)); return 0; }
   if (!name || name === "help" || opts.help) {
     io.print(helpText(opts.help === true ? "" : opts._[0] || ""));
     return name ? 0 : 1;
@@ -633,7 +869,8 @@ export async function run(argv, io, deps) {
     const safe = cmd.oneTimeSecret ? data : masked(data, false, !!opts.json);
     io.print(opts.json || !cmd.show ? JSON.stringify(safe, null, 2) : cmd.show(safe, ctx));
     return 0;
-  } catch (err) {
+  } catch (caught) {
+    const err = syncRefusal(caught) ?? caught;
     const msg = err instanceof CliError || err?.name === "Refused" || err?.constructor?.name === "Refused" ? err.message : err?.statusCode || err?.status ? err.message : `Unexpected error (${err?.code || err?.name || "error"}). Nothing more was changed.`;
     io.error(`✗ ${msg}`);
     return 1;

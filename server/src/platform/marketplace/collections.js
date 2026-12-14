@@ -15,6 +15,7 @@ import { deleteImageKitFile } from "../../services/imageKit.js";
 import { AppError } from "../../utils/errors.js";
 import { isVendorVisible, businessCode } from "../../utils/marketplace.js";
 import { authorize, auditActor, auditDetails, parseId, parseReason, cleanText, paging, pageResult, NOT_FOUND, CONFLICT } from "../actors.js";
+import { setActor } from "../../sync/actorContext.js";
 
 const KIND = "Collection";
 const MAX_ITEMS = 60;
@@ -107,6 +108,7 @@ export async function create(actor, input = {}, req = null) {
   if (typeof input.showOnHome === "boolean") data.show_on_home = input.showOnHome;
   if (input.homePosition !== undefined) data.home_position = Number.parseInt(input.homePosition, 10) || 0;
   const c = await prisma.$transaction(async (tx) => {
+    await setActor(tx, actor);
     const c = await tx.collection.create({ data: { ...data, slug: await uniqueSlug(slugify(title), tx) } });
     await record(actor, "collection.created", c.id, req, tx, { title });
     return c;
@@ -134,6 +136,7 @@ export async function update(actor, rawId, input = {}, req = null) {
   if (input.homePosition !== undefined) data.home_position = Number.parseInt(input.homePosition, 10) || 0;
   if (!Object.keys(data).length) throw new AppError("Nothing to change.", 400, "VALIDATION");
   await prisma.$transaction(async (tx) => {
+    await setActor(tx, actor);
     await tx.collection.update({ where: { id }, data });
     await record(actor, "collection.updated", id, req, tx, { fields: Object.keys(data) });
   });
@@ -154,6 +157,7 @@ export async function setStatus(actor, rawId, action, req = null) {
   const m = moves[action];
   if (!m) throw new AppError("Unknown action.", 400, "VALIDATION");
   await prisma.$transaction(async (tx) => {
+    await setActor(tx, actor);
     const c = await load(id, tx);
     if (action === "publish") {
       const visible = await tx.collectionItem.count({ where: { collection_id: id, menu_item: { is_archived: false, removed_at: null } } });
@@ -174,6 +178,7 @@ export async function addItems(actor, rawId, input = {}, req = null) {
   const ids = [...new Set((Array.isArray(input.itemIds) ? input.itemIds : []).map(Number))].filter((n) => Number.isSafeInteger(n) && n > 0);
   if (!ids.length) throw new AppError("Choose at least one listing.", 400, "VALIDATION");
   await prisma.$transaction(async (tx) => {
+    await setActor(tx, actor);
     await load(id, tx);
     const found = await tx.menuItem.findMany({ where: { id: { in: ids }, is_archived: false, removed_at: null }, select: { id: true } });
     if (found.length !== ids.length) throw new AppError("Some of those listings no longer exist or were removed.", 400, "VALIDATION");
@@ -193,6 +198,7 @@ export async function removeItem(actor, rawId, rawItemId, req = null) {
   const id = parseId(rawId, KIND);
   const itemId = parseId(rawItemId, "Listing");
   await prisma.$transaction(async (tx) => {
+    await setActor(tx, actor);
     await load(id, tx);
     // Only the link goes; the listing itself is never touched.
     const { count } = await tx.collectionItem.deleteMany({ where: { collection_id: id, menu_item_id: itemId } });
@@ -208,6 +214,7 @@ export async function reorder(actor, rawId, input = {}, req = null) {
   const id = parseId(rawId, KIND);
   const order = (Array.isArray(input.itemIds) ? input.itemIds : []).map(Number);
   await prisma.$transaction(async (tx) => {
+    await setActor(tx, actor);
     await load(id, tx);
     const current = await tx.collectionItem.findMany({ where: { collection_id: id }, select: { id: true, menu_item_id: true } });
     const same = order.length === current.length && new Set(order).size === order.length && current.every((c) => order.includes(c.menu_item_id));
@@ -226,6 +233,7 @@ export async function remove(actor, rawId, input = {}, req = null) {
   const reason = parseReason(input.reason);
   let coverFileId = null;
   await prisma.$transaction(async (tx) => {
+    await setActor(tx, actor);
     const c = await load(id, tx);
     coverFileId = c.cover_file_id;
     if (c.status === "PUBLISHED") throw CONFLICT("Unpublish or archive the collection before deleting it.");

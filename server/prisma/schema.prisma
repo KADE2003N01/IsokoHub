@@ -48,6 +48,9 @@ model User {
   /// Set when the platform suspends the account (with a reason). Null = not suspended.
   suspended_at              DateTime?
   suspended_reason          String?
+  updated_at                DateTime                 @default(now())
+  /// 'PRODUCTION_MIRROR' for accounts created offline by the sync import (D-7); else null.
+  sync_source               String?
   /// Two-factor (TOTP) secret, encrypted with PLATFORM_SECRET_KEY; never stored in plain text.
   totp_secret_enc           String?
   /// Set once the person has confirmed their authenticator app.
@@ -93,6 +96,13 @@ model User {
   pending_email             String?
   collections_created       Collection[]             @relation("CollectionCreatedBy")
   vacancy_notice_dismissals VacancyNoticeDismissal[]
+  overlay_suspensions       VendorLocalOverlay[]     @relation("OverlaySuspendedBy")
+  overlay_notes             VendorLocalOverlay[]     @relation("OverlayNoteBy")
+  sync_outbox_entries       SyncOutbox[]
+  sync_packages_submitted   SyncPackage[]
+  offline_sessions          OfflineSession[]
+
+  @@index([updated_at, id])
 }
 
 enum AuthTokenPurpose {
@@ -156,6 +166,12 @@ model Vendor {
   /// Business suspension: hides the shop and stops new orders. Not the owner's login (User.suspended_at).
   suspended_at           DateTime?
   suspended_reason       String?
+  sync_ref               String               @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  is_local_only          Boolean              @default(false)
+  sync_source            String?
+  production_id          Int?                 @unique
+  updated_at             DateTime             @default(now())
+  local_overlay          VendorLocalOverlay?
   menu_items             MenuItem[]
   orders                 Order[]
   reviews                Review[]
@@ -163,6 +179,8 @@ model Vendor {
   favorites              Favorite[]
   members                BusinessMember[]
   support_cases          SupportCase[]
+
+  @@index([updated_at, id])
 }
 
 enum VendorApprovalStatus {
@@ -199,11 +217,17 @@ model MenuItem {
   /// the business can't re-publish it. Kept (not deleted) so past orders and audit stay intact.
   removed_at             DateTime?
   removed_reason         String?
+  sync_ref               String               @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  is_local_only          Boolean              @default(false)
+  sync_source            String?
+  production_id          Int?                 @unique
+  updated_at             DateTime             @default(now())
   order_items            OrderItem[]
   collection_items       CollectionItem[]
 
   @@index([vendor_id])
   @@index([created_at])
+  @@index([updated_at, id])
 }
 
 enum ItemKind {
@@ -241,9 +265,13 @@ model Collection {
   archived_at            DateTime?
   created_at             DateTime         @default(now())
   updated_at             DateTime         @updatedAt
+  sync_ref               String               @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  is_local_only          Boolean              @default(false)
+  sync_source            String?
   items                  CollectionItem[]
 
   @@index([status, show_on_home, home_position])
+  @@index([updated_at, id])
 }
 
 model CollectionItem {
@@ -307,12 +335,15 @@ model Order {
   completed_at     DateTime?
   created_at       DateTime      @default(now())
   updated_at       DateTime      @updatedAt
+  production_id    Int?          @unique
+  sync_source      String?
   items            OrderItem[]
   review           Review?
   support_cases    SupportCase[]
 
   @@index([vendor_id, status])
   @@index([customer_id])
+  @@index([updated_at, id])
 }
 
 model OrderItem {
@@ -344,9 +375,14 @@ model Review {
   hidden_reason String?
   hidden_by_id  Int?
   hidden_by     User?         @relation("ReviewHiddenBy", fields: [hidden_by_id], references: [id], onDelete: SetNull)
+  production_id Int?          @unique
+  sync_source   String?
+  updated_at    DateTime      @default(now())
   photos        ReviewPhoto[]
 
   @@index([vendor_id])
+  @@index([updated_at, id])
+  @@index([created_at])
 }
 
 model ReviewPhoto {
@@ -370,8 +406,12 @@ model Promo {
   expires_at  DateTime?
   is_active   Boolean   @default(true)
   created_at  DateTime  @default(now())
+  production_id Int?    @unique
+  sync_source String?
+  updated_at  DateTime  @default(now())
 
   @@unique([vendor_id, code])
+  @@index([updated_at, id])
 }
 
 model Favorite {
@@ -558,9 +598,15 @@ model AuditLog {
   details     Json?
   ip          String?
   created_at  DateTime @default(now())
+  // PRODUCTION | OFFLINE | TESTING | DEVELOPMENT; 'UNKNOWN' only on rows written before
+  // migration o_sync_foundations (decision D-11 c). Set by platform/audit.js.
+  environment String   @default("UNKNOWN")
 
   @@index([created_at])
   @@index([actor_id])
+  @@index([environment])
+  @@index([action, created_at])
+  @@index([target_type, target_id])
 }
 
 /// Admin Portal two-factor state for one platform account, kept in the database so it holds
@@ -1005,6 +1051,11 @@ model Category {
   sort_order  Int      @default(0)
   created_at  DateTime @default(now())
   updated_at  DateTime @updatedAt
+  sync_ref      String  @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  is_local_only Boolean @default(false)
+  sync_source   String?
+
+  @@index([updated_at, id])
 }
 
 /// Owner-controlled settings. Known keys and their types live in src/platform/settings.js.
@@ -1065,4 +1116,345 @@ model WebAuthnCredential {
   revoked_at    DateTime?
 
   @@index([user_id])
+}
+
+// ── Synchronization, offline operations, storage, monitoring (migrations o–r, 2026-12-14) ──
+// Specification: docs/implementation/stage0-validation-report.md §B, §D, §G.
+
+/// Local decisions about a Production-mirrored vendor (D-1). Never synchronized.
+model VendorLocalOverlay {
+  vendor_id             Int       @id
+  vendor                Vendor    @relation(fields: [vendor_id], references: [id], onDelete: Cascade)
+  suspended_at          DateTime?
+  suspended_reason      String?
+  suspended_by_id       Int?
+  suspended_by          User?     @relation("OverlaySuspendedBy", fields: [suspended_by_id], references: [id], onDelete: SetNull)
+  suspended_by_label    String?
+  note                  String?
+  note_updated_at       DateTime?
+  note_updated_by_id    Int?
+  note_updated_by       User?     @relation("OverlayNoteBy", fields: [note_updated_by_id], references: [id], onDelete: SetNull)
+  note_updated_by_label String?
+  created_at            DateTime  @default(now())
+  updated_at            DateTime  @default(now())
+}
+
+model SyncOutbox {
+  id                Int       @id @default(autoincrement())
+  entity_type       String
+  entity_id         Int
+  sync_ref          String    @db.Uuid
+  operation         String
+  payload           Json?
+  actor_id          Int?
+  actor             User?     @relation(fields: [actor_id], references: [id], onDelete: SetNull)
+  actor_role        String
+  actor_label       String?
+  captured_at       DateTime  @default(now())
+  entity_updated_at DateTime?
+  manifest_id       String?
+  submitted_at      DateTime?
+  status            String    @default("PENDING")
+  retry_count       Int       @default(0)
+  last_error        String?
+  outcome_reason    String?
+  production_id     Int?
+  resolved_at       DateTime?
+
+  @@index([status, captured_at])
+  @@index([sync_ref])
+  @@index([manifest_id])
+}
+
+model SyncPackage {
+  id                      Int       @id @default(autoincrement())
+  manifest_id             String    @unique
+  environment_id          String
+  package_type            String
+  direction               String
+  status                  String    @default("ASSEMBLED")
+  payload_hash            String
+  entity_count            Int
+  schema_version          Int       @default(1)
+  signing_key_fingerprint String
+  origin_actor_label      String?
+  snapshot_at             DateTime?
+  assembled_at            DateTime  @default(now())
+  exported_at             DateTime?
+  transferred_at          DateTime?
+  received_at             DateTime?
+  validated_at            DateTime?
+  accepted_at             DateTime?
+  rejected_at             DateTime?
+  abandoned_at            DateTime?
+  imported_at             DateTime?
+  confirmed_at            DateTime?
+  submitted_by_id         Int?
+  submitted_by            User?     @relation(fields: [submitted_by_id], references: [id], onDelete: SetNull)
+  rejection_reason        String?
+  result_receipt          Json?
+  result_receipt_hash     String?
+  package_path            String?
+  sealed                  Boolean   @default(false)
+
+  @@index([status])
+  @@index([assembled_at])
+}
+
+model SyncCheckpoint {
+  entity_type    String
+  direction      String
+  last_synced_at DateTime
+  last_synced_id Int      @default(0)
+  manifest_id    String?
+  updated_at     DateTime @default(now())
+
+  @@id([entity_type, direction])
+}
+
+model SyncDeletion {
+  id            Int      @id @default(autoincrement())
+  entity_type   String
+  production_id Int?
+  sync_ref      String?
+  entity_key    Json?
+  deleted_at    DateTime @default(now())
+
+  @@index([deleted_at, id])
+  @@index([entity_type, deleted_at])
+}
+
+model SyncImportError {
+  id                Int       @id @default(autoincrement())
+  kind              String
+  entity_type       String
+  production_id     Int?
+  sync_ref          String?
+  entity_key        Json?
+  record            Json?
+  error_message     String
+  attempt_count     Int       @default(1)
+  import_attempt_at DateTime  @default(now())
+  resolved_at       DateTime?
+  resolution        String?
+  manifest_id       String?
+
+  @@index([entity_type, resolved_at])
+}
+
+model SyncRun {
+  id          Int       @id @default(autoincrement())
+  kind        String
+  direction   String?
+  manifest_id String?
+  status      String    @default("RUNNING")
+  started_at  DateTime  @default(now())
+  finished_at DateTime?
+  actor_label String?
+  counts      Json?
+  error       String?
+
+  @@index([started_at])
+}
+
+model SyncKey {
+  id              Int       @id @default(autoincrement())
+  ownership       String
+  environment     String
+  purpose         String
+  algorithm       String
+  public_key      String
+  private_key_enc String?
+  fingerprint     String    @unique
+  status          String    @default("ACTIVE")
+  label           String?
+  created_at      DateTime  @default(now())
+  retired_at      DateTime?
+  revoked_at      DateTime?
+  revoked_reason  String?
+}
+
+model OfflineSession {
+  id                  Int       @id @default(autoincrement())
+  started_at          DateTime  @default(now())
+  ended_at            DateTime?
+  operator_id         Int?
+  operator            User?     @relation(fields: [operator_id], references: [id], onDelete: SetNull)
+  operator_label      String?
+  sync_state_at_start Json?
+  sync_state_at_end   Json?
+  notes               String?
+
+  @@index([started_at])
+}
+
+model StorageQuota {
+  area             String   @id
+  limit_bytes      BigInt
+  warn_percent     Int      @default(80)
+  retention_days   Int?
+  updated_at       DateTime @default(now())
+  updated_by_label String?
+}
+
+model BackupRecord {
+  id               Int       @id @default(autoincrement())
+  file_name        String    @unique
+  kind             String
+  reason           String?
+  environment      String
+  database_name    String
+  server_version   String?
+  latest_migration String?
+  size_bytes       BigInt
+  sha256           String
+  status           String    @default("CREATED")
+  protected        Boolean   @default(false)
+  created_at       DateTime  @default(now())
+  verified_at      DateTime?
+  deleted_at       DateTime?
+  created_by_label String?
+
+  @@index([created_at])
+}
+
+model MonitoringRule {
+  key                    String             @id
+  name                   String
+  description            String
+  category               String
+  severity               String             @default("MEDIUM")
+  stage                  String             @default("OBSERVATION")
+  params                 Json               @default("{}")
+  created_at             DateTime           @default(now())
+  stage_changed_at       DateTime           @default(now())
+  stage_changed_by_label String?
+  last_evaluated_at      DateTime?
+  signals                MonitoringSignal[]
+  alerts                 MonitoringAlert[]
+}
+
+model MonitoringSignal {
+  id           Int              @id @default(autoincrement())
+  rule_key     String
+  rule         MonitoringRule   @relation(fields: [rule_key], references: [key], onDelete: NoAction)
+  rule_stage   String
+  subject_type String
+  subject_id   String?
+  summary      String
+  metrics      Json             @default("{}")
+  fingerprint  String           @unique
+  observed_at  DateTime         @default(now())
+  alert        MonitoringAlert?
+
+  @@index([rule_key, observed_at])
+}
+
+model MonitoringAlert {
+  id               Int              @id @default(autoincrement())
+  signal_id        Int              @unique
+  signal           MonitoringSignal @relation(fields: [signal_id], references: [id], onDelete: NoAction)
+  rule_key         String
+  rule             MonitoringRule   @relation(fields: [rule_key], references: [key], onDelete: NoAction)
+  severity         String
+  status           String           @default("OPEN")
+  created_at       DateTime         @default(now())
+  handled_at       DateTime?
+  handled_by_label String?
+  handling_note    String?
+  investigation_id Int?
+  investigation    Investigation?   @relation(fields: [investigation_id], references: [id], onDelete: SetNull)
+
+  @@index([status, created_at])
+}
+
+model Investigation {
+  id                Int                     @id @default(autoincrement())
+  reference         String                  @unique
+  title             String
+  subject_type      String
+  subject_id        String?
+  status            String                  @default("OPEN")
+  opened_at         DateTime                @default(now())
+  opened_by_label   String
+  assigned_to_label String?
+  finding           String?
+  outcome           String?
+  resolution        String?
+  closed_at         DateTime?
+  closed_by_label   String?
+  alerts            MonitoringAlert[]
+  evidence          InvestigationEvidence[]
+  enforcement       EnforcementAction[]
+
+  @@index([status, opened_at])
+}
+
+model InvestigationEvidence {
+  id                Int           @id @default(autoincrement())
+  investigation_id  Int
+  investigation     Investigation @relation(fields: [investigation_id], references: [id], onDelete: NoAction)
+  kind              String
+  description       String
+  content           Json
+  sha256            String
+  captured_at       DateTime      @default(now())
+  captured_by_label String
+
+  @@index([investigation_id])
+}
+
+model EnforcementAction {
+  id                Int                 @id @default(autoincrement())
+  investigation_id  Int
+  investigation     Investigation       @relation(fields: [investigation_id], references: [id], onDelete: NoAction)
+  subject_type      String
+  subject_id        String
+  action            String
+  status            String              @default("PROPOSED")
+  reason            String
+  proposed_at       DateTime            @default(now())
+  proposed_by_label String
+  approved_at       DateTime?
+  approved_by_label String?
+  applied_at        DateTime?
+  reversed_at       DateTime?
+  reversed_reason   String?
+  appeals           EnforcementAppeal[]
+
+  @@index([status])
+}
+
+model EnforcementAppeal {
+  id                Int               @id @default(autoincrement())
+  enforcement_id    Int
+  enforcement       EnforcementAction @relation(fields: [enforcement_id], references: [id], onDelete: NoAction)
+  status            String            @default("SUBMITTED")
+  statement         String
+  submitted_at      DateTime          @default(now())
+  recorded_by_label String
+  decided_at        DateTime?
+  decided_by_label  String?
+  decision_reason   String?
+
+  @@index([status])
+}
+
+/// A Production image copied into the offline workspace by synchronization. The mirrored row's
+/// image_url / cover_url points at the local copy (/uploads/<stored_name>); `original_url` keeps
+/// the Production reference. Offline only; Production has no rows.
+model MirroredFile {
+  id           Int      @id @default(autoincrement())
+  original_url String   @unique
+  stored_name  String   @unique
+  sha256       String
+  size_bytes   Int
+  mime_type    String
+  entity_type  String
+  entity_ref   String   @db.Uuid
+  field        String
+  manifest_id  String?
+  imported_at  DateTime @default(now())
+
+  @@index([entity_ref])
 }

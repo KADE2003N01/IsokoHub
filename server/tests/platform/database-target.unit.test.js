@@ -46,3 +46,14 @@ test("offline target reads .env.offline only and rejects remote database URLs", 
   fs.writeFileSync(path.join(dir, ".env.offline"), valid.replace("127.0.0.1:5432/isokohub_local", "ep-prod.neon.tech/IsokoHub"));
   assert.throws(() => readOfflineConfig(dir), /must target loopback PostgreSQL database isokohub_local/);
 });
+
+test("a NODE_ENV=production process is PRODUCTION on a remote database without needing PRODUCTION_DB_ENDPOINT, and fails safe otherwise", () => {
+  const remote = "postgresql://hidden:secret@ep-prod-pooler.neon.tech/IsokoHub";
+  assert.equal(classifyDatabaseUrl(remote, { production: true }).environment, "PRODUCTION");
+  assert.equal(classifyDatabaseUrl(remote, { production: true, productionEndpoint: "ep-prod" }).environment, "PRODUCTION");
+  assert.equal(classifyDatabaseUrl(remote, { production: true, productionEndpoint: "ep-other" }).environment, "UNKNOWN", "mismatched endpoint");
+  assert.equal(classifyDatabaseUrl(remote, { production: true, testingUrls: ["postgresql://t:h@ep-prod.neon.tech/x"] }).environment, "UNKNOWN", "a production process never becomes TESTING");
+  assert.equal(classifyDatabaseUrl("postgresql://u:p@127.0.0.1:5432/isokohub_dev", { production: true }).environment, "UNKNOWN", "loopback");
+  assert.equal(classifyDatabaseUrl("postgresql://u:p@db.example.com:5432/isokohub_local_test_x", { production: true }).environment, "UNKNOWN", "test-named");
+  assert.equal(classifyDatabaseUrl(remote).environment, "UNKNOWN", "not production, no endpoint: unchanged");
+});

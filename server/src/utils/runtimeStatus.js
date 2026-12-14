@@ -39,7 +39,7 @@ export async function migrationStatus(prisma) {
   }
 }
 
-export function registerRuntime(config, port, actualDatabaseName) {
+export function registerRuntime(config, port, actualDatabaseName, bindHost) {
   identity = {
     instanceId: crypto.randomBytes(16).toString("hex"),
     environment: config.databaseTarget.environment,
@@ -49,6 +49,7 @@ export function registerRuntime(config, port, actualDatabaseName) {
     databasePort: config.databaseTarget.port,
     processId: process.pid,
     backendPort: port,
+    backendHost: bindHost ?? null,
     configurationSource: config.databaseConfigSource,
     startupTime: new Date().toISOString(),
     connectionVerifiedAt: new Date().toISOString(),

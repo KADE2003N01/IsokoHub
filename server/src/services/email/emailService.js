@@ -5,6 +5,8 @@
 //   - Brevo HTTP API when BREVO_API_KEY + BREVO_SENDER_EMAIL are set.
 //   - Otherwise (development only) the email is printed to the server console so you
 //     can test sign-up without an email account. Production refuses to start without Brevo.
+//   - Offline mode (ISOKOHUB_ENV=offline, decision D-2) ALWAYS uses the console: nothing
+//     leaves the machine, and the result is reported as "console" (captured, NOT sent).
 import { config } from "../../config/env.js";
 import { sendWithBrevo, EmailDeliveryError } from "./brevoClient.js";
 import * as templates from "./templates.js";
@@ -12,11 +14,12 @@ import * as templates from "./templates.js";
 export { EmailDeliveryError };
 
 async function deliver(to, message) {
-  if (!config.brevo.enabled) {
+  if (config.isOffline || !config.brevo.enabled) {
     const text = process.env.PLATFORM_TEST_DATABASE_URL
       ? message.text
       : message.text.replace(/([?&]token=)[^&\s]+/gi, "$1[redacted]");
-    console.log(`\n[email: dev console, NOT sent] To: ${to.email}\nSubject: ${message.subject}\n${text}\n`);
+    const label = config.isOffline ? "offline local capture, NOT sent" : "dev console, NOT sent";
+    console.log(`\n[email: ${label}] To: ${to.email}\nSubject: ${message.subject}\n${text}\n`);
     return { via: "console", providerMessageId: null };
   }
   const providerMessageId = await sendWithBrevo({

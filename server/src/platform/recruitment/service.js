@@ -219,7 +219,14 @@ export async function inviteCandidate(actor, rawId, input = {}, req = null, { re
     link: email.appUrl(`/careers/${v.id}?invite=${encodeURIComponent(token)}`),
     linkLabel: "View the vacancy and apply",
   });
-  const out = { message: `Invitation sent to ${to}.`, deliveredVia: delivery?.via ?? null };
+  const via = delivery?.via ?? null;
+  // Say what actually happened: only the provider counts as "sent".
+  const message = via === "brevo"
+    ? `Invitation sent to ${to}.`
+    : via === "console"
+      ? `Invitation created for ${to}; the email was NOT sent (captured in the server console).`
+      : `Invitation created for ${to}, but the email could not be sent.`;
+  const out = { message, deliveredVia: via };
   if (revealToken) Object.defineProperty(out, "token", { value: token, enumerable: false });
   return out;
 }

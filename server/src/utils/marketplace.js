@@ -4,11 +4,14 @@
 // the shop, its menu, orders and reviews stay and reappear when it is approved/reinstated.
 
 /** Prisma `where` for a Vendor the public may see and order from. */
-export const VISIBLE_VENDOR = Object.freeze({ approval_status: "APPROVED", suspended_at: null, user: { suspended_at: null } });
+// In the offline workspace a Production business can also be suspended LOCALLY, through its
+// overlay row (VendorLocalOverlay; the mirrored row itself is read-only). Production has no
+// overlay rows, so there the extra condition is always true.
+export const VISIBLE_VENDOR = Object.freeze({ approval_status: "APPROVED", suspended_at: null, user: { suspended_at: null }, NOT: { local_overlay: { is: { suspended_at: { not: null } } } } });
 
 /** Same rule for a loaded vendor (with `user.suspended_at` loaded). */
 export function isVendorVisible(v) {
-  return !!v && v.approval_status === "APPROVED" && !v.suspended_at && !v.user?.suspended_at;
+  return !!v && v.approval_status === "APPROVED" && !v.suspended_at && !v.user?.suspended_at && !v.local_overlay?.suspended_at;
 }
 
 /** Reviews shown publicly (moderation hides, never deletes). */

@@ -4,6 +4,13 @@
 // "actor_id -> NULL" when an account is deleted. actor_label keeps who acted, as text.
 // A database superuser (or TRUNCATE) can still bypass the trigger: see docs/PLATFORM_SECURITY.md.
 import prisma from "../utils/prisma.js";
+import { config } from "../config/env.js";
+
+/** The environment this process writes audit rows in (o_sync_foundations, D-11). */
+export const auditEnvironment = () => {
+  const value = config.databaseTarget?.environment;
+  return ["PRODUCTION", "OFFLINE", "TESTING", "DEVELOPMENT"].includes(value) ? value : "UNKNOWN";
+};
 
 /** { id, role, label } for a signed-in platform account (req.platform) or a loaded user. */
 export function actorOf(who) {
@@ -29,6 +36,7 @@ export async function record({ actor = null, action, target = null, reason = nul
     reason,
     details: details ?? undefined,
     ip: req?.ip ?? null,
+    environment: auditEnvironment(),
   };
   if (tx) return tx.auditLog.create({ data });
   try {

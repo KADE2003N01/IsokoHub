@@ -11,7 +11,6 @@ import path from "node:path";
 import readline from "node:readline";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import "dotenv/config";
 import { maskReadlineInput } from "../platform/hidden-input.js";
 import { COMMANDS, parseArgs, READ, run } from "./cli.js";
 
@@ -23,15 +22,22 @@ const kind = cmd && (typeof cmd.kind === "function" ? cmd.kind(opts) : cmd.kind)
 
 export function readOnlyUrl(raw) {
   const u = new URL(raw);
-  u.searchParams.set("options", "-c default_transaction_read_only=on");
+  // Keep any options already there (e.g. the offline workspace marker) and add read-only.
+  const existing = (u.searchParams.get("options") || "").replace(/-c default_transaction_read_only=\S+/g, "").trim();
+  u.searchParams.set("options", `${existing} -c default_transaction_read_only=on`.trim());
   return u.toString();
 }
+// Configuration first: env.js loads server/.env, or .env.offline (with override) offline, and
+// classifies the target. Only AFTER that is the read-only URL set; otherwise the offline file
+// would replace it and a read command would run on a writable connection.
+const { config } = await import("../../src/config/env.js");
 // The normal (writable) connection, kept for the reveal helper (scripts/ops/reveal.js) only.
 const writableUrl = process.env.DATABASE_URL;
 if (kind === READ) {
   const base = process.env.DIRECT_URL || process.env.DATABASE_URL;
   if (base) process.env.DATABASE_URL = readOnlyUrl(base);
 }
+export const opsEnvironment = config.databaseTarget.environment;
 
 const prisma = (await import("../../src/utils/prisma.js")).default;
 const provisioning = await import("../../src/platform/admins/provisioning.js");
@@ -50,6 +56,20 @@ const svc = {
   twoFactor: await import("../../src/platform/auth/temporaryTwoFactor.js"),
   staff: await import("../../src/platform/businessStaffManagement.js"),
   reports: await import("../../src/platform/reports/directory.js"),
+  ops: {
+    storage: await import("../../src/operations/storage.js"),
+    backup: await import("../../src/operations/backup.js"),
+    monitoring: await import("../../src/operations/monitoring.js"),
+    offline: await import("../../src/operations/offline.js"),
+    diagnostics: await import("../../src/operations/diagnostics.js"),
+  },
+  sync: {
+    status: await import("../../src/sync/status.js"),
+    keys: await import("../../src/sync/keys.js"),
+    extract: await import("../../src/sync/extract.js"),
+    importer: await import("../../src/sync/importer.js"),
+    submission: await import("../../src/sync/submission.js"),
+  },
 };
 
 function question(q, { hidden = false } = {}) {
@@ -101,6 +121,10 @@ const deps = {
     } catch {}
     if (!out?.ok) throw Object.assign(new Error(out?.message || "Couldn't authorize the reveal. Nothing was shown."), { statusCode: 403 });
   },
+  environment: opsEnvironment,
+  // The interactive menu runs each chosen command as its own process, exactly as if typed:
+  // read commands then get the read-only connection, changes the full safety steps.
+  runCommand: (args) => spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...args], { stdio: "inherit" }).status ?? 1,
   runExternal: (script, args) => spawnSync(process.execPath, [path.join(here, "../..", script), ...args], { stdio: "inherit" }).status ?? 1,
 };
 

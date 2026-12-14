@@ -1,5 +1,6 @@
 import multer from "multer";
 import { AppError } from "../utils/errors.js";
+import { syncRefusal } from "../sync/dbRefusals.js";
 
 // A refusal sent while the browser is still uploading (e.g. "two-factor check needed" before a
 // 1.5 MB photo has arrived) makes the browser see a dropped connection, not the answer. So read
@@ -28,6 +29,7 @@ export function errorHandler(err, req, res, next) {
 
 function answer(err, req, res) {
   if (res.headersSent) return;
+  err = syncRefusal(err) ?? err;
   if (err instanceof AppError) {
     const body = { error: err.message };
     if (err.code) body.code = err.code;

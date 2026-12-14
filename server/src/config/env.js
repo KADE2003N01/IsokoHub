@@ -4,12 +4,21 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { classifyDatabaseUrl } from "./databaseTarget.js";
+import { OFFLINE_PROVIDERS, disableExternalProviders, offlineSecretProblems } from "./offlineProviders.js";
 
 const offline = process.env.ISOKOHUB_ENV === "offline";
 const databaseWasInProcessEnvironment = Boolean(process.env.DATABASE_URL);
-dotenv.config(offline
-  ? { path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.env.offline"), override: true }
-  : undefined);
+// Offline configuration always comes from a file named .env.offline: server/.env.offline, or
+// (for isolated tests) another file of that exact name given in ISOKOHUB_OFFLINE_ENV_FILE.
+const defaultOfflineFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.env.offline");
+const requestedOfflineFile = process.env.ISOKOHUB_OFFLINE_ENV_FILE?.trim();
+const offlineFile = requestedOfflineFile && path.basename(requestedOfflineFile) === ".env.offline"
+  ? path.resolve(requestedOfflineFile)
+  : defaultOfflineFile;
+dotenv.config(offline ? { path: offlineFile, override: true } : undefined);
+// D-2 Option A: offline selects local providers on purpose. External-service settings are
+// removed before anything reads them (names are reported below, values never).
+const ignoredOfflineSettings = offline ? disableExternalProviders(process.env) : [];
 
 const isProduction = process.env.NODE_ENV === "production";
 const problems = [];
@@ -74,12 +83,15 @@ const databaseConfigSource = offline ? "server/.env.offline" : databaseWasInProc
 export const config = {
   isProduction,
   isOffline: offline,
+  // Which providers this process uses. Offline: always local (see offlineProviders.js).
+  providers: null,
   environment: offline ? "offline" : (process.env.NODE_ENV || "development"),
   port: portNumber("PORT", "3001"),
   clientUrl,
   clientUrls,
   databaseUrl: required("DATABASE_URL"),
   databaseConfigSource,
+  ignoredOfflineSettings, // setting NAMES only (D-2), never values
   databaseTarget: null,
 
   jwt: {
@@ -133,10 +145,30 @@ config.databaseTarget = classifyDatabaseUrl(config.databaseUrl, {
   offline,
   productionEndpoint: process.env.PRODUCTION_DB_ENDPOINT || "",
   testingUrls: [process.env.TESTING_DATABASE_URL, process.env.TESTING_DIRECT_URL, process.env.PLATFORM_TEST_DATABASE_URL].filter(Boolean),
+  production: isProduction && !offline,
 });
+
+// Offline workspace connections carry isokohub.workspace=OFFLINE, which the database's
+// capture and mirror-protection triggers read (migration t_offline_capture). Only the offline
+// workspace, or an isolated TESTING database simulating it, ever gets this setting.
+const simulatesOffline = config.databaseTarget.environment === "TESTING" && process.env.ISOKOHUB_SYNC_ROLE === "OFFLINE";
+if ((config.databaseTarget.environment === "OFFLINE" || simulatesOffline) && config.databaseUrl) {
+  try {
+    const u = new URL(config.databaseUrl);
+    const options = u.searchParams.get("options") || "";
+    if (!/isokohub\.workspace=/.test(options)) u.searchParams.set("options", `${options} -c isokohub.workspace=OFFLINE`.trim());
+    process.env.DATABASE_URL = u.toString();
+    config.databaseUrl = process.env.DATABASE_URL;
+  } catch { /* an invalid URL is reported above */ }
+}
 
 
 if (offline) {
+  if (requestedOfflineFile && offlineFile === defaultOfflineFile && path.resolve(requestedOfflineFile) !== defaultOfflineFile) {
+    problems.push("ISOKOHUB_OFFLINE_ENV_FILE must name a file called .env.offline");
+  }
+  if (isProduction) problems.push("ISOKOHUB_ENV=offline cannot be combined with NODE_ENV=production");
+  problems.push(...offlineSecretProblems(process.env));
   for (const [name, raw] of [["DATABASE_URL", config.databaseUrl], ["DIRECT_URL", process.env.DIRECT_URL || ""]]) {
     let url;
     try { url = new URL(raw); } catch { problems.push(`${name} must be a valid local PostgreSQL URL in .env.offline`); continue; }
@@ -149,7 +181,7 @@ if (offline) {
 
 // Brevo: a key without a sender (or the reverse) is a half-finished setup.
 const brevo = config.brevo;
-config.brevo.enabled = Boolean(brevo.apiKey && brevo.senderEmail);
+config.brevo.enabled = !offline && Boolean(brevo.apiKey && brevo.senderEmail);
 if (Boolean(brevo.apiKey) !== Boolean(brevo.senderEmail)) {
   problems.push("Set both BREVO_API_KEY and BREVO_SENDER_EMAIL, or neither");
 }
@@ -165,7 +197,7 @@ if (brevo.senderEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(brevo.senderEmail)) 
 
 // Google sign-in is optional: the button is hidden unless both values are set.
 const google = config.google;
-config.google.enabled = Boolean(google.clientId && google.clientSecret);
+config.google.enabled = !offline && Boolean(google.clientId && google.clientSecret);
 if (Boolean(google.clientId) !== Boolean(google.clientSecret)) {
   problems.push("Set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither");
 }
@@ -197,9 +229,33 @@ if (isProduction && config.jwt.secret.length < 32) {
   problems.push("JWT_SECRET must be at least 32 characters in production");
 }
 
+// A local DATABASE_URL with NODE_ENV=production is a contradictory configuration:
+// it would bind to 0.0.0.0 (Render mode) while pointing at a local database.
+// This catches accidental NODE_ENV=production in .env.local-test or similar files.
+if (isProduction && config.databaseTarget.environment === "OFFLINE") {
+  problems.push("NODE_ENV=production is not allowed when DATABASE_URL targets a local offline database");
+}
+if (isProduction) {
+  const localHosts = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+  try {
+    if (localHosts.has(new URL(config.databaseUrl).hostname)) {
+      problems.push("NODE_ENV=production is not allowed when DATABASE_URL targets a local database");
+    }
+  } catch { /* malformed URL already reported by required() */ }
+}
+
+config.providers = offline
+  ? { ...OFFLINE_PROVIDERS }
+  : { email: config.brevo.enabled ? "brevo" : "console", storage: "imagekit-or-local", googleSignIn: config.google.enabled ? "enabled" : "disabled" };
+if (ignoredOfflineSettings.length) {
+  console.warn(`Offline mode: ignoring external-service settings in .env.offline (${ignoredOfflineSettings.join(", ")}). Email is captured in this console and not sent, images are stored on local disk, Google sign-in is off.`);
+}
+
 // Only variable NAMES are printed, never their values.
 if (problems.length) {
-  console.error("Configuration error in server/.env (or the host's environment variables):");
+  console.error(offline
+    ? "Configuration error in server/.env.offline:"
+    : "Configuration error in server/.env (or the host's environment variables):");
   for (const problem of problems) console.error(`  - ${problem}`);
   process.exit(1);
 }

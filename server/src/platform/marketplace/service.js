@@ -7,6 +7,7 @@ import { recomputeRating } from "../../utils/helpers.js";
 import { businessCode, parseBusinessCode } from "../../utils/marketplace.js";
 import { AppError } from "../../utils/errors.js";
 import { authorize, auditActor, auditDetails, parseId, parseReason, cleanText, paging, pageResult, NOT_FOUND, CONFLICT } from "../actors.js";
+import { setActor } from "../../sync/actorContext.js";
 
 export async function listings(actor, query = {}) {
   authorize(actor, { permission: "marketplace.view" });
@@ -65,6 +66,7 @@ export async function createCategory(actor, input = {}, req = null) {
   const description = cleanText(input.description, { field: "Description", max: 300, optional: true });
   try {
     const c = await prisma.$transaction(async (tx) => {
+      await setActor(tx, actor);
       const c = await tx.category.create({ data: { name, slug, description, sort_order: Number.parseInt(input.sortOrder, 10) || 0 } });
       await audit.record({ actor: auditActor(actor), action: "category.created", target: { type: "Category", id: c.id }, reason, details: auditDetails(actor, { name }), req }, tx);
       return c;
@@ -92,6 +94,7 @@ export async function updateCategory(actor, rawId, input = {}, req = null) {
   if (input.sortOrder !== undefined) data.sort_order = Number.parseInt(input.sortOrder, 10) || 0;
   try {
     const c = await prisma.$transaction(async (tx) => {
+      await setActor(tx, actor);
       const c = await tx.category.update({ where: { id }, data });
       await audit.record({ actor: auditActor(actor), action: "category.updated", target: { type: "Category", id }, reason, details: auditDetails(actor, { before: { name: before.name, is_active: before.is_active }, after: { name: c.name, is_active: c.is_active } }), req }, tx);
       return c;
@@ -125,6 +128,7 @@ async function setHidden(actor, rawId, rawReason, req, hide) {
   const id = parseId(rawId, "Review");
   const reason = parseReason(rawReason);
   await prisma.$transaction(async (tx) => {
+    await setActor(tx, actor);
     const [r] = await tx.$queryRaw`SELECT id, vendor_id, hidden_at FROM "Review" WHERE id = ${id} FOR UPDATE`;
     if (!r) throw NOT_FOUND("Review");
     const { count } = await tx.review.updateMany({
@@ -150,6 +154,7 @@ async function setRemoved(actor, rawId, rawReason, req, remove) {
   const id = parseId(rawId, "Listing");
   const reason = parseReason(rawReason);
   await prisma.$transaction(async (tx) => {
+    await setActor(tx, actor);
     const [i] = await tx.$queryRaw`SELECT id, vendor_id, removed_at FROM "MenuItem" WHERE id = ${id} FOR UPDATE`;
     if (!i) throw NOT_FOUND("Listing");
     const { count } = await tx.menuItem.updateMany({

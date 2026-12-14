@@ -16,6 +16,7 @@ import * as audit from "../audit.js";
 import * as admins from "../admins/adminService.js";
 import { deleteImageKitFile } from "../../services/imageKit.js";
 import { authorize, auditActor, auditDetails, parseId, parseReason, NOT_FOUND, CONFLICT } from "../actors.js";
+import { setActor } from "../../sync/actorContext.js";
 
 export const DELETED_REASON = "Account deleted";
 export const DELETED_NAME = "Deleted account";
@@ -80,6 +81,7 @@ export async function deleteAccount(actor, rawId, rawReason, req = null) {
 
   const now = new Date();
   const outcome = await prisma.$transaction(async (tx) => {
+    await setActor(tx, actor);
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
     const history = await historyOf(tx, id);
     const base = { actor: auditActor(actor), target: { type: "User", id }, reason, req };

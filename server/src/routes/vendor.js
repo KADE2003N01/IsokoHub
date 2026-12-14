@@ -12,6 +12,7 @@ import * as settings from "../platform/settings.js";
 import * as audit from "../platform/audit.js";
 import * as staff from "../business/staff.js";
 import { businessCode } from "../utils/marketplace.js";
+import { attributed, userActor } from "../sync/actorContext.js";
 
 const router = Router();
 router.use(authenticate, businessContext);
@@ -66,7 +67,7 @@ router.post("/profile", ownerOnly, async (req, res, next) => {
       throw new AppError("IsokoHub isn't accepting new businesses right now. Please try again later.", 503, "VENDOR_REGISTRATION_CLOSED");
     }
     // New shops start PENDING (hidden, no orders) until IsokoHub approves them.
-    const vendor = await prisma.vendor.create({ data: { user_id: req.user.id, ...profileData(req.body), approval_status: "PENDING", submitted_at: new Date() } });
+    const vendor = await attributed(prisma, userActor(req.user), (db) => db.vendor.create({ data: { user_id: req.user.id, ...profileData(req.body), approval_status: "PENDING", submitted_at: new Date() } }));
     res.status(201).json({ vendor: { ...vendor, business_code: businessCode(vendor.id) } });
   } catch (err) {
     next(err);
@@ -98,10 +99,10 @@ router.get("/application", async (req, res, next) => {
 router.post("/application/resubmit", ownerOnly, async (req, res, next) => {
   try {
     const v = currentVendor(req);
-    const { count } = await prisma.vendor.updateMany({
+    const { count } = await attributed(prisma, userActor(req.user), (db) => db.vendor.updateMany({
       where: { id: v.id, approval_status: "REJECTED" },
       data: { approval_status: "PENDING", submitted_at: new Date(), rejection_reason: null },
-    });
+    }));
     if (count !== 1) throw new AppError("Only a rejected application can be resubmitted.", 409, "STATE_CONFLICT");
     await audit.record({ actor: { id: req.user.id, role: "VENDOR", label: null }, action: "business.application.resubmitted", target: { type: "Vendor", id: v.id }, req });
     res.json({ message: "Resubmitted. IsokoHub will review your business again." });
@@ -113,7 +114,7 @@ router.post("/application/resubmit", ownerOnly, async (req, res, next) => {
 router.put("/profile", allow("profile.manage"), async (req, res, next) => {
   try {
     currentVendor(req);
-    const vendor = await prisma.vendor.update({ where: { id: currentVendor(req).id }, data: profileData(req.body, { partial: true }) });
+    const vendor = await attributed(prisma, userActor(req.user), (db) => db.vendor.update({ where: { id: currentVendor(req).id }, data: profileData(req.body, { partial: true }) }));
     res.json({ vendor: { ...vendor, business_code: businessCode(vendor.id) } });
   } catch (err) {
     next(err);
@@ -130,7 +131,7 @@ router.post("/profile/images", allow("profile.manage"), upload.fields([{ name: "
     if (req.files?.cover?.[0]) Object.assign(data, { cover_url: stored[files.indexOf(req.files.cover[0])].url, cover_file_id: stored[files.indexOf(req.files.cover[0])].fileId, cover_storage_provider: stored[files.indexOf(req.files.cover[0])].provider });
     if (req.files?.logo?.[0]) Object.assign(data, { image_url: stored[files.indexOf(req.files.logo[0])].url, image_file_id: stored[files.indexOf(req.files.logo[0])].fileId, image_storage_provider: stored[files.indexOf(req.files.logo[0])].provider });
     if (!Object.keys(data).length) throw new AppError("Choose an image to upload", 400);
-    const vendor = await prisma.vendor.update({ where: { id: existing.id }, data });
+    const vendor = await attributed(prisma, userActor(req.user), (db) => db.vendor.update({ where: { id: existing.id }, data }));
     const oldIds = [];
     if (data.cover_url && existing.cover_file_id) oldIds.push(existing.cover_file_id);
     if (data.image_url && existing.image_file_id) oldIds.push(existing.image_file_id);
@@ -144,7 +145,7 @@ router.post("/profile/images", allow("profile.manage"), upload.fields([{ name: "
 router.patch("/status", allow("profile.manage"), async (req, res, next) => {
   try {
     const existing = currentVendor(req);
-    const vendor = await prisma.vendor.update({ where: { id: existing.id }, data: { is_open: !existing.is_open } });
+    const vendor = await attributed(prisma, userActor(req.user), (db) => db.vendor.update({ where: { id: existing.id }, data: { is_open: !existing.is_open } }));
     res.json({ vendor: { ...vendor, business_code: businessCode(vendor.id) } });
   } catch (err) {
     next(err);
@@ -218,7 +219,7 @@ router.post("/menu", allow("menu.manage"), upload.single("image"), async (req, r
       Object.assign(data, { image_url: stored.url, image_file_id: stored.fileId, image_storage_provider: stored.provider });
     }
     else if (req.body.image_url && /^https?:\/\//.test(req.body.image_url)) data.image_url = req.body.image_url;
-    const item = await prisma.menuItem.create({ data: { ...data, vendor_id: vendor.id } });
+    const item = await attributed(prisma, userActor(req.user), (db) => db.menuItem.create({ data: { ...data, vendor_id: vendor.id } }));
     res.status(201).json({ item: { ...item, sold_30d: 0, revenue_30d: 0 } });
   } catch (err) {
     next(err);
@@ -235,7 +236,7 @@ router.put("/menu/:id", allow("menu.manage"), upload.single("image"), async (req
       const stored = await storeImage(req.file, `products/${vendor.id}`);
       Object.assign(data, { image_url: stored.url, image_file_id: stored.fileId, image_storage_provider: stored.provider });
     } else if (req.body.remove_image === "1") Object.assign(data, { image_url: null, image_file_id: null, image_storage_provider: null });
-    const item = await prisma.menuItem.update({ where: { id: existing.id }, data });
+    const item = await attributed(prisma, userActor(req.user), (db) => db.menuItem.update({ where: { id: existing.id }, data }));
     if (req.file && existing.image_file_id) await deleteImageKitFile(existing.image_file_id);
     if (!req.file && req.body.remove_image === "1" && existing.image_file_id) await deleteImageKitFile(existing.image_file_id);
     res.json({ item });
@@ -248,7 +249,7 @@ router.patch("/menu/:id/availability", allow("menu.manage", "orders.manage"), as
   try {
     const vendor = currentVendor(req);
     const existing = notRemoved(await ownItem(req, vendor));
-    const item = await prisma.menuItem.update({ where: { id: existing.id }, data: { is_available: !existing.is_available } });
+    const item = await attributed(prisma, userActor(req.user), (db) => db.menuItem.update({ where: { id: existing.id }, data: { is_available: !existing.is_available } }));
     res.json({ item });
   } catch (err) {
     next(err);
@@ -260,7 +261,7 @@ router.delete("/menu/:id", allow("menu.manage"), async (req, res, next) => {
   try {
     const vendor = currentVendor(req);
     const existing = await ownItem(req, vendor);
-    await prisma.menuItem.update({ where: { id: existing.id }, data: { is_archived: true, is_available: false } });
+    await attributed(prisma, userActor(req.user), (db) => db.menuItem.update({ where: { id: existing.id }, data: { is_archived: true, is_available: false } }));
     res.json({ message: "Item removed from menu" });
   } catch (err) {
     next(err);

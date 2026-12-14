@@ -10,6 +10,7 @@
 // Legacy shops (approved before the approval system) are "operating, not verified": they are
 // never reported as identity- or ownership-verified unless someone records that explicitly.
 import prisma from "../../utils/prisma.js";
+import { AppError } from "../../utils/errors.js";
 import * as audit from "../audit.js";
 import { authorize, can, auditActor, auditDetails, parseId, parseReason, paging, pageResult, NOT_FOUND, CONFLICT } from "../actors.js";
 import { auditFor } from "../auditQuery.js";
@@ -17,6 +18,8 @@ import { sendPasswordReset } from "../customers/service.js";
 import { isVendorVisible, businessCode, parseBusinessCode } from "../../utils/marketplace.js";
 import { sectorOfType } from "../../utils/sectors.js";
 import { userRefClauses } from "../userRef.js";
+import { setActor } from "../../sync/actorContext.js";
+import { isOfflineRole } from "../../sync/environment.js";
 
 const KIND = "Business";
 
@@ -51,6 +54,8 @@ const LIST_SELECT = {
   id: true, shop_name: true, location: true, cuisine: true, phone: true, is_open: true, created_at: true, rating_avg: true, rating_count: true,
   approval_status: true, approval_basis: true, submitted_at: true, reviewed_at: true, rejection_reason: true, identity_verified_at: true, ownership_verified_at: true,
   suspended_at: true, suspended_reason: true,
+  sync_source: true, is_local_only: true,
+  local_overlay: { select: { suspended_at: true, suspended_reason: true, suspended_by_label: true, note: true, note_updated_at: true, note_updated_by_label: true } },
   user: { select: { id: true, user_ref: true, name: true, email: true, phone: true, suspended_at: true, suspended_reason: true, email_verified_at: true, created_at: true } },
   _count: { select: { menu_items: true, orders: true, members: true } },
 };
@@ -69,6 +74,10 @@ const row = (v) => ({
   identityVerifiedAt: v.identity_verified_at,
   ownershipVerifiedAt: v.ownership_verified_at,
   businessSuspended: !!v.suspended_at,
+  // Offline workspace only: where the record comes from, and local decisions on it.
+  origin: v.sync_source === "PRODUCTION" ? "PRODUCTION_MIRROR" : v.is_local_only ? "LOCAL_DRAFT" : "LOCAL",
+  localSuspension: v.local_overlay?.suspended_at ? { at: v.local_overlay.suspended_at, reason: v.local_overlay.suspended_reason, by: v.local_overlay.suspended_by_label } : null,
+  localNote: v.local_overlay?.note ? { text: v.local_overlay.note, at: v.local_overlay.note_updated_at, by: v.local_overlay.note_updated_by_label } : null,
   visible: isVendorVisible(v),
   owner: { id: v.user.id, userRef: v.user.user_ref, name: v.user.name, email: v.user.email, phone: v.user.phone, deleted: v.user.suspended_reason === "Account deleted", accountSuspended: !!v.user.suspended_at, joinedAt: v.user.created_at, emailVerified: !!v.user.email_verified_at },
   counts: { menuItems: v._count.menu_items, orders: v._count.orders, staff: v._count.members },
@@ -200,6 +209,7 @@ export async function review(actor, rawId, input = {}, req = null) {
   const now = new Date();
   const who = auditActor(actor);
   await prisma.$transaction(async (tx) => {
+    await setActor(tx, actor);
     const v = await lockVendor(tx, id);
     if (v.approval_status !== "PENDING") throw CONFLICT(`This application is ${v.approval_status.toLowerCase()}, not pending.`);
     const data =
@@ -239,6 +249,7 @@ export async function markVerified(actor, rawId, input = {}, req = null) {
   if (input.identity !== true && input.ownership !== true) throw CONFLICT("Say which check was done: identity and/or ownership.");
   const now = new Date();
   await prisma.$transaction(async (tx) => {
+    await setActor(tx, actor);
     const v = await lockVendor(tx, id);
     if (v.approval_status !== "APPROVED") throw CONFLICT("Only an approved business can be marked verified.");
     await tx.vendor.update({ where: { id }, data: { ...(input.identity === true && { identity_verified_at: now }), ...(input.ownership === true && { ownership_verified_at: now }) } });
@@ -252,7 +263,9 @@ export async function suspendBusiness(actor, rawId, rawReason, req = null) {
   const id = parseId(rawId, KIND);
   const reason = parseReason(rawReason);
   await prisma.$transaction(async (tx) => {
+    await setActor(tx, actor);
     const v = await lockVendor(tx, id);
+    if (await isMirror(tx, id)) return suspendLocally(tx, actor, v, id, reason, req);
     const { count } = await tx.vendor.updateMany({ where: { id, suspended_at: null }, data: { suspended_at: new Date(), suspended_reason: reason } });
     if (count !== 1) throw CONFLICT("This business is already suspended.");
     await audit.record({ actor: auditActor(actor), action: "business.suspended", target: { type: "Vendor", id }, reason, details: auditDetails(actor, { shop: v.shop_name, hidden: true, new_orders_blocked: true, data_kept: true }), req }, tx);
@@ -260,12 +273,57 @@ export async function suspendBusiness(actor, rawId, rawReason, req = null) {
   return get(actor, id).catch(() => ({ ok: true }));
 }
 
+// ── Offline workspace: local decisions on Production businesses (VendorLocalOverlay) ──
+// A mirrored business row is read-only offline (D-7 b). Suspension there is LOCAL: it hides the
+// business in this workspace only, is never sent to Production and is never overwritten by an
+// import. It is audited like any other suspension, marked local_only.
+async function isMirror(tx, id) {
+  if (!isOfflineRole()) return false;
+  const row = await tx.vendor.findUnique({ where: { id }, select: { sync_source: true } });
+  return row?.sync_source === "PRODUCTION";
+}
+
+async function suspendLocally(tx, actor, v, id, reason, req) {
+  const a = auditActor(actor);
+  const existing = await tx.vendorLocalOverlay.findUnique({ where: { vendor_id: id } });
+  if (existing?.suspended_at) throw CONFLICT("This business is already suspended in this workspace.");
+  const data = { suspended_at: new Date(), suspended_reason: reason, suspended_by_id: a.id, suspended_by_label: a.label, updated_at: new Date() };
+  await tx.vendorLocalOverlay.upsert({ where: { vendor_id: id }, create: { vendor_id: id, ...data }, update: data });
+  await audit.record({ actor: a, action: "business.suspended.local", target: { type: "Vendor", id }, reason, details: auditDetails(actor, { shop: v.shop_name, local_only: true, production_unchanged: true, hidden_in_workspace: true }), req }, tx);
+}
+
+async function reinstateLocally(tx, actor, v, id, reason, req) {
+  const existing = await tx.vendorLocalOverlay.findUnique({ where: { vendor_id: id } });
+  if (!existing?.suspended_at) throw CONFLICT(v.suspended_at ? "This business is suspended on Production; only Production can reinstate it." : "This business isn't suspended in this workspace.");
+  await tx.vendorLocalOverlay.update({ where: { vendor_id: id }, data: { suspended_at: null, suspended_reason: null, suspended_by_id: null, suspended_by_label: null, updated_at: new Date() } });
+  await audit.record({ actor: auditActor(actor), action: "business.reinstated.local", target: { type: "Vendor", id }, reason, details: auditDetails(actor, { shop: v.shop_name, local_only: true, suspended_since: existing.suspended_at }), req }, tx);
+}
+
+/** Offline: an internal note on a business (any business), kept in this workspace only. */
+export async function setLocalNote(actor, rawId, rawNote, rawReason, req = null) {
+  authorize(actor, { permission: "businesses.suspend", kind: "remove" });
+  const id = parseId(rawId, KIND);
+  const reason = parseReason(rawReason);
+  if (!isOfflineRole()) throw new AppError("Local notes exist only in the offline workspace.", 409, "SYNC_WRONG_ENVIRONMENT");
+  const note = typeof rawNote === "string" ? rawNote.trim().slice(0, 2000) : "";
+  await prisma.$transaction(async (tx) => {
+    const v = await lockVendor(tx, id);
+    const a = auditActor(actor);
+    const data = { note: note || null, note_updated_at: new Date(), note_updated_by_id: a.id, note_updated_by_label: a.label, updated_at: new Date() };
+    await tx.vendorLocalOverlay.upsert({ where: { vendor_id: id }, create: { vendor_id: id, ...data }, update: data });
+    await audit.record({ actor: a, action: note ? "business.note.local.set" : "business.note.local.cleared", target: { type: "Vendor", id }, reason, details: auditDetails(actor, { shop: v.shop_name, local_only: true, note_length: note.length }), req }, tx);
+  });
+  return { ok: true, vendorId: id, note: note || null };
+}
+
 export async function reinstateBusiness(actor, rawId, rawReason, req = null) {
   authorize(actor, { permission: "businesses.suspend", kind: "grant" });
   const id = parseId(rawId, KIND);
   const reason = parseReason(rawReason);
   await prisma.$transaction(async (tx) => {
+    await setActor(tx, actor);
     const v = await lockVendor(tx, id);
+    if (await isMirror(tx, id)) return reinstateLocally(tx, actor, v, id, reason, req);
     const { count } = await tx.vendor.updateMany({ where: { id, suspended_at: { not: null } }, data: { suspended_at: null, suspended_reason: null } });
     if (count !== 1) throw CONFLICT("This business isn't suspended.");
     await audit.record({ actor: auditActor(actor), action: "business.reinstated", target: { type: "Vendor", id }, reason, details: auditDetails(actor, { shop: v.shop_name, suspended_since: v.suspended_at }), req }, tx);
@@ -286,6 +344,7 @@ async function setAccountSuspension(actor, rawId, rawReason, req, suspend) {
   const reason = parseReason(rawReason);
   const { user_id: userId, shop_name: shop } = await ownerOf(id);
   await prisma.$transaction(async (tx) => {
+    await setActor(tx, actor);
     const [u] = await tx.$queryRaw`SELECT id, role, email, suspended_at FROM "User" WHERE id = ${userId} FOR UPDATE`;
     if (!u || u.role !== "VENDOR") throw NOT_FOUND("Vendor account");
     const { count } = await tx.user.updateMany({
@@ -307,6 +366,7 @@ export async function endSessions(actor, rawId, rawReason, req = null) {
   const reason = parseReason(rawReason);
   const { user_id: userId, shop_name: shop } = await ownerOf(id);
   await prisma.$transaction(async (tx) => {
+    await setActor(tx, actor);
     await tx.user.update({ where: { id: userId }, data: { token_version: { increment: 1 } } });
     await audit.record({ actor: auditActor(actor), action: "vendor.sessions_ended", target: { type: "User", id: userId }, reason, details: auditDetails(actor, { business_id: id, shop }), req }, tx);
   });

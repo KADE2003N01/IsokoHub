@@ -5,7 +5,11 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { AppError } from "../utils/errors.js";
 
-export const UPLOAD_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../uploads");
+// ISOKOHUB_UPLOAD_DIR relocates public uploads (used by the isolated sync tests so they never
+// write into the real uploads folder). Unset everywhere else.
+export const UPLOAD_DIR = process.env.ISOKOHUB_UPLOAD_DIR
+  ? path.resolve(process.env.ISOKOHUB_UPLOAD_DIR)
+  : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../uploads");
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 const ALLOWED = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp" };
@@ -52,6 +56,16 @@ export async function validateImageFiles(files) {
     if (actual !== file.mimetype) {
       await Promise.all(list.map((f) => fs.promises.unlink(f.path).catch(() => {})));
       throw new AppError("The file must really be a JPG, PNG or WebP image.", 400, "VALIDATION");
+    }
+  }
+  // Storage quota (only when the Owner has set one for public uploads; see operations/storage.js).
+  if (list.length) {
+    const { assertCapacity } = await import("../operations/storage.js");
+    try {
+      await assertCapacity("PUBLIC_UPLOADS", list.reduce((a, f) => a + (f.size || 0), 0));
+    } catch (err) {
+      await Promise.all(list.map((f) => fs.promises.unlink(f.path).catch(() => {})));
+      throw err;
     }
   }
 }

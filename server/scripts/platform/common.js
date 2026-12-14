@@ -91,7 +91,7 @@ export async function askOperator() {
 export function hostLabel() {
   try {
     const u = new URL(process.env.DATABASE_URL);
-    const host = u.hostname.replace(/^([^.]+)/, (x) => x.slice(0, 10) + "…");
+    const host = u.hostname.replace(/^([^.]+)/, (x) => (x.length > 10 ? x.slice(0, 10) + "…" : x));
     const db = decodeURIComponent(u.pathname.slice(1)) || "?";
     const schema = u.searchParams.get("schema");
     return `${host} / ${db}${schema && schema !== "public" ? ` (schema ${schema})` : ""}`;

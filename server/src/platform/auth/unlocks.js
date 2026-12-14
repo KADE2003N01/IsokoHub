@@ -43,6 +43,13 @@ export const KINDS = {
   // platform
   "settings.change": { label: "Change platform settings" },
   "owner.sessions": { label: "End all my sessions" },
+  // Owner Control Room (operations). `mandatory`: a fresh code is required even when the Owner
+  // has turned off two-factor prompts for sensitive actions (destructive or enforcement steps).
+  "operations.manage": { label: "Manage storage, backups, monitoring rules and offline sessions" },
+  "operations.investigations": { label: "Open and work on investigations and appeals" },
+  "operations.sync": { label: "Resolve synchronization issues, re-queue changes, abandon packages" },
+  "always.operations.enforcement": { label: "Decide, apply or reverse enforcement and decide appeals", always: true, mandatory: true },
+  "always.operations.purge": { label: "Permanently delete quarantined files", always: true, mandatory: true },
   // your own account
   "always.me.password": { label: "Change your password", always: true },
   "always.me.email": { label: "Add a sign-in email", always: true },
@@ -96,7 +103,7 @@ export function requireUnlock(kind) {
     try {
       // This preference disables only action step-up prompts. Its own setting always
       // requires a fresh factor, and sign-in verification is enforced in authService.
-      if (kind !== "always.me.action_2fa" && req.platform?.user?.action_2fa_required === false) return next();
+      if (!def.mandatory && kind !== "always.me.action_2fa" && req.platform?.user?.action_2fa_required === false) return next();
       const at = req.platform?.unlocks?.[kind] || 0;
       const now = Math.floor(Date.now() / 1000);
       const win = await windowOf(kind);

@@ -46,8 +46,10 @@ const targets = {
   "db:check": { command: process.execPath, args: ["scripts/db-check.js"] },
   "db:status": { command: process.execPath, args: ["node_modules/prisma/build/index.js", "migrate", "status"] },
   "db:deploy": { command: process.execPath, args: ["node_modules/prisma/build/index.js", "migrate", "deploy"] },
+  // The unified Operations CLI against the offline workspace (npm run ops:offline -- <command>).
+  ops: { command: process.execPath, args: ["scripts/ops/index.js", ...process.argv.slice(3)] },
 };
-if (!targets[action]) fail("supported actions: dev, db:check, db:status, db:deploy.");
+if (!targets[action]) fail("supported actions: dev, db:check, db:status, db:deploy, ops.");
 
 // Pass only OS process essentials plus values explicitly stored in .env.offline. In
 // particular, never inherit DATABASE_URL or secrets from a terminal or online .env.

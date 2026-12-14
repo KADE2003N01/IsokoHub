@@ -71,6 +71,7 @@ app.get("/api/v1/health/runtime", async (req, res) => {
       environment: runtime.environment,
       processId: runtime.processId,
       backendPort: runtime.backendPort,
+      backendHost: runtime.backendHost,
       startupTime: runtime.startupTime,
       database: { name: databaseName, type: runtime.databaseType },
       connectionVerified: databaseName === runtime.databaseName,
@@ -82,6 +83,7 @@ app.get("/api/v1/health/runtime", async (req, res) => {
       environment: runtime.environment,
       processId: runtime.processId,
       backendPort: runtime.backendPort,
+      backendHost: runtime.backendHost,
       startupTime: runtime.startupTime,
       database: { name: runtime.databaseName, type: runtime.databaseType },
       connectionVerified: false,
@@ -127,19 +129,22 @@ try {
   process.exit(1);
 }
 
+// Offline and local-connected modes bind to loopback only; production binds to 0.0.0.0 for Render.
+const bindHost = config.isProduction ? "0.0.0.0" : "127.0.0.1";
 // Only the configured port is used. Do not write runtime status until bind succeeds.
-const server = app.listen(port, "0.0.0.0", () => {
-  registerRuntime(config, server.address().port, actualDatabaseName);
+const server = app.listen(port, bindHost, () => {
+  registerRuntime(config, server.address().port, actualDatabaseName, server.address().address);
   try { writeRuntimeRecord(); }
   catch (error) {
     console.error(`Runtime status record could not be written (${error?.name || "Error"}). API not started.`);
     server.close(() => prisma.$disconnect().finally(() => process.exit(1)));
     return;
   }
-  console.log(`Server listening on 0.0.0.0:${port}`);
+  console.log(`Server listening on ${bindHost}:${port}`);
   // Modes only, never keys.
-  console.log(`  Email: ${config.brevo.enabled ? "Brevo HTTP API" : "dev console (emails are printed here, not sent)"}`);
-  console.log(`  Google sign-in: ${config.google.enabled ? `on (callback ${config.google.callbackUrl})` : "off (GOOGLE_CLIENT_ID/SECRET not set)"}`);
+  console.log(`  Email: ${config.brevo.enabled ? "Brevo HTTP API" : config.isOffline ? "offline local capture (emails are printed here, not sent)" : "dev console (emails are printed here, not sent)"}`);
+  if (config.isOffline) console.log("  Image storage: local disk (offline mode; ImageKit disabled)");
+  console.log(`  Google sign-in: ${config.google.enabled ? `on (callback ${config.google.callbackUrl})` : config.isOffline ? "off (offline mode: external sign-in disabled)" : "off (GOOGLE_CLIENT_ID/SECRET not set)"}`);
 });
 server.on("error", (error) => {
   console.error(error.code === "EADDRINUSE"

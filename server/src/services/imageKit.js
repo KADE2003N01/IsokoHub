@@ -1,12 +1,18 @@
 import fs from "node:fs/promises";
 import { AppError } from "../utils/errors.js";
+import { isOfflineEnv } from "../config/offlineProviders.js";
 
 const ENV_KEYS = ["IMAGEKIT_PUBLIC_KEY", "IMAGEKIT_PRIVATE_KEY", "IMAGEKIT_URL_ENDPOINT"];
+/** Offline mode (D-2) never uses ImageKit, even if its keys are present. */
 export function imageKitConfigured(env = process.env) {
+  if (isOfflineEnv(env)) return false;
   return ENV_KEYS.every((key) => typeof env[key] === "string" && env[key].trim());
 }
 
+const OFFLINE_DISABLED = () => new AppError("External image storage is disabled in offline mode; images are stored locally.", 503, "IMAGEKIT_DISABLED_OFFLINE");
+
 function config() {
+  if (isOfflineEnv()) throw OFFLINE_DISABLED();
   const missing = ENV_KEYS.filter((key) => !process.env[key]?.trim());
   if (missing.length) throw new AppError(`Image storage is not configured. Set ${missing.join(", ")} on the API server.`, 503, "IMAGEKIT_NOT_CONFIGURED");
   try {
@@ -47,8 +53,18 @@ export async function uploadImageKitFile(file, folder) {
   return { url, fileId: payload.fileId, provider: "IMAGEKIT" };
 }
 
-/** Local development remains usable without credentials; production refuses ephemeral storage. */
+/**
+ * Local development remains usable without credentials; production refuses ephemeral storage.
+ * Offline mode always stores locally (same /uploads path, same validation done by the caller).
+ */
 export async function storeImage(file, folder) {
+  if (isOfflineEnv()) {
+    if (process.env.NODE_ENV === "production") {
+      await fs.unlink(file.path).catch(() => {});
+      throw new AppError("Offline mode cannot run with NODE_ENV=production.", 503, "OFFLINE_PRODUCTION_CONFLICT");
+    }
+    return { url: `/uploads/${file.filename}`, fileId: null, provider: "LOCAL" };
+  }
   if (imageKitConfigured()) {
     try {
       const stored = await uploadImageKitFile(file, folder);
@@ -71,6 +87,11 @@ export async function storeImage(file, folder) {
 /** Delete only when a file ID stored on the owning record is supplied by server code. */
 export async function deleteImageKitFile(fileId) {
   if (!fileId) return;
+  if (isOfflineEnv()) {
+    // Offline never contacts ImageKit. The remote copy stays; say so instead of pretending.
+    console.warn("[storage: offline] An ImageKit file was NOT deleted: external storage is disabled in offline mode.");
+    return { deleted: false, reason: "OFFLINE" };
+  }
   const { privateKey } = config();
   let response;
   try {
