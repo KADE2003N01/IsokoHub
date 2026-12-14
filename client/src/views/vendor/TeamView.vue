@@ -30,7 +30,7 @@ async function run(fn, done) {
   busy.value = true;
   try {
     await fn();
-    toast.success(done);
+    toast.success(typeof done === "function" ? done() : done);
     await load();
   } catch (e) {
     toast.error(errMsg(e));
@@ -38,11 +38,19 @@ async function run(fn, done) {
     busy.value = false;
   }
 }
-const invite = () =>
-  run(async () => {
-    await api.post("/vendor/staff", form.value);
+// Report what really happened to the invitation email (offline/dev only capture it locally).
+const inviteMessages = {
+  brevo: "Invitation sent. It expires in 7 days.",
+  console: "Invitation created. The email was not sent (captured on the server). It expires in 7 days.",
+};
+const invite = () => {
+  let deliveredVia = null;
+  return run(async () => {
+    const { data } = await api.post("/vendor/staff", form.value);
+    deliveredVia = data?.deliveredVia ?? null;
     form.value = { email: "", title: "", permissions: [] };
-  }, "Invitation sent. It expires in 7 days.");
+  }, () => inviteMessages[deliveredVia] || "Invitation created, but the email could not be sent. It expires in 7 days.");
+};
 const savePerms = (m) =>
   run(async () => {
     await api.patch(`/vendor/staff/${m.id}/permissions`, { permissions: editPerms.value });
