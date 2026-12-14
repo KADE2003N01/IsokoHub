@@ -1,6 +1,15 @@
 // Reads and checks every environment variable the API uses, once, at startup.
 // Other modules import `config` from here instead of reading process.env directly.
-import "dotenv/config";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
+import { classifyDatabaseUrl } from "./databaseTarget.js";
+
+const offline = process.env.ISOKOHUB_ENV === "offline";
+const databaseWasInProcessEnvironment = Boolean(process.env.DATABASE_URL);
+dotenv.config(offline
+  ? { path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.env.offline"), override: true }
+  : undefined);
 
 const isProduction = process.env.NODE_ENV === "production";
 const problems = [];
@@ -60,13 +69,18 @@ for (const rawUrl of rawClientUrls) {
 }
 if (!clientUrls.length) problems.push("CLIENT_URL must include at least one valid frontend origin");
 const clientUrl = clientUrls[0] || "http://localhost:5173";
+const databaseConfigSource = offline ? "server/.env.offline" : databaseWasInProcessEnvironment ? "process environment" : "server/.env";
 
 export const config = {
   isProduction,
+  isOffline: offline,
+  environment: offline ? "offline" : (process.env.NODE_ENV || "development"),
   port: portNumber("PORT", "3001"),
   clientUrl,
   clientUrls,
   databaseUrl: required("DATABASE_URL"),
+  databaseConfigSource,
+  databaseTarget: null,
 
   jwt: {
     secret: required("JWT_SECRET"),
@@ -114,6 +128,24 @@ export const config = {
     callbackUrl: optional("GOOGLE_CALLBACK_URL", "http://localhost:3001/api/v1/auth/google/callback"),
   },
 };
+
+config.databaseTarget = classifyDatabaseUrl(config.databaseUrl, {
+  offline,
+  productionEndpoint: process.env.PRODUCTION_DB_ENDPOINT || "",
+  testingUrls: [process.env.TESTING_DATABASE_URL, process.env.TESTING_DIRECT_URL, process.env.PLATFORM_TEST_DATABASE_URL].filter(Boolean),
+});
+
+
+if (offline) {
+  for (const [name, raw] of [["DATABASE_URL", config.databaseUrl], ["DIRECT_URL", process.env.DIRECT_URL || ""]]) {
+    let url;
+    try { url = new URL(raw); } catch { problems.push(`${name} must be a valid local PostgreSQL URL in .env.offline`); continue; }
+    const db = decodeURIComponent(url.pathname.replace(/^\//, ""));
+    if (!(["localhost", "127.0.0.1", "::1"].includes(url.hostname) && db === "isokohub_local")) {
+      problems.push(`${name} in .env.offline must target local PostgreSQL database isokohub_local`);
+    }
+  }
+}
 
 // Brevo: a key without a sender (or the reverse) is a half-finished setup.
 const brevo = config.brevo;

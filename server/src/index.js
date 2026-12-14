@@ -19,6 +19,7 @@ import { UPLOAD_DIR } from "./middleware/upload.js";
 import { streamRouter } from "./realtime.js";
 import prisma from "./utils/prisma.js";
 import { startExpiryWorker } from "./platform/auth/temporaryTwoFactor.js";
+import { getRuntimeIdentity, migrationStatus, registerRuntime, verifyDatabase, writeRuntimeRecord } from "./utils/runtimeStatus.js";
 
 // Opening hours and pickup slots are local (Kigali) time.
 process.env.TZ ||= "Africa/Kigali";
@@ -27,7 +28,6 @@ const app = express();
 // Behind a reverse proxy (nginx, Render, etc.) set TRUST_PROXY=1 so req.ip is the real client address.
 if (process.env.TRUST_PROXY) app.set("trust proxy", Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY);
 const port = config.port;
-startExpiryWorker();
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 // Only the frontend origin may call the API from a browser. Auth uses a Bearer header, not cookies.
@@ -56,7 +56,39 @@ app.get("/api/v1/health/db", async (req, res) => {
     res.status(503).json({ status: "error", database: "unreachable" });
   }
 });
-
+// Process-scoped probe used by db:which; the opaque instance id is never logged.
+app.get("/api/v1/health/runtime", async (req, res) => {
+  res.set("X-IsokoHub-Runtime", "1");
+  const runtime = getRuntimeIdentity();
+  if (!runtime || req.get("x-isokohub-runtime-probe") !== runtime.instanceId) {
+    return res.status(404).json({ status: "unmatched" });
+  }
+  try {
+    const rows = await prisma.$queryRaw`SELECT current_database() AS database_name`;
+    const databaseName = String(rows[0]?.database_name || "UNKNOWN").replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 63);
+    res.json({
+      instanceId: runtime.instanceId,
+      environment: runtime.environment,
+      processId: runtime.processId,
+      backendPort: runtime.backendPort,
+      startupTime: runtime.startupTime,
+      database: { name: databaseName, type: runtime.databaseType },
+      connectionVerified: databaseName === runtime.databaseName,
+      migrations: await migrationStatus(prisma),
+    });
+  } catch {
+    res.status(503).json({
+      instanceId: runtime.instanceId,
+      environment: runtime.environment,
+      processId: runtime.processId,
+      backendPort: runtime.backendPort,
+      startupTime: runtime.startupTime,
+      database: { name: runtime.databaseName, type: runtime.databaseType },
+      connectionVerified: false,
+      migrations: { status: "UNKNOWN" },
+    });
+  }
+});
 // Auth routes carry their own, stricter rate limits.
 app.use("/api/v1/auth", authRoutes);
 // Long-lived push connection; not rate-limited per request
@@ -75,18 +107,43 @@ app.use("/api/v1", apiLimiter, (req, res, next) => (/^\/(orders|favorites|promos
 app.use("/api", (req, res) => res.status(404).json({ error: "Not found" }));
 app.use(errorHandler);
 
-// Only the configured port is used. Express 5 passes listen errors to this callback.
-app.listen(port, "0.0.0.0", (err) => {
-  if (err) {
-    console.error(
-      err.code === "EADDRINUSE"
-        ? `\nPort ${port} is already in use. Stop the other process using it (another IsokoHub server?) and start again.\nThe API only runs on the port set in PORT; it will not pick another one.\n`
-        : `\nCould not start the API on port ${port}: ${err.message}\n`,
-    );
-    process.exit(1);
+let actualDatabaseName;
+if (!config.isOffline) {
+  const localHosts = new Set(["localhost", "127.0.0.1", "::1"]);
+  for (const [name, raw] of [["DATABASE_URL", config.databaseUrl], ["DIRECT_URL", process.env.DIRECT_URL || ""]]) {
+    try {
+      if (localHosts.has(new URL(raw).hostname)) {
+        console.error(`${name} points to Local PostgreSQL. Use npm run dev:offline and server/.env.offline.`);
+        process.exit(1);
+      }
+    } catch { /* The environment validator reports malformed or missing URLs. */ }
+  }
+}
+try {
+  actualDatabaseName = await verifyDatabase(prisma, config);
+} catch (error) {
+  console.error(`Database connection verification failed (${error?.name || "Error"}). API not started.`);
+  await prisma.$disconnect().catch(() => {});
+  process.exit(1);
+}
+
+// Only the configured port is used. Do not write runtime status until bind succeeds.
+const server = app.listen(port, "0.0.0.0", () => {
+  registerRuntime(config, server.address().port, actualDatabaseName);
+  try { writeRuntimeRecord(); }
+  catch (error) {
+    console.error(`Runtime status record could not be written (${error?.name || "Error"}). API not started.`);
+    server.close(() => prisma.$disconnect().finally(() => process.exit(1)));
+    return;
   }
   console.log(`Server listening on 0.0.0.0:${port}`);
   // Modes only, never keys.
   console.log(`  Email: ${config.brevo.enabled ? "Brevo HTTP API" : "dev console (emails are printed here, not sent)"}`);
   console.log(`  Google sign-in: ${config.google.enabled ? `on (callback ${config.google.callbackUrl})` : "off (GOOGLE_CLIENT_ID/SECRET not set)"}`);
+});
+server.on("error", (error) => {
+  console.error(error.code === "EADDRINUSE"
+    ? `\nPort ${port} is already in use. Stop the other process using it and start again.\n`
+    : `\nCould not start the API on port ${port}: ${error.message}\n`);
+  prisma.$disconnect().finally(() => process.exit(1));
 });
