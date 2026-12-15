@@ -93,19 +93,5 @@ async function submit() {
     </form>
 
     <p class="mt-6 text-sm text-ink-2">New here? <RouterLink :to="{ name: 'register', query: route.query }" class="link">Create an account</RouterLink></p>
-
-    <section class="mt-8 border-t border-line pt-5 text-xs leading-relaxed text-muted" aria-labelledby="disclaimer-title">
-      <h2 id="disclaimer-title" class="eyebrow mb-2">Development preview</h2>
-      <ul class="space-y-1.5">
-        <li><strong class="font-semibold text-ink-2">Still being built.</strong> IsokoHub is a development preview. Features, shops and data may change or be reset.</li>
-        <li>
-          <strong class="font-semibold text-ink-2">Photos.</strong> Illustrative photos on these pages belong to IsokoHub.
-          They are not photos of listed shops or their products.
-        </li>
-        <li><strong class="font-semibold text-ink-2">Sample data.</strong> Shops, people, reviews and orders are fictional demo data. Any resemblance to real people is coincidental.</li>
-        <li><strong class="font-semibold text-ink-2">No real payments.</strong> MTN MoMo and Airtel Money are simulated and no money is charged. Those names belong to their owners.</li>
-        <li><strong class="font-semibold text-ink-2">Your account.</strong> Don't reuse a password you use elsewhere. We only store what's needed to process orders.</li>
-      </ul>
-    </section>
   </AuthShell>
 </template>

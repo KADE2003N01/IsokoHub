@@ -50,11 +50,11 @@ watch(tab, loadTab);
 onMounted(loadTab);
 
 async function newCategory() {
-  const res = await runAction({ title: "New category", reason: false, confirmLabel: "Create", fields: [{ key: "name", label: "Name", required: true }, { key: "description", label: "Description" }, { key: "sortOrder", label: "Sort order", type: "number", value: "0" }], request: (v) => platformApi.post("/marketplace/categories", v) });
+  const res = await runAction({ title: "New category", reason: "optional", confirmLabel: "Create", fields: [{ key: "name", label: "Name", required: true }, { key: "description", label: "Description" }, { key: "sortOrder", label: "Sort order", type: "number", value: "0" }], request: (v) => platformApi.post("/marketplace/categories", v) });
   if (res) (toast.success("Category created."), loadCats());
 }
 async function toggleCategory(c) {
-  const res = await runAction({ title: `${c.is_active ? "Hide" : "Show"} “${c.name}”`, reason: false, confirmLabel: c.is_active ? "Hide" : "Show", body: c.is_active ? "It disappears from the marketplace's category list. Items keep their category text." : "It appears in the marketplace's category list again.", request: () => platformApi.patch(`/marketplace/categories/${c.id}`, { isActive: !c.is_active }) });
+  const res = await runAction({ title: `${c.is_active ? "Hide" : "Show"} “${c.name}”`, reason: "optional", confirmLabel: c.is_active ? "Hide" : "Show", body: c.is_active ? "It disappears from the marketplace's category list. Items keep their category text." : "It appears in the marketplace's category list again.", request: () => platformApi.patch(`/marketplace/categories/${c.id}`, { isActive: !c.is_active }) });
   if (res) loadCats();
 }
 async function moderate(r, hide) {

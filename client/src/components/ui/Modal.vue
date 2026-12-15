@@ -1,3 +1,7 @@
+<script>
+const openModals = []; // shared by every Modal instance
+</script>
+
 <script setup>
 import { watch, onBeforeUnmount } from "vue";
 const props = defineProps({
@@ -6,19 +10,20 @@ const props = defineProps({
   width: { type: String, default: "max-w-lg" },
 });
 const emit = defineEmits(["close"]);
-const onKey = (e) => e.key === "Escape" && emit("close");
-watch(
-  () => props.open,
-  (v) => {
-    document.body.style.overflow = v ? "hidden" : "";
-    v ? window.addEventListener("keydown", onKey) : window.removeEventListener("keydown", onKey);
-  },
-  { immediate: true },
-);
-onBeforeUnmount(() => {
-  document.body.style.overflow = "";
-  window.removeEventListener("keydown", onKey);
-});
+
+// Windows can open on top of each other (e.g. "Adjust image" over a form): Escape closes only
+// the top one, and the page stays unscrollable until the last one closes.
+const me = Symbol("modal");
+const onKey = (e) => e.key === "Escape" && openModals.at(-1) === me && emit("close");
+function setOpen(v) {
+  const i = openModals.indexOf(me);
+  if (v && i < 0) openModals.push(me);
+  if (!v && i >= 0) openModals.splice(i, 1);
+  document.body.style.overflow = openModals.length ? "hidden" : "";
+  v ? window.addEventListener("keydown", onKey) : window.removeEventListener("keydown", onKey);
+}
+watch(() => props.open, setOpen, { immediate: true });
+onBeforeUnmount(() => setOpen(false));
 </script>
 
 <template>

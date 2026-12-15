@@ -16,7 +16,7 @@ const shown = computed(() => props.image || siteImage("auth.login"));
       <div class="flex flex-1 items-center">
         <div class="mx-auto w-full max-w-sm py-10"><slot /></div>
       </div>
-      <p class="text-xs text-muted">IsokoHub · Development preview</p>
+      <p class="text-xs text-muted">IsokoHub</p>
     </div>
     <div class="relative hidden lg:block">
       <img :src="shown" alt="" class="absolute inset-0 h-full w-full object-cover" />

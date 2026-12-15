@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from "vue";
+import { ref, computed, onMounted } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useAuthStore } from "../../stores/auth.js";
 import { errMsg, errCode } from "../../composables/useApi.js";
@@ -11,6 +11,7 @@ import PasswordInput from "../../components/auth/PasswordInput.vue";
 // Site images "auth.register.sell" / "auth.register.shop" (built-in: the owner's own photos;
 // replaceable in the Admin Portal → Marketplace → Site images).
 import { siteImage } from "../../lib/siteImages.js";
+import { afterLoginPath } from "../../lib/authRedirect.js";
 
 const auth = useAuthStore();
 const router = useRouter();
@@ -18,13 +19,23 @@ const route = useRoute();
 
 const isCandidateSignup = route.name === "candidate-register" || route.query.as === "candidate";
 const role = ref(isCandidateSignup ? "CANDIDATE" : route.query.as === "vendor" ? "VENDOR" : "CUSTOMER");
-const emptyForm = () => ({ name: "", email: String(route.query.email || ""), phone: "", password: "" });
+const emptyForm = () => ({ name: "", email: String(route.query.email || ""), phone: "", password: "", confirm: "" });
 const form = ref(emptyForm());
 const error = ref("");
 const emailTaken = ref(false);
 const busy = ref(false);
 
-onMounted(() => focusField("r-name", { onPageLoad: true }));
+// Set by the platform owner per account type; decides whether a code is emailed after sign-up.
+const verificationByRole = ref({ CUSTOMER: true, VENDOR: true, CANDIDATE: true });
+const verificationRequired = computed(() => verificationByRole.value[role.value] !== false);
+onMounted(async () => {
+  focusField("r-name", { onPageLoad: true });
+  const { emailVerificationRequired } = await auth.signupOptions();
+  if (emailVerificationRequired && typeof emailVerificationRequired === "object") verificationByRole.value = emailVerificationRequired;
+});
+
+// Live feedback under "Confirm your password" (shown once something is typed there).
+const passwordsMatch = computed(() => form.value.confirm !== "" && form.value.confirm === form.value.password);
 
 /** First problem found, checked top to bottom like the form reads. */
 function formProblem() {
@@ -35,6 +46,8 @@ function formProblem() {
   if (f.phone.trim() && !/^07\d{8}$/.test(f.phone.replace(/\s+/g, ""))) return ["Enter a Rwandan mobile number like 0788123456, or leave it empty", "r-phone"];
   const badPassword = newPasswordProblem(f.password);
   if (badPassword) return [badPassword, "r-pw"];
+  if (!f.confirm) return ["Confirm your password", "r-pw2"];
+  if (f.confirm !== f.password) return ["The two passwords don't match. Type it again", "r-pw2"];
   return null;
 }
 
@@ -51,11 +64,15 @@ async function submit() {
 
   busy.value = true;
   try {
-    const payload = { ...form.value, phone: form.value.phone.trim() || undefined, role: role.value };
+    const { confirm: _confirm, ...fields } = form.value; // the confirmation never leaves the browser
+    const payload = { ...fields, phone: fields.phone.trim() || undefined, role: role.value };
     const result = isCandidateSignup ? await auth.registerCandidate(payload) : await auth.register(payload);
     form.value = { ...emptyForm(), email: "" }; // clear only once the account exists
     // Vendors continue to shop setup after confirming their email.
     const redirect = isCandidateSignup ? String(route.query.redirect || "/candidate") : role.value === "VENDOR" ? "/vendor/setup" : route.query.redirect;
+    // Email confirmation switched off: already signed in; the email can be confirmed later
+    // from the account settings.
+    if (result.status === "SIGNED_IN") return router.push(afterLoginPath(result.user, redirect));
     router.push({
       name: "verify-email",
       query: { email: result.email, redirect, sent: result.emailVia ? "1" : "failed" },
@@ -106,11 +123,17 @@ async function submit() {
       <div>
         <label class="label" for="r-pw">Password</label>
         <PasswordInput id="r-pw" v-model="form.password" :minlength="PASSWORD_MIN" maxlength="72" autocomplete="new-password" placeholder="Create a password" required />
-        <p class="hint">At least {{ PASSWORD_MIN }} characters. We'll email you a code to confirm your address.</p>
+        <p class="hint">At least {{ PASSWORD_MIN }} characters.<template v-if="verificationRequired"> We'll email you a code to confirm your address.</template></p>
       </div>
-      <p class="rounded-md bg-paper-2 px-3 py-2.5 text-xs leading-relaxed text-ink-2">
-        <template v-if="isCandidateSignup">This account is for careers applications only. It does not create a customer, vendor, staff or platform-administrator account. Confirm your email before applying.</template>
-        <template v-else>We only collect what's needed to process orders. Vendors see your name and number only while an order is in progress, and reviews show your first name and initial.</template>
+      <div>
+        <label class="label" for="r-pw2">Confirm your password</label>
+        <PasswordInput id="r-pw2" v-model="form.confirm" maxlength="72" autocomplete="new-password" placeholder="Type the same password again" required />
+        <p v-if="form.confirm" class="hint font-medium" :class="passwordsMatch ? 'text-[#159B83]' : 'text-danger'" aria-live="polite">
+          {{ passwordsMatch ? "Password matches." : "Not matches! Type it correctly above." }}
+        </p>
+      </div>
+      <p v-if="isCandidateSignup" class="rounded-md bg-paper-2 px-3 py-2.5 text-xs leading-relaxed text-ink-2">
+        This account is for careers applications only. It does not create a customer, vendor, staff or platform-administrator account. <template v-if="verificationRequired">Confirm your email before applying.</template>
       </p>
       <AuthAlert v-if="error">
         {{ error }}

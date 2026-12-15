@@ -13,6 +13,7 @@ import { loadPageContent, inWindow, today, readDraft, DRAFT_KEY, FOCUS_KEY } fro
 import { stamp } from "../../../lib/format.js";
 import LoadState from "../../../components/platform/LoadState.vue";
 import PageBlocks from "../../../components/site/PageBlocks.vue";
+import { cropImage, COMMON_RATIOS } from "../../../lib/imageCrop.js";
 
 const toast = useToast();
 const route = useRoute();
@@ -229,6 +230,7 @@ async function publish() {
     confirmLabel: "Publish",
     cancellable: true,
     timeoutMs: PUBLISH_TIMEOUT,
+    reason: "optional",
     request: (v, opts) => send(() => ((sent = true), platformApi.put(`/website/pages/${p.key}`, { reason: v.reason, spots }, { signal: opts?.signal }))),
   });
   if (!res) return sent && recheck(p);
@@ -283,6 +285,7 @@ async function quickChange(id, kind) {
     danger: kind === "remove",
     cancellable: true,
     timeoutMs: PUBLISH_TIMEOUT,
+    reason: "optional",
     request: (v, opts) => send(() => ((sent = true), platformApi.put(`/website/pages/${p.key}`, { reason: v.reason, spots }, { signal: opts?.signal }))),
   });
   if (!res) {
@@ -327,8 +330,11 @@ function chooseFile() {
   fileInput.value.value = "";
   fileInput.value.click();
 }
-function fileChosen(e) {
-  const f = e.target.files?.[0];
+async function fileChosen(e) {
+  const picked = e.target.files?.[0];
+  if (!picked) return;
+  // Photos (not videos) can be adjusted first.
+  const f = VID.includes(picked.type) ? picked : await cropImage(picked, { aspect: null, ratios: COMMON_RATIOS, title: "Adjust the photo", saveLabel: "Use photo" });
   if (!f) return;
   const lim = data.value.limits;
   if (VID.includes(f.type)) {
@@ -344,8 +350,10 @@ function chooseCover() {
   coverInput.value.value = "";
   coverInput.value.click();
 }
-function coverChosen(e) {
-  const c = e.target.files?.[0];
+async function coverChosen(e) {
+  const picked = e.target.files?.[0];
+  if (!picked) return;
+  const c = await cropImage(picked, { aspect: 16 / 9, ratios: COMMON_RATIOS, title: "Adjust the video cover", saveLabel: "Use cover" });
   if (!c) return;
   if (!IMG.includes(c.type)) return toast.error("The cover must be a JPG, PNG or WebP photo.");
   if (c.size > data.value.limits.photoMB * MB) return toast.error(`The cover photo must be under ${data.value.limits.photoMB} MB.`);

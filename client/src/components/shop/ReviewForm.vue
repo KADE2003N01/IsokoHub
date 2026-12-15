@@ -4,6 +4,7 @@ import api, { errMsg } from "../../composables/useApi.js";
 import { useToast } from "../../composables/useToast.js";
 import Modal from "../ui/Modal.vue";
 import StarInput from "../ui/StarInput.vue";
+import { cropImage, COMMON_RATIOS } from "../../lib/imageCrop.js";
 
 const props = defineProps({ open: Boolean, order: Object });
 const emit = defineEmits(["close", "done"]);
@@ -17,14 +18,17 @@ const MAX = 4;
 
 const canSubmit = computed(() => rating.value > 0 && !busy.value);
 
-function pick(e) {
+async function pick(e) {
   const chosen = [...e.target.files];
   e.target.value = "";
-  for (const f of chosen) {
+  for (const original of chosen) {
     if (files.value.length >= MAX) {
       toast.warning(`You can add up to ${MAX} photos.`, "Photo limit reached");
       break;
     }
+    // Each photo can be adjusted (or kept as is) before it is added.
+    const f = await cropImage(original, { aspect: null, ratios: COMMON_RATIOS, title: `Adjust ${original.name}`, saveLabel: "Add photo" });
+    if (!f) continue;
     if (!/^image\/(jpeg|png|webp)$/.test(f.type)) {
       toast.error(`${f.name} isn't a JPG, PNG or WebP image.`, "Unsupported file");
       continue;

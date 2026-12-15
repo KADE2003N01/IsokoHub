@@ -11,6 +11,7 @@ import { rwf } from "../../../lib/format.js";
 import { assetUrl } from "../../../lib/urls.js";
 import Badge from "../../../components/platform/Badge.vue";
 import LoadState from "../../../components/platform/LoadState.vue";
+import { cropImage, COMMON_RATIOS } from "../../../lib/imageCrop.js";
 
 const route = useRoute();
 const router = useRouter();
@@ -64,8 +65,10 @@ const saveDetails = () =>
 // ── Cover ──
 const coverInput = ref(null);
 async function uploadCover(e) {
-  const file = e.target.files?.[0];
+  const picked = e.target.files?.[0];
   e.target.value = "";
+  if (!picked) return;
+  const file = await cropImage(picked, { aspect: 16 / 9, ratios: COMMON_RATIOS, title: "Adjust the collection cover", saveLabel: "Use cover" });
   if (!file) return;
   if (!/^image\/(jpeg|png|webp)$/.test(file.type)) return toast.error("Choose a JPG, PNG or WebP image.");
   if (file.size > 4 * 1024 * 1024) return toast.error("The image must be 4 MB or smaller.");
@@ -131,6 +134,7 @@ async function destroy() {
     danger: true,
     confirmLabel: "Delete collection",
     fields: [{ key: "confirmTitle", label: `Type the title to confirm: ${c.value.title}`, required: true }],
+    reason: "optional",
     request: (v) => platformApi.post(`/collections/${c.value.id}/delete`, v),
   });
   if (!res?.deleted) return;

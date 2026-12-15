@@ -5,12 +5,17 @@ import { ref, onMounted, computed } from "vue";
 import platformApi from "../../../lib/platformApi.js";
 import { runAction, platformError } from "../../../lib/platformActions.js";
 import { useToast } from "../../../composables/useToast.js";
+import { usePlatformStore } from "../../../stores/platform.js";
 import { when } from "../../../lib/format.js";
 import PageHeader from "../../../components/platform/PageHeader.vue";
 import LoadState from "../../../components/platform/LoadState.vue";
 import Badge from "../../../components/platform/Badge.vue";
 
 const toast = useToast();
+const platform = usePlatformStore();
+// Security settings always need a written reason; the others are routine (optional while the
+// owner's "Written reason optional for routine actions" switch is ON; the server decides).
+const reasonMode = (s) => (s.group === "Security" ? true : "optional");
 const settings = ref([]);
 const error = ref("");
 const loading = ref(false);
@@ -31,6 +36,7 @@ async function edit(s) {
   const res = await runAction({
     title: `Change “${s.label}”`,
     body: s.description,
+    reason: reasonMode(s),
     confirmLabel: "Save",
     fields: [field],
     request: (v) => platformApi.put(`/settings/${s.key}`, { value: s.type === "boolean" ? v.value === "true" : s.type === "number" ? Number(v.value) : v.value, reason: v.reason }),
@@ -40,7 +46,51 @@ async function edit(s) {
     toast.success("Setting saved.");
   }
 }
-const show = (s) => (s.type === "boolean" ? (s.value ? "On" : "Off") : s.value === "" || s.value == null ? "(empty)" : String(s.value));
+// On/off settings: one button that flips the value (shows "Turn ON" when off, "Turn OFF" when on).
+// Like every change here it still asks for a reason and fresh two-factor, and is audited.
+async function toggle(s) {
+  const next = !s.value;
+  const res = await runAction({
+    title: `Turn ${next ? "ON" : "OFF"} “${s.label}”`,
+    body: s.description,
+    confirmLabel: next ? "Turn ON" : "Turn OFF",
+    reason: reasonMode(s),
+    danger: !next,
+    request: (v) => platformApi.put(`/settings/${s.key}`, { value: next, reason: v.reason }),
+  });
+  if (res) {
+    settings.value = res.settings;
+    toast.success(`${s.label}: ${next ? "ON" : "OFF"}.`);
+    if (s.key === "audit.routine_reason_optional") platform.loadMe(); // the reason boxes follow the new value
+  }
+}
+
+// Account-type checkboxes ("roles" settings): ticked locally, then saved together.
+const roleDraft = ref({});
+const draftOf = (s) => roleDraft.value[s.key] ?? s.value ?? [];
+function tickRole(s, role, on) {
+  const now = draftOf(s).filter((r) => r !== role);
+  roleDraft.value = { ...roleDraft.value, [s.key]: on ? [...now, role] : now };
+}
+const rolesChanged = (s) => roleDraft.value[s.key] && [...roleDraft.value[s.key]].sort().join() !== [...(s.value || [])].sort().join();
+const roleLabels = (s, list) => s.options.filter((o) => list.includes(o.value)).map((o) => o.label).join(", ") || "none";
+async function saveRoles(s) {
+  const value = draftOf(s);
+  const res = await runAction({
+    title: `Change “${s.label}”`,
+    body: `New selection: ${roleLabels(s, value)}.`,
+    reason: reasonMode(s),
+    confirmLabel: "Save",
+    request: (v) => platformApi.put(`/settings/${s.key}`, { value, reason: v.reason }),
+  });
+  if (res) {
+    settings.value = res.settings;
+    const { [s.key]: _done, ...rest } = roleDraft.value;
+    roleDraft.value = rest;
+    toast.success("Setting saved.");
+  }
+}
+const show = (s) => (s.type === "boolean" ? (s.value ? "ON" : "OFF") : s.type === "roles" ? roleLabels(s, s.value || []) : s.value === "" || s.value == null ? "(empty)" : String(s.value));
 </script>
 
 <template>
@@ -55,9 +105,17 @@ const show = (s) => (s.type === "boolean" ? (s.value ? "On" : "Off") : s.value =
               <p class="font-medium">{{ s.label }}</p>
               <p class="text-xs text-muted">{{ s.description }}<template v-if="s.changed_at"> · changed {{ when(s.changed_at) }}</template></p>
             </div>
-            <div class="flex items-center gap-2">
-              <Badge :tone="s.type === 'boolean' ? (s.value ? 'good' : 'warn') : 'muted'">{{ show(s) }}</Badge>
-              <button v-if="s.editable" class="btn btn-sm btn-outline" @click="edit(s)">Change</button>
+            <div class="flex flex-wrap items-center gap-2">
+              <Badge v-if="s.type !== 'roles'" :tone="s.type === 'boolean' ? (s.value ? 'good' : 'warn') : 'muted'">{{ show(s) }}</Badge>
+              <template v-if="s.editable && s.type === 'roles'">
+                <label v-for="o in s.options" :key="o.value" class="flex cursor-pointer items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-sm">
+                  <input type="checkbox" class="h-4 w-4 accent-[#159B83]" :checked="draftOf(s).includes(o.value)" @change="tickRole(s, o.value, $event.target.checked)" />
+                  {{ o.label }}
+                </label>
+                <button class="btn btn-sm btn-primary" :disabled="!rolesChanged(s)" @click="saveRoles(s)">Save</button>
+              </template>
+              <button v-else-if="s.editable && s.type === 'boolean'" class="btn btn-sm min-w-[5.5rem]" :class="s.value ? 'btn-outline' : 'btn-primary'" :aria-pressed="!!s.value" @click="toggle(s)">{{ s.value ? "Turn OFF" : "Turn ON" }}</button>
+              <button v-else-if="s.editable" class="btn btn-sm btn-outline" @click="edit(s)">Change</button>
               <span v-else class="text-xs text-muted">{{ s.locked ? "Locked" : "Read only" }}</span>
             </div>
           </li>

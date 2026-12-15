@@ -34,14 +34,28 @@ export const useAuthStore = defineStore("auth", () => {
 
   // ── Email + password ──
   /** Creates the account. Resolves with { status: "VERIFICATION_REQUIRED", email, emailVia }. */
+  // When the owner has switched email confirmation off, the answer is { status: "SIGNED_IN",
+  // token, user } and the new account is signed in straight away.
   async function register(payload) {
     const { data } = await api.post("/auth/register", payload);
+    if (data.token) setSession(data);
     return data;
   }
 
   async function registerCandidate(payload) {
     const { data } = await api.post("/auth/register/candidate", payload);
+    if (data.token) setSession(data);
     return data;
+  }
+
+  /** { emailVerificationRequired: { CUSTOMER, VENDOR, CANDIDATE } }: which new accounts must confirm their email first. */
+  async function signupOptions() {
+    try {
+      const { data } = await api.get("/auth/signup-options");
+      return data;
+    } catch {
+      return { emailVerificationRequired: { CUSTOMER: true, VENDOR: true, CANDIDATE: true } };
+    }
   }
 
   /** Rejects with code EMAIL_NOT_VERIFIED (403) when the email still needs confirming. */
@@ -168,7 +182,7 @@ export const useAuthStore = defineStore("auth", () => {
 
   return {
     user, token, googleEnabled, isAuthenticated, isVendor, isCustomer, isCandidate, firstName,
-    register, registerCandidate, login, logout, verifyEmail, resendVerification, forgotPassword, verifyResetCode, resetPassword,
+    register, registerCandidate, signupOptions, login, logout, verifyEmail, resendVerification, forgotPassword, verifyResetCode, resetPassword,
     loadProviders, startGoogleSignIn, acceptGoogleToken, fetchMe, updateMe, changePassword, logoutEverywhere,
     setAvatar, removeAvatar, requestEmailChange, confirmEmailChange, cancelEmailChange,
   };

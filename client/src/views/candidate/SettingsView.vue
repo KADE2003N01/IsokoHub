@@ -10,6 +10,7 @@ import { useAuthStore } from "../../stores/auth.js";
 import { useCartStore } from "../../stores/cart.js";
 import { useToast } from "../../composables/useToast.js";
 import PasswordInput from "../../components/auth/PasswordInput.vue";
+import EmailVerifyCard from "../../components/auth/EmailVerifyCard.vue";
 import CodeInput from "../../components/auth/CodeInput.vue";
 import UserRef from "../../components/ui/UserRef.vue";
 import { resetCandidatePortal } from "../../composables/useCandidatePortal.js";
@@ -107,6 +108,8 @@ function signOut() {
   <div class="max-w-3xl">
     <p class="text-xs font-semibold uppercase tracking-wide text-[#159B83]">Account settings</p>
     <h1 class="display mt-1 text-2xl font-semibold sm:text-3xl">Account and security</h1>
+
+    <EmailVerifyCard class="mt-6" />
 
     <section class="card mt-6 space-y-2 p-6" aria-labelledby="acct-h">
       <h2 id="acct-h" class="display text-lg font-semibold">Account</h2>

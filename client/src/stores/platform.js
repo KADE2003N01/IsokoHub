@@ -99,17 +99,23 @@ export const usePlatformStore = defineStore("platform", () => {
   }
 
   /** Loads the signed-in account. Returns null (and forgets the session) if it's no longer valid. */
-  async function loadMe() {
-    if (!token.value) return null;
-    try {
-      me.value = (await platformApi.get("/auth/me")).data;
-      setUnlocks(me.value?.unlocks);
-      meLoadedAt = Date.now();
-      return me.value;
-    } catch (e) {
-      if ([401, 403].includes(e.response?.status)) clear();
-      throw e;
-    }
+  let meLoading = null; // one /auth/me at a time: concurrent callers share the request in flight
+  function loadMe() {
+    if (!token.value) return Promise.resolve(null);
+    meLoading ??= (async () => {
+      try {
+        me.value = (await platformApi.get("/auth/me")).data;
+        setUnlocks(me.value?.unlocks);
+        meLoadedAt = Date.now();
+        return me.value;
+      } catch (e) {
+        if ([401, 403].includes(e.response?.status)) clear();
+        throw e;
+      } finally {
+        meLoading = null;
+      }
+    })();
+    return meLoading;
   }
 
   /** New recovery codes (needs a current authenticator code). -> { recoveryCodes, recoveryCodesLeft } */

@@ -162,7 +162,7 @@ async function act(kind, extra = {}) {
   const a = open.value;
   const specs = {
     activate: { title: `Activate ${a.name}`, body: "Onboarding is complete. Activation lets them sign in with the responsibilities shown.", confirmLabel: "Activate", path: "activate" },
-    resend: { title: "Send a new onboarding link", body: "The previous link stops working.", confirmLabel: "Send new link", path: "invitation/resend" },
+    resend: { reason: "optional", title: "Send a new onboarding link", body: "The previous link stops working.", confirmLabel: "Send new link", path: "invitation/resend" },
     suspend: { title: `Suspend ${a.name}`, body: "Their sessions end now and they can't sign in until restored.", confirmLabel: "Suspend", danger: true, path: "suspend" },
     restore: { title: `Restore ${a.name}`, body: "They can sign in again with their existing two-factor.", confirmLabel: "Restore", path: "restore" },
     revoke: {
@@ -172,7 +172,7 @@ async function act(kind, extra = {}) {
       danger: true,
       path: "revoke",
     },
-    sessions: { title: `End ${a.name}'s sessions`, body: "Every Admin Portal session of this administrator ends.", confirmLabel: "End sessions", path: "sessions/end" },
+    sessions: { reason: "optional", title: `End ${a.name}'s sessions`, body: "Every Admin Portal session of this administrator ends.", confirmLabel: "End sessions", path: "sessions/end" },
     require2fa: { title: `Require sensitive-action two-factor for ${a.name}`, body: "Turns their sensitive-action two-factor prompts back on. Sign-in two-factor remains required either way. This does not end their sessions; use End sessions separately if you suspect account compromise.", confirmLabel: "Require two-factor", danger: true, path: "security/action-2fa/require" },
     reset2fa: { title: `Reset ${a.name}'s two-factor`, body: "Removes their authenticator, recovery codes and security keys, ends their sessions and gives you a one-time enrolment PIN (30 minutes) to pass to them over a trusted channel.", confirmLabel: "Reset two-factor", danger: true, path: "2fa/reset" },
     confirmEmail: { title: `Confirm ${a.name}'s email`, body: `Marks ${a.email || `Account ID ${a.userRef}`} as confirmed without a confirmation email. Do this only if you have checked that this address belongs to them. It is recorded in the audit log with your reason.`, confirmLabel: "Confirm email", path: "email/confirm" },

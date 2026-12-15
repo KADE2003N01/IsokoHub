@@ -4,7 +4,7 @@
 import { ref, watch, computed } from "vue";
 import Modal from "../ui/Modal.vue";
 import CodeInput from "../auth/CodeInput.vue";
-import { actionState, stepUpState, withStepUp, platformError } from "../../lib/platformActions.js";
+import { actionState, stepUpState, withStepUp, platformError, PLATFORM_ACTION_DONE } from "../../lib/platformActions.js";
 import { usePlatformStore } from "../../stores/platform.js";
 
 const platform = usePlatformStore();
@@ -15,6 +15,10 @@ const busy = ref(false);
 // time. Keep the action confirmation and record an explicit audit marker. The Owner always
 // retains the reason prompt.
 const promptReason = computed(() => !!actionState.value?.reason && (platform.isOwner || platform.me?.actionTwoFactorRequired !== false));
+// Routine actions (runAction({ reason: "optional" })) may be saved without a reason while the
+// owner's setting "Written reason optional for routine actions" is ON. The server decides in the
+// end: if the setting was just turned OFF, it answers REASON_REQUIRED and the box must be filled.
+const reasonOptional = computed(() => actionState.value?.reason === "optional" && platform.me?.routineReasonOptional !== false);
 // Long forms (e.g. a vacancy) get a wide, two-column dialog; short ones a comfortable single column.
 const wide = computed(() => (actionState.value?.fields?.length || 0) > 4);
 
@@ -48,7 +52,7 @@ function cancel() {
 async function confirm() {
   const a = actionState.value;
   error.value = "";
-  if (promptReason.value && String(values.value.reason || "").trim().length < 5) return (error.value = "Give a reason of at least 5 characters. It's recorded in the audit log.");
+  if (promptReason.value && !reasonOptional.value && String(values.value.reason || "").trim().length < 5) return (error.value = "Give a reason of at least 5 characters. It's recorded in the audit log.");
   for (const f of a.fields) {
     if (f.type === "readonly") continue;
     const v = values.value[f.key];
@@ -69,10 +73,12 @@ async function confirm() {
     const out = { ...values.value };
     if (!a.reason) delete out.reason;
     else if (!promptReason.value) out.reason = "Reason omitted: administrator disabled sensitive-action prompts.";
+    else if (reasonOptional.value && !String(out.reason || "").trim()) delete out.reason; // left empty: none recorded
     const res = await withStepUp(() => attempt(out));
     if (actionState.value !== a) return; // stopped meanwhile: the caller already got null
     actionState.value = null;
     a.resolve(res?.data ?? res ?? {});
+    window.dispatchEvent(new Event(PLATFORM_ACTION_DONE));
   } catch (e) {
     if (actionState.value !== a) return;
     if (timedOut) error.value = "The server took too long to answer. Your change may or may not have been saved: press Cancel and check, then try again.";
@@ -145,8 +151,8 @@ async function stepConfirm(useKey = false) {
       </div>
       </div>
       <div v-if="promptReason" class="mt-4">
-        <label class="label" for="af-reason">Reason (recorded in the audit log)</label>
-        <textarea id="af-reason" v-model="values.reason" class="field min-h-20" placeholder="Why are you doing this?" />
+        <label class="label" for="af-reason">Reason <span class="font-normal text-muted">{{ reasonOptional ? "(optional, recorded in the audit log)" : "(recorded in the audit log)" }}</span></label>
+        <textarea id="af-reason" v-model="values.reason" class="field min-h-20" :placeholder="reasonOptional ? 'Optional. You can leave this empty.' : 'Why are you doing this?'" />
       </div>
       <p v-if="error" class="mt-3 rounded-md bg-danger-soft px-3 py-2 text-sm text-danger" role="alert">{{ error }}</p>
     </template>

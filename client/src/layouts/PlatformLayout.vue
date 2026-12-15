@@ -12,6 +12,7 @@ import {
 } from "lucide-vue-next";
 import Logo from "../components/ui/Logo.vue";
 import PlatformActionHost from "../components/platform/PlatformActionHost.vue";
+import { PLATFORM_ACTION_DONE } from "../lib/platformActions.js";
 import UnlockBadge from "../components/platform/UnlockBadge.vue";
 import { usePlatformStore } from "../stores/platform.js";
 import { menuSections } from "../lib/platformNav.js";
@@ -42,38 +43,66 @@ watch(() => route.fullPath, () => {
   drawer.value = false;
   bell.value = false;
   menu.value = false;
-  loadAttention();
+  backgroundCheck(60_000); // not on every page change: each check costs several database round trips
 });
 
 const linkTo = (s) => (s.path ? `${base.value}/${s.path}` : base.value);
 const isActive = (s) => (s.path ? [s.path, ...(s.alsoActive || [])].some((p) => route.path.startsWith(`${base.value}/${p}`)) : route.path === base.value);
 
-async function loadAttention() {
+// "Needs attention" bell. Each check costs one Admin Portal request (access check + three small
+// queries), so it is fetched only when useful:
+//   - a couple of seconds after the portal opens (the page's own data goes first);
+//   - every 2 minutes while the tab is visible; never while it is hidden;
+//   - when you come back to the tab, change page or open the bell, if the list is older than
+//     60 s (page/tab) or 15 s (bell);
+//   - shortly after any successful action (an approval may have resolved an item).
+// One request at a time. A failed background check keeps the last list and stays quiet;
+// the error shows only when you open the bell or press Refresh.
+let attentionAt = 0;
+async function loadAttention({ ifOlderThan = 0, quiet = false } = {}) {
   if (attentionLoading.value) return;
+  if (ifOlderThan && Date.now() - attentionAt < ifOlderThan) return;
+  attentionAt = Date.now();
   attentionLoading.value = true;
-  attentionError.value = "";
+  if (!quiet) attentionError.value = "";
   try {
     attentionItems.value = (await platformApi.get("/notifications")).data.items || [];
+    attentionError.value = "";
   } catch {
-    attentionError.value = "Couldn't load items needing attention.";
+    if (!quiet || bell.value) attentionError.value = "Couldn't load items needing attention.";
   } finally {
     attentionLoading.value = false;
   }
 }
+const backgroundCheck = (ifOlderThan = 0) => document.visibilityState === "visible" && loadAttention({ ifOlderThan, quiet: true });
 function toggleBell() {
   bell.value = !bell.value;
   menu.value = false;
-  if (bell.value) loadAttention();
+  if (bell.value) loadAttention({ ifOlderThan: 15_000 });
 }
 function openAttention(item) {
   bell.value = false;
   router.push(`${base.value}${item.to}`);
 }
+const onVisible = () => backgroundCheck(60_000);
+let firstCheck, afterActionCheck;
+const onActionDone = () => {
+  clearTimeout(afterActionCheck);
+  afterActionCheck = setTimeout(() => backgroundCheck(), 1500); // several quick actions = one check
+};
 onMounted(() => {
-  loadAttention();
-  attentionTimer = setInterval(loadAttention, 30_000);
+  firstCheck = setTimeout(() => backgroundCheck(), 2000);
+  attentionTimer = setInterval(() => backgroundCheck(), 120_000);
+  document.addEventListener("visibilitychange", onVisible);
+  window.addEventListener(PLATFORM_ACTION_DONE, onActionDone);
 });
-onBeforeUnmount(() => clearInterval(attentionTimer));
+onBeforeUnmount(() => {
+  clearTimeout(firstCheck);
+  clearTimeout(afterActionCheck);
+  clearInterval(attentionTimer);
+  document.removeEventListener("visibilitychange", onVisible);
+  window.removeEventListener(PLATFORM_ACTION_DONE, onActionDone);
+});
 
 const signingOut = ref(false);
 async function signOut() {
@@ -142,8 +171,8 @@ async function signOut() {
             <span v-if="attentionItems.length" class="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-bold text-white">{{ attentionItems.length > 99 ? "99+" : attentionItems.length }}</span>
           </button>
           <div v-if="bell" class="absolute right-0 z-30 mt-2 max-h-[70vh] w-[min(24rem,calc(100vw-2rem))] overflow-y-auto rounded-lg border border-line bg-card p-3 text-sm shadow-lg" role="region" aria-label="Items needing attention">
-            <div class="flex items-center justify-between gap-3 px-2 py-1"><p class="font-semibold">Needs attention</p><button class="act" :disabled="attentionLoading" @click="loadAttention">Refresh</button></div>
-            <p v-if="attentionError" class="m-2 rounded-md bg-danger-soft p-2 text-danger" role="alert">{{ attentionError }} <button class="font-semibold underline" @click="loadAttention">Retry</button></p>
+            <div class="flex items-center justify-between gap-3 px-2 py-1"><p class="font-semibold">Needs attention</p><button class="act" :disabled="attentionLoading" @click="loadAttention()">Refresh</button></div>
+            <p v-if="attentionError" class="m-2 rounded-md bg-danger-soft p-2 text-danger" role="alert">{{ attentionError }} <button class="font-semibold underline" @click="loadAttention()">Retry</button></p>
             <p v-else-if="attentionLoading && !attentionItems.length" class="p-3 text-ink-2">Loading…</p>
             <p v-else-if="!attentionItems.length" class="p-3 text-ink-2">Nothing needs attention right now.</p>
             <ul v-else class="mt-2 divide-y divide-line">

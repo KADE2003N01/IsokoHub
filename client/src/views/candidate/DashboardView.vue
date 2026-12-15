@@ -36,7 +36,7 @@ const latest = computed(() => (applications.value || []).slice(0, 3));
     <p class="text-xs font-semibold uppercase tracking-wide text-[#159B83]">Dashboard</p>
     <h1 class="display mt-1 text-2xl font-semibold sm:text-3xl">Welcome, {{ auth.firstName }}</h1>
     <p class="mt-1 text-sm text-ink-2">Follow your applications, answer the recruitment team and find new openings, all in one place.</p>
-    <p v-if="auth.user && auth.user.email_verified === false" class="mt-4 rounded-lg border border-[#F4A340]/50 bg-[#F4A340]/10 px-4 py-3 text-sm">Confirm your email address before applying. Check your inbox for the code, or open <RouterLink to="/candidate/settings" class="link">Account settings</RouterLink>.</p>
+    <p v-if="auth.user && auth.user.email_verified === false" class="mt-4 rounded-lg border border-[#F4A340]/50 bg-[#F4A340]/10 px-4 py-3 text-sm">Your email address isn't confirmed yet. Confirm it from <RouterLink to="/candidate/settings" class="link">Account settings</RouterLink>.</p>
 
     <p v-if="loadError" class="mt-6 rounded-lg bg-danger-soft px-4 py-3 text-sm text-danger">{{ loadError }}</p>
 

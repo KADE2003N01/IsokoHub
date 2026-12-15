@@ -5,6 +5,7 @@ import ShopLayout from "./layouts/ShopLayout.vue";
 import SiteFooter from "./components/shop/SiteFooter.vue";
 import ToastStack from "./components/ui/ToastStack.vue";
 import ConfirmHost from "./components/ui/ConfirmHost.vue";
+import ImageCropHost from "./components/ui/ImageCropHost.vue";
 import PreviewBar from "./components/site/PreviewBar.vue";
 import { useAuthStore } from "./stores/auth.js";
 import { start, stop } from "./composables/useRealtime.js";
@@ -32,4 +33,5 @@ const layout = computed(() => (route.matched.length ? route.meta.layout || "shop
   <PreviewBar v-if="layout === 'shop'" />
   <ToastStack />
   <ConfirmHost />
+  <ImageCropHost />
 </template>

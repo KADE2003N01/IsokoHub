@@ -40,8 +40,8 @@ async function openPackage(id) {
 }
 const tone = (s) => (["IMPORTED", "ACCEPTED", "CONFIRMED", "APPLIED", "ACTIVE"].includes(s) ? "good" : ["REJECTED", "FAILED", "REVOKED"].includes(s) ? "bad" : ["PENDING", "PARTIAL", "TRANSFERRED", "EXPORTED", "ASSEMBLED", "VALIDATED"].includes(s) ? "warn" : "muted");
 
-const resolveError = (e) => act({ title: `Resolve import issue #${e.id}`, body: `${e.entityType} ${e.syncRef}: ${e.message}`, fields: [{ key: "resolution", label: "What was done", type: "textarea", required: true }], path: `/sync/errors/${e.id}/resolve`, success: "Marked resolved.", reload: () => errors.load() });
-const requeue = (e) => act({ title: `Re-queue change #${e.id}`, body: `${e.entityType} ${e.operation} (${e.status}) goes back into the next submission.`, path: `/sync/outbox/${e.id}/requeue`, success: "Re-queued.", reload: () => outbox.load() });
+const resolveError = (e) => act({ title: `Resolve import issue #${e.id}`, body: `${e.entityType} ${e.syncRef}: ${e.message}`, fields: [{ key: "resolution", label: "What was done", type: "textarea", required: true }], path: `/sync/errors/${e.id}/resolve`, reason: "optional", success: "Marked resolved.", reload: () => errors.load() });
+const requeue = (e) => act({ title: `Re-queue change #${e.id}`, body: `${e.entityType} ${e.operation} (${e.status}) goes back into the next submission.`, path: `/sync/outbox/${e.id}/requeue`, reason: "optional", success: "Re-queued.", reload: () => outbox.load() });
 const abandon = (p) => act({ title: `Abandon package ${p.manifestId}`, danger: true, body: "Only a package that was not handed to Production can be abandoned. Its changes return to the queue for the next submission.", path: `/sync/packages/${encodeURIComponent(p.manifestId)}/abandon`, success: "Package abandoned; its changes are queued again.", reload: () => packages.load() });
 </script>
 

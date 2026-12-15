@@ -33,6 +33,7 @@ async function save() {
   saving.value = true;
   const res = await runAction({
     title: "Update Admin Portal copy",
+    reason: "optional",
     body: "This text appears in the sidebar on the Admin Portal sign-in and password recovery pages.",
     confirmLabel: "Publish copy",
     request: (v) => platformApi.put("/website/admin-portal", { ...copy(form.value), reason: v.reason || "" }),

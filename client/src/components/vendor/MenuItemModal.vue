@@ -6,6 +6,7 @@ import FoodImage from "../ui/FoodImage.vue";
 import { exampleItemPhoto } from "../../lib/marketplace.js";
 import api, { errMsg } from "../../composables/useApi.js";
 import { useToast } from "../../composables/useToast.js";
+import { cropImage, COMMON_RATIOS } from "../../lib/imageCrop.js";
 
 const props = defineProps({ open: Boolean, item: Object, categories: Array });
 const emit = defineEmits(["close", "saved"]);
@@ -35,8 +36,11 @@ watch(
 
 const shownImage = computed(() => assetUrl(preview.value || (removeImage.value ? null : props.item?.image_url)));
 
-function pickFile(e) {
-  const f = e.target.files?.[0];
+async function pickFile(e) {
+  const picked = e.target.files?.[0];
+  e.target.value = "";
+  if (!picked) return;
+  const f = await cropImage(picked, { aspect: 4 / 3, ratios: COMMON_RATIOS, title: "Adjust the photo", saveLabel: "Use photo" });
   if (!f) return;
   if (f.size > 4 * 1024 * 1024) return toast.error("Choose a photo under 4 MB.", "Photo too large");
   file.value = f;

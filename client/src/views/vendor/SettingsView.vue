@@ -9,7 +9,9 @@ import ShopForm from "../../components/vendor/ShopForm.vue";
 import FoodImage from "../../components/ui/FoodImage.vue";
 import { exampleShopPhoto } from "../../lib/marketplace.js";
 import PasswordInput from "../../components/auth/PasswordInput.vue";
+import EmailVerifyCard from "../../components/auth/EmailVerifyCard.vue";
 import UserRef from "../../components/ui/UserRef.vue";
+import { cropImage } from "../../lib/imageCrop.js";
 
 const shop = useShopStore();
 const auth = useAuthStore();
@@ -31,8 +33,13 @@ async function saveShop(payload) {
 // Images
 const uploading = ref(null);
 async function upload(field, e) {
-  const f = e.target.files?.[0];
+  const picked = e.target.files?.[0];
   e.target.value = "";
+  if (!picked) return;
+  // Adjust first, so nothing important is cut off where the image is shown.
+  const f = await cropImage(picked, field === "cover"
+    ? { aspect: 16 / 9, ratios: [{ label: "16:9", value: 16 / 9 }, { label: "Wide 3:1", value: 3 }, { label: "4:3", value: 4 / 3 }], title: "Adjust your cover photo", saveLabel: "Save cover" }
+    : { aspect: 1, outWidth: 800, title: "Adjust your logo", saveLabel: "Save logo" });
   if (!f) return;
   if (f.size > 4 * 1024 * 1024) return toast.error("Images must be under 4 MB");
   const fd = new FormData();
@@ -100,6 +107,7 @@ async function changePassword() {
     </nav>
 
     <div class="space-y-8">
+      <EmailVerifyCard />
       <section id="photos" class="card overflow-hidden">
         <div class="relative h-40 bg-paper-2 sm:h-52">
           <img v-if="shop.profile?.cover_url" :src="assetUrl(shop.profile.cover_url)" alt="Shop cover" class="h-full w-full object-cover" />

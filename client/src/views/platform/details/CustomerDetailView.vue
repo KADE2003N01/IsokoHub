@@ -69,8 +69,8 @@ async function act(kind) {
   const spec = {
     suspend: { title: `Suspend ${v.name}`, body: "They can't sign in or order until reinstated. Every session ends now. Their orders, payments and history are kept.", danger: true, confirmLabel: "Suspend", path: "suspend" },
     reinstate: { title: `Reinstate ${v.name}`, body: "They can sign in and order again.", confirmLabel: "Reinstate", path: "reinstate" },
-    sessions: { title: `End ${v.name}'s sessions`, body: "Every signed-in device is signed out. The account stays active.", confirmLabel: "End sessions", path: "sessions/end" },
-    reset: { title: `Send ${v.name} a password reset`, body: "A reset code goes to the customer's own email address. You never see it.", confirmLabel: "Send reset email", path: "password-reset" },
+    sessions: { reason: "optional", title: `End ${v.name}'s sessions`, body: "Every signed-in device is signed out. The account stays active.", confirmLabel: "End sessions", path: "sessions/end" },
+    reset: { reason: "optional", title: `Send ${v.name} a password reset`, body: "A reset code goes to the customer's own email address. You never see it.", confirmLabel: "Send reset email", path: "password-reset" },
   }[kind];
   const res = await runAction({ ...spec, request: (vals) => platformApi.post(`/customers/${v.id}/${spec.path}`, vals) });
   if (!res) return;

@@ -12,6 +12,7 @@ import { assetUrl } from "../../../lib/urls.js";
 import { DEFAULTS, loadSiteImages } from "../../../lib/siteImages.js";
 import { stamp } from "../../../lib/format.js";
 import LoadState from "../../../components/platform/LoadState.vue";
+import { cropImage, COMMON_RATIOS } from "../../../lib/imageCrop.js";
 
 const toast = useToast();
 const slots = ref([]);
@@ -57,13 +58,16 @@ function choose(s) {
 }
 
 async function picked(e) {
-  const file = e.target.files?.[0];
+  const chosen = e.target.files?.[0];
   const s = target.value;
-  if (!file || !s) return;
+  if (!chosen || !s) return;
+  const file = await cropImage(chosen, { aspect: null, ratios: COMMON_RATIOS, title: `Adjust: ${s.label}`, saveLabel: "Use photo" });
+  if (!file) return;
   if (!TYPES.includes(file.type)) return toast.error("Choose a JPG, PNG or WebP image.");
   if (file.size > MAX) return toast.error("The image is larger than 4 MB. Choose a smaller one.");
   const res = await runAction({
     title: `Replace: ${s.label}`,
+    reason: "optional",
     body: `New photo: ${file.name}. It replaces the current photo everywhere this image appears on the site. You can go back to the built-in photo at any time.`,
     confirmLabel: "Replace photo",
     request: (v) => {
@@ -85,6 +89,7 @@ async function picked(e) {
 async function reset(s) {
   const res = await runAction({
     title: `Use the built-in photo: ${s.label}`,
+    reason: "optional",
     body: "The uploaded photo is removed and the original IsokoHub photo shows again.",
     confirmLabel: "Use built-in photo",
     request: (v) => platformApi.post(`/marketplace/site-images/${encodeURIComponent(s.key)}/reset`, v),

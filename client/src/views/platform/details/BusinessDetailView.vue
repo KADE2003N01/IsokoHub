@@ -78,7 +78,7 @@ async function act(kind) {
     reinstate: { title: `Reinstate ${v.shopName}`, confirmLabel: "Reinstate", path: "reinstate", body: "The business becomes visible again (if approved)." },
     accountSuspend: { title: `Suspend ${v.owner.name}'s account`, confirmLabel: "Suspend account", danger: true, path: "account/suspend", body: "The vendor can't sign in; the business is hidden while the owner is suspended." },
     accountReinstate: { title: `Reinstate ${v.owner.name}'s account`, confirmLabel: "Reinstate account", path: "account/reinstate", body: "The vendor can sign in again." },
-    sessions: { title: `End ${v.owner.name}'s sessions`, confirmLabel: "End sessions", path: "sessions/end", body: "Every signed-in device of the business owner is signed out." },
+    sessions: { reason: "optional", title: `End ${v.owner.name}'s sessions`, confirmLabel: "End sessions", path: "sessions/end", body: "Every signed-in device of the business owner is signed out." },
     reset: { title: `Send ${v.owner.name} a password reset`, confirmLabel: "Send reset email", path: "password-reset", body: "A reset code goes to the vendor's own email address. You never see it." },
   };
   const s = specs[kind];

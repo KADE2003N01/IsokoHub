@@ -117,9 +117,9 @@ async function vacancyAction(v, kind) {
   const specs = {
     publish: { title: `Publish “${v.title}”`, body: v.visibility === "PUBLIC" ? "It appears on the public Careers page." : "Only invited candidates can see it.", confirmLabel: "Publish", path: "publish" },
     close: { title: `Close “${v.title}”`, body: "No new applications. Existing ones stay.", confirmLabel: "Close", danger: true, path: "close" },
-    archive: { title: `Archive “${v.title}”`, body: "It leaves the Careers page and old links show it as no longer available. Applications and their documents are kept. You can unarchive it later.", confirmLabel: "Archive", danger: true, path: "archive", reason: true },
-    unarchive: { title: `Unarchive “${v.title}”`, body: "It returns to your list with its previous status. A closed vacancy stays closed.", confirmLabel: "Unarchive", path: "unarchive", reason: true },
-    announce: { title: `Announce “${v.title}” again`, body: "Use this after a meaningful update. The job notice appears again at the top of the site, including for people who dismissed the earlier one. The vacancy itself doesn't change.", confirmLabel: "Announce", path: "announce", reason: true },
+    archive: { title: `Archive “${v.title}”`, body: "It leaves the Careers page and old links show it as no longer available. Applications and their documents are kept. You can unarchive it later.", confirmLabel: "Archive", danger: true, path: "archive", reason: "optional" },
+    unarchive: { title: `Unarchive “${v.title}”`, body: "It returns to your list with its previous status. A closed vacancy stays closed.", confirmLabel: "Unarchive", path: "unarchive", reason: "optional" },
+    announce: { title: `Announce “${v.title}” again`, body: "Use this after a meaningful update. The job notice appears again at the top of the site, including for people who dismissed the earlier one. The vacancy itself doesn't change.", confirmLabel: "Announce", path: "announce", reason: "optional" },
     invite: { title: `Invite a candidate to “${v.title}”`, body: "They get a personal link by email (valid 14 days). Applying gives no access to IsokoHub systems.", confirmLabel: "Send invitation", path: "invitations", fields: [{ key: "email", label: "Candidate's email", type: "email", required: true }] },
     delete: { title: `Permanently delete “${v.title}” and its applications?`, body: `This permanently deletes the vacancy, every linked application, candidate-uploaded document, interview, offer and application event, plus vacancy documents and invitations. Candidate accounts themselves are not deleted. This cannot be undone.`, confirmLabel: "Delete vacancy and applications", danger: true, path: "delete", reason: true },
   };
@@ -242,6 +242,7 @@ async function removeDoc(a, replacing = false) {
       : "Candidates can no longer download it. The record of what was published is kept in the audit log.",
     danger: true,
     confirmLabel: "Remove document",
+    reason: "optional",
     request: (v) => platformApi.post(`/recruitment/vacancies/${docs.value.id}/attachments/${a.id}/remove`, v),
   });
   if (res?.vacancy) (docs.value = res.vacancy), toast.success("Document removed."), loadVacancies();

@@ -64,7 +64,7 @@ async function post(kind) {
 async function act(kind) {
   const c = open.value;
   const specs = {
-    assign: { title: "Assign the case", reason: false, confirmLabel: "Assign", path: "assign", fields: [{ key: "adminId", label: "Administrator id (empty = unassign)", placeholder: String(platform.me?.user?.id || ""), value: String(platform.me?.user?.id || "") }] },
+    assign: { title: "Assign the case", reason: "optional", confirmLabel: "Assign", path: "assign", fields: [{ key: "adminId", label: "Administrator id (empty = unassign)", placeholder: String(platform.me?.user?.id || ""), value: String(platform.me?.user?.id || "") }] },
     escalate: { title: "Escalate", confirmLabel: "Escalate", path: "escalate", body: "Marks the case urgent. Your reason stays internal." },
     resolve: { title: "Resolve", reason: false, confirmLabel: "Resolve", path: "resolve", fields: [{ key: "resolution", label: "Resolution (the requester sees this)", type: "textarea", required: true }] },
     close: { title: "Close", reason: false, confirmLabel: "Close case", path: "close", body: "The requester can no longer reply; they can open a new case." },

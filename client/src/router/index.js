@@ -150,12 +150,18 @@ router.beforeEach(async (to) => {
     if (!platform.token) return { name: "admin-login" };
     // Permissions can change while someone is signed in (the owner adds or removes a
     // responsibility): reload them at most every 30 seconds while moving around the portal.
-    if (!platform.me || platform.meAge() > 30000) {
+    // First load: wait for it. Later refreshes run in the background so a page change doesn't
+    // wait for an extra round trip; this only updates menus and labels, because the server
+    // re-checks the session and permissions on every request anyway. An ended session is
+    // still caught: loadMe clears it (401/403) and the next navigation goes to sign-in.
+    if (!platform.me) {
       try {
         await platform.loadMe();
       } catch {
         return { name: "admin-login", query: { notice: "expired" } };
       }
+    } else if (platform.meAge() > 30000) {
+      platform.loadMe().catch(() => {});
     }
     if (!platform.me) return { name: "admin-login" };
     // Each role has its own workspace.

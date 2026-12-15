@@ -13,6 +13,8 @@
 import { ref } from "vue";
 
 export const actionState = ref(null);
+/** Window event sent after an action succeeds (the bell uses it to refresh its list soon). */
+export const PLATFORM_ACTION_DONE = "isokohub:platform-action-done";
 export const stepUpState = ref(null);
 
 export function runAction(options) {
