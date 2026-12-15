@@ -28,6 +28,8 @@ const cooldown = useCooldown(60);
 if (route.query.sent === "1") {
   info.value = `We've emailed a 6-digit code to ${email.value}. It can take a minute to arrive; check your spam folder too.`;
   cooldown.start();
+} else if (route.query.sent === "existing") {
+  info.value = `Enter the 6-digit code we already emailed to ${email.value}. If you can't find it, press “Send a new code”.`;
 } else if (route.query.sent === "failed") {
   error.value = "Your account was created, but we couldn't send the confirmation email just now. Press “Send a new code” to try again.";
 }

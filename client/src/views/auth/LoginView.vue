@@ -48,8 +48,10 @@ async function submit() {
   } catch (e) {
     const code = errCode(e);
     if (code === "EMAIL_NOT_VERIFIED") {
-      // The server has just emailed a fresh code.
-      router.push({ name: "verify-email", query: { email: email.value.trim(), redirect: route.query.redirect, sent: "1" } });
+      // The server emails a new code only when the previous one is no longer usable;
+      // otherwise the code already in the inbox still works.
+      const sent = e?.response?.data?.codeSent ? "1" : "existing";
+      router.push({ name: "verify-email", query: { email: email.value.trim(), redirect: route.query.redirect, sent } });
       return;
     }
     fail(errMsg(e), code, code === "ACCOUNT_NOT_FOUND" ? "email" : code === "INVALID_PASSWORD" ? "password" : "");
