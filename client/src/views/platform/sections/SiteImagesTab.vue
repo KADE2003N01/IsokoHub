@@ -4,6 +4,7 @@
 // Owner, or an admin with "marketplace.manage". Each change asks for a reason and a fresh
 // two-factor check (runAction) and is audited by the server. Business photos are NOT here:
 // every business uploads its own cover, logo and item photos.
+import ActionButton from "../../../components/platform/ActionButton.vue";
 import { ref, computed, onMounted } from "vue";
 import platformApi from "../../../lib/platformApi.js";
 import { runAction, platformError } from "../../../lib/platformActions.js";
@@ -125,9 +126,9 @@ async function reset(s) {
             </div>
             <div class="p-3">
               <p class="text-sm font-semibold">{{ s.label }}</p>
-              <div class="mt-2 flex gap-4">
-                <button type="button" class="act" @click="choose(s)">{{ s.url ? "Change" : "Replace" }}</button>
-                <button v-if="s.url" type="button" class="act act-muted" @click="reset(s)">Use built-in</button>
+              <div class="mt-2 flex flex-wrap gap-2">
+                <ActionButton labelled :action="{ kind: 'edit', label: s.url ? 'Change photo' : 'Replace photo', run: () => choose(s) }" />
+                <ActionButton v-if="s.url" labelled :action="{ kind: 'reset', label: 'Use built-in', run: () => reset(s) }" />
               </div>
             </div>
           </article>

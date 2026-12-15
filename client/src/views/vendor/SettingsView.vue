@@ -12,6 +12,7 @@ import PasswordInput from "../../components/auth/PasswordInput.vue";
 import EmailVerifyCard from "../../components/auth/EmailVerifyCard.vue";
 import UserRef from "../../components/ui/UserRef.vue";
 import { cropImage } from "../../lib/imageCrop.js";
+import ShowcaseManager from "../../components/vendor/ShowcaseManager.vue";
 
 const shop = useShopStore();
 const auth = useAuthStore();
@@ -38,8 +39,10 @@ async function upload(field, e) {
   if (!picked) return;
   // Adjust first, so nothing important is cut off where the image is shown.
   const f = await cropImage(picked, field === "cover"
-    ? { aspect: 16 / 9, ratios: [{ label: "16:9", value: 16 / 9 }, { label: "Wide 3:1", value: 3 }, { label: "4:3", value: 4 / 3 }], title: "Adjust your cover photo", saveLabel: "Save cover" }
-    : { aspect: 1, outWidth: 800, title: "Adjust your logo", saveLabel: "Save logo" });
+    // The shapes they are shown in: the cover is the 16:10 picture on shop cards (and is shown
+    // whole at the top of the shop); the logo is square. What is framed here is what's saved.
+    ? { aspect: 16 / 10, title: "Adjust your cover photo", hint: "Drag to position the photo and zoom in or out. This exact frame is what customers see on your shop card.", saveLabel: "Save cover", allowOriginal: false }
+    : { aspect: 1, outWidth: 800, title: "Adjust your logo", saveLabel: "Save logo", allowOriginal: false });
   if (!f) return;
   if (f.size > 4 * 1024 * 1024) return toast.error("Images must be under 4 MB");
   const fd = new FormData();
@@ -100,6 +103,7 @@ async function changePassword() {
     <nav class="hidden text-sm lg:block">
       <div class="sticky top-8 space-y-1">
         <a href="#photos" class="block rounded-md px-3 py-1.5 text-ink-2 hover:bg-paper-2">Photos</a>
+        <a v-if="shop.can('menu.manage')" href="#slideshow" class="block rounded-md px-3 py-1.5 text-ink-2 hover:bg-paper-2">Slideshow</a>
         <a href="#details" class="block rounded-md px-3 py-1.5 text-ink-2 hover:bg-paper-2">Shop details</a>
         <a href="#account" class="block rounded-md px-3 py-1.5 text-ink-2 hover:bg-paper-2">Your account</a>
         <a href="#password" class="block rounded-md px-3 py-1.5 text-ink-2 hover:bg-paper-2">Password</a>
@@ -109,8 +113,11 @@ async function changePassword() {
     <div class="space-y-8">
       <EmailVerifyCard />
       <section id="photos" class="card overflow-hidden">
-        <div class="relative h-40 bg-paper-2 sm:h-52">
-          <img v-if="shop.profile?.cover_url" :src="assetUrl(shop.profile.cover_url)" alt="Shop cover" class="h-full w-full object-cover" />
+        <div class="relative h-60 overflow-hidden bg-paper-2 sm:h-80 lg:h-96">
+          <template v-if="shop.profile?.cover_url">
+            <img :src="assetUrl(shop.profile.cover_url)" alt="" aria-hidden="true" class="absolute inset-0 h-full w-full scale-110 object-cover opacity-60 blur-xl" />
+            <img :src="assetUrl(shop.profile.cover_url)" alt="Shop cover" class="relative h-full w-full object-contain" />
+          </template>
           <div v-else class="flex h-full items-center justify-center text-sm text-muted">No cover photo yet</div>
           <label class="btn btn-outline btn-sm absolute bottom-3 right-3 cursor-pointer">
             {{ uploading === "cover" ? "Uploading…" : shop.profile?.cover_url ? "Change cover" : "Upload cover" }}
@@ -121,7 +128,7 @@ async function changePassword() {
           <FoodImage :src="shop.profile?.image_url" :example="exampleShopPhoto(shop.profile)" compact-tag :alt="shop.profile?.shop_name || 'Shop'" class="h-16 w-16 shrink-0 text-base" rounded="rounded-lg" />
           <div class="min-w-0 flex-1">
             <p class="font-semibold">Logo</p>
-            <p class="text-sm text-muted">Shown next to your name. Square images work best. The cover appears at the top of your shop page.</p>
+            <p class="text-sm text-muted">Shown in front of the slideshow at the top of your shop and next to your name. The cover is the first picture of that slideshow.</p>
           </div>
           <label class="btn btn-outline btn-sm cursor-pointer">
             {{ uploading === "logo" ? "Uploading…" : "Upload" }}
@@ -129,6 +136,8 @@ async function changePassword() {
           </label>
         </div>
       </section>
+
+      <ShowcaseManager v-if="shop.can('menu.manage')" />
 
       <section id="details" class="card p-5 sm:p-6">
         <h2 class="display text-xl font-semibold">Shop details</h2>

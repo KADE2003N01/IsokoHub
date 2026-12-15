@@ -2,7 +2,7 @@
 import { ref, computed, onMounted } from "vue";
 import { useLive } from "../../composables/useLive.js";
 import api, { errMsg } from "../../composables/useApi.js";
-import { rwf, when, PAYMENT } from "../../lib/format.js";
+import { rwf, when, appt, PAYMENT, scheduleState } from "../../lib/format.js";
 import StatusPill from "../../components/ui/StatusPill.vue";
 import FoodImage from "../../components/ui/FoodImage.vue";
 import { exampleItemPhoto, exampleShopPhoto } from "../../lib/marketplace.js";
@@ -73,7 +73,10 @@ onMounted(async () => {
             <p class="mt-0.5 truncate text-sm text-ink-2">{{ o.items.map((i) => `${i.quantity}× ${i.menu_item.name}`).join(", ") }}</p>
             <div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
               <span class="font-mono">{{ o.code }}</span>
-              <span>{{ ACTIVE.includes(o.status) ? `Pickup ${when(o.pickup_time)}` : when(o.created_at) }}</span>
+              <span v-if="!ACTIVE.includes(o.status)">{{ when(o.created_at) }}</span>
+              <span v-else-if="o.pickup_time">Pickup {{ when(o.pickup_time) }}</span>
+              <span v-else-if="o.appointment_for" class="num">Agreed: {{ appt(o.appointment_for) }}</span>
+              <span v-else class="font-semibold text-ink-2">{{ scheduleState(o, "customer")?.label }}</span>
               <span>{{ PAYMENT[o.payment_method] }}</span>
               <span class="num font-semibold text-ink">{{ rwf(o.total_amount) }}</span>
               <span v-if="o.status === 'COMPLETED' && !o.review" class="font-semibold text-chili">Rate this order →</span>

@@ -33,7 +33,7 @@ onBeforeUnmount(() => setOpen(false));
         <div class="flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-card shadow-2xl sm:rounded-xl" :class="width" role="dialog" :aria-label="title">
           <header v-if="title" class="flex items-center justify-between gap-4 border-b border-line px-5 py-4">
             <h2 class="display text-xl font-semibold">{{ title }}</h2>
-            <button class="-mr-2 rounded-md p-2 text-muted hover:bg-paper-2 hover:text-ink" aria-label="Close" @click="emit('close')">
+            <button class="-mr-2 inline-flex items-center justify-center rounded-md p-2 text-muted hover:bg-paper-2 hover:text-ink [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11" aria-label="Close" @click="emit('close')">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18" /></svg>
             </button>
           </header>

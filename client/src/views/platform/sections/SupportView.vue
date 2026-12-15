@@ -1,4 +1,6 @@
 <script setup>
+import ActionButton from "../../../components/platform/ActionButton.vue";
+import HistorySection from "../../../components/platform/HistorySection.vue";
 // Support & disputes. Cases opened by customers and vendors. Replies are visible to the
 // requester; internal notes never are. support.manage: reply, notes, assign, escalate,
 // resolve, close, reopen.
@@ -126,18 +128,20 @@ async function act(kind) {
           <textarea id="case-note" v-model="note" class="field min-h-16" />
           <button class="btn btn-sm btn-outline mt-2" :disabled="busy || note.trim().length < 2">Add note</button>
         </form>
-        <h3 class="mt-6 text-sm font-semibold">History</h3>
-        <ul class="mt-2 space-y-1 text-xs text-ink-2">
-          <li v-for="e in open.events" :key="e.id">{{ when(e.created_at) }} · {{ e.action }} · {{ e.actor_label }}<template v-if="e.details?.to"> → {{ e.details.to.toLowerCase() }}</template></li>
-        </ul>
+        <HistorySection size="panel" title="History" :count="open.events.length">
+          <ul class="mt-2 space-y-1 text-xs text-ink-2">
+            <li v-for="e in open.events" :key="e.id">{{ when(e.created_at) }} · {{ e.action }} · {{ e.actor_label }}<template v-if="e.details?.to"> → {{ e.details.to.toLowerCase() }}</template></li>
+          </ul>
+        </HistorySection>
       </template>
       <template #actions>
         <template v-if="open && canManage">
-          <button v-if="open.status !== 'CLOSED'" class="btn btn-sm btn-outline" @click="act('assign')">Assign</button>
-          <button v-if="['OPEN', 'IN_PROGRESS'].includes(open.status)" class="btn btn-sm btn-outline" @click="act('escalate')">Escalate</button>
-          <button v-if="['OPEN', 'IN_PROGRESS', 'ESCALATED'].includes(open.status)" class="btn btn-sm bg-[#159B83] text-white" @click="act('resolve')">Resolve</button>
-          <button v-if="open.status === 'RESOLVED'" class="btn btn-sm btn-outline" @click="act('close')">Close</button>
-          <button v-if="['RESOLVED', 'CLOSED'].includes(open.status)" class="btn btn-sm btn-outline" @click="act('reopen')">Reopen</button>
+          <!-- Case workflow steps: always named (no icon could say "escalate" safely). -->
+          <ActionButton v-if="open.status !== 'CLOSED'" labelled :action="{ kind: 'assign', label: 'Assign', run: () => act('assign') }" />
+          <ActionButton v-if="['OPEN', 'IN_PROGRESS'].includes(open.status)" labelled :action="{ kind: 'escalate', label: 'Escalate', run: () => act('escalate') }" />
+          <button v-if="['OPEN', 'IN_PROGRESS', 'ESCALATED'].includes(open.status)" class="btn btn-sm bg-[#159B83] text-white [@media(pointer:coarse)]:min-h-11" @click="act('resolve')">Resolve</button>
+          <ActionButton v-if="open.status === 'RESOLVED'" labelled :action="{ kind: 'close', label: 'Close case', run: () => act('close') }" />
+          <ActionButton v-if="['RESOLVED', 'CLOSED'].includes(open.status)" labelled :action="{ kind: 'reopen', label: 'Reopen', run: () => act('reopen') }" />
         </template>
       </template>
     </Drawer>

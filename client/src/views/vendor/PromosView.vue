@@ -1,10 +1,14 @@
 <script setup>
-import { ref, reactive, onMounted } from "vue";
+import { ref, reactive, computed, onMounted } from "vue";
 import api, { errMsg } from "../../composables/useApi.js";
 import { useToast } from "../../composables/useToast.js";
 import { rwf, num, shortDate } from "../../lib/format.js";
 import Modal from "../../components/ui/Modal.vue";
 import EmptyState from "../../components/ui/EmptyState.vue";
+import BulkBar from "../../components/platform/BulkBar.vue";
+import BulkButton from "../../components/platform/BulkButton.vue";
+import SelectBox from "../../components/platform/SelectBox.vue";
+import { useSelection } from "../../lib/bulkActions.js";
 
 const toast = useToast();
 const promos = ref([]);
@@ -64,6 +68,31 @@ async function toggle(p) {
   }
 }
 
+// Ticked codes: switch many on or off. The server's switch flips the state, so each code is
+// only sent if it is currently the other way.
+const sel = useSelection(() => promos.value);
+const toOff = computed(() => sel.items.filter((p) => p.is_active));
+const toOn = computed(() => sel.items.filter((p) => !p.is_active));
+const bulkBusy = ref(false);
+async function bulkSwitch(on) {
+  const list = on ? toOn.value : toOff.value;
+  bulkBusy.value = true;
+  const failed = [];
+  for (const p of list) {
+    try {
+      const { data } = await api.patch(`/vendor/promos/${p.id}`);
+      p.is_active = data.promo.is_active;
+    } catch (e) {
+      failed.push(`${p.code}: ${errMsg(e)}`);
+    }
+  }
+  bulkBusy.value = false;
+  const n = list.length - failed.length;
+  if (n) on ? toast.success(`${n} ${n === 1 ? "code works" : "codes work"} at checkout again.`, "Codes switched on") : toast.info(`${n} ${n === 1 ? "code no longer works" : "codes no longer work"} at checkout.`, "Codes switched off");
+  if (failed.length) toast.error(failed.slice(0, 3).join(" · "), `${failed.length} not done`);
+  sel.clear();
+}
+
 function state(p) {
   if (!p.is_active) return { label: "Off", cls: "bg-paper-2 text-muted" };
   if (p.expires_at && new Date(p.expires_at) < new Date()) return { label: "Expired", cls: "bg-danger-soft text-danger" };
@@ -89,10 +118,16 @@ const today = new Date().toISOString().slice(0, 10);
       <button class="btn btn-primary" @click="openNew">Create a code</button>
     </EmptyState>
 
-    <div v-else class="card overflow-hidden">
+    <BulkBar v-if="promos.length" :count="sel.count" @clear="sel.clear()">
+      <SelectBox class="md:hidden" :checked="sel.allOnPage" :indeterminate="sel.someOnPage" label="Select all codes" @toggle="sel.togglePage()" />
+      <BulkButton kind="switchOff" label="Switch off" :count="bulkBusy ? 0 : toOff.length" @click="bulkSwitch(false)" />
+      <BulkButton kind="switchOn" label="Switch on" :count="bulkBusy ? 0 : toOn.length" @click="bulkSwitch(true)" />
+    </BulkBar>
+    <div v-if="!loading && promos.length" class="card overflow-hidden">
       <table class="hidden w-full text-sm md:table">
         <thead class="border-b border-line bg-paper text-left text-xs text-muted">
           <tr>
+            <th class="w-12 px-1 py-1"><SelectBox :checked="sel.allOnPage" :indeterminate="sel.someOnPage" label="Select all codes" @toggle="sel.togglePage()" /></th>
             <th class="px-4 py-2.5 font-semibold">Code</th>
             <th class="px-4 py-2.5 font-semibold">Discount</th>
             <th class="px-4 py-2.5 font-semibold">Min. order</th>
@@ -104,7 +139,8 @@ const today = new Date().toISOString().slice(0, 10);
           </tr>
         </thead>
         <tbody class="divide-y divide-line">
-          <tr v-for="p in promos" :key="p.id" :class="!p.is_active && 'text-muted'">
+          <tr v-for="p in promos" :key="p.id" :class="[!p.is_active && 'text-muted', sel.has(p) && 'bg-[#159B83]/5']">
+            <td class="px-1 py-1"><SelectBox :checked="sel.has(p)" :label="`Select ${p.code}`" @toggle="sel.toggle(p)" /></td>
             <td class="px-4 py-3 font-mono font-semibold tracking-wide">{{ p.code }}</td>
             <td class="num px-4 py-3 font-semibold">{{ p.percent_off }}%</td>
             <td class="num px-4 py-3">{{ p.min_order ? rwf(p.min_order) : "None" }}</td>
@@ -119,9 +155,9 @@ const today = new Date().toISOString().slice(0, 10);
         </tbody>
       </table>
       <ul class="divide-y divide-line md:hidden">
-        <li v-for="p in promos" :key="p.id" class="p-4 text-sm">
+        <li v-for="p in promos" :key="p.id" class="p-4 pl-2 text-sm" :class="sel.has(p) && 'bg-[#159B83]/5'">
           <div class="flex items-center justify-between">
-            <span class="font-mono font-semibold tracking-wide">{{ p.code }}</span>
+            <span class="flex items-center gap-1"><SelectBox :checked="sel.has(p)" :label="`Select ${p.code}`" @toggle="sel.toggle(p)" /><span class="font-mono font-semibold tracking-wide">{{ p.code }}</span></span>
             <span class="tag" :class="state(p).cls">{{ state(p).label }}</span>
           </div>
           <p class="mt-1 text-ink-2">
@@ -132,7 +168,7 @@ const today = new Date().toISOString().slice(0, 10);
           </p>
           <div class="mt-2 flex items-center justify-between">
             <span class="num text-xs text-muted">{{ rwf(p.sales) }} sales · −{{ num(p.discount_given) }}</span>
-            <button class="btn btn-outline btn-sm" :disabled="toggling === p.id" @click="toggle(p)">{{ p.is_active ? "Switch off" : "Switch on" }}</button>
+            <button class="btn btn-outline btn-sm min-h-11" :disabled="toggling === p.id" @click="toggle(p)">{{ p.is_active ? "Switch off" : "Switch on" }}</button>
           </div>
         </li>
       </ul>

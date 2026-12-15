@@ -92,8 +92,10 @@ export const PAYMENT = {
   CASH: "Cash at pickup",
 };
 
-/** Is the shop inside its posted hours right now? */
+/** Is the shop inside its posted hours right now? A shop without fixed hours always is
+ *  (whether it takes orders is then only its own on/off switch, `is_open`). */
 export function withinHours(v, at = new Date()) {
+  if (v?.fixed_hours === false) return true;
   const m = at.getHours() * 60 + at.getMinutes();
   const toM = (s) => {
     const [h, mm] = s.split(":").map(Number);
@@ -101,3 +103,73 @@ export function withinHours(v, at = new Date()) {
   };
   return m >= toM(v.opens_at) && m <= toM(v.closes_at);
 }
+
+// ── Scheduling (arranged collection / delivery) ──────────────────
+// Appointments are always shown with a 24-hour clock: "Mon 22 Dec 2026, 15:30".
+const APPT_DAY = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+const pad2 = (n) => String(n).padStart(2, "0");
+export const hhmm24 = (d) => (valid(d) ? `${pad2(new Date(d).getHours())}:${pad2(new Date(d).getMinutes())}` : "");
+export const apptDay = (d) => (valid(d) ? APPT_DAY.format(new Date(d)) : "");
+export const appt = (d) => (valid(d) ? `${apptDay(d)}, ${hhmm24(d)}` : "—");
+
+export const FULFILMENT = {
+  PICKUP_SLOT: { label: "Pickup slot", short: "Pickup slot", noun: "pickup", help: "Collect it at a 10-minute time today." },
+  PICKUP_ARRANGED: { label: "Pickup by arrangement", short: "Pickup (arranged)", noun: "collection", help: "You and the shop agree a date and time to collect it." },
+  DELIVERY_ARRANGED: { label: "Delivery by arrangement", short: "Delivery", noun: "delivery", help: "The shop brings it to your address at an agreed date and time." },
+};
+
+/** The ways a shop lets customers receive orders (a shop always has at least one). */
+export function shopMethods(v) {
+  if (!v) return ["PICKUP_SLOT"];
+  const out = [];
+  if (v.pickup_slots !== false) out.push("PICKUP_SLOT");
+  if (v.pickup_arranged) out.push("PICKUP_ARRANGED");
+  if (v.delivery_arranged) out.push("DELIVERY_ARRANGED");
+  return out.length ? out : ["PICKUP_SLOT"];
+}
+
+/** Short hours line for a shop: "07:00–20:00" or "No fixed hours". */
+export const hoursText = (v) => (v?.fixed_hours === false ? "No fixed hours · by arrangement" : v?.opens_at && v?.closes_at ? `${v.opens_at}–${v.closes_at}` : "");
+
+/**
+ * Where an arranged order's appointment stands, worded for the person looking at it.
+ * Never presents an unconfirmed time as agreed. `viewer`: "customer" | "vendor".
+ */
+export function scheduleState(o, viewer = "customer") {
+  if (!o || o.fulfilment === "PICKUP_SLOT" || !o.schedule_status) return null;
+  const mine = (by) => (viewer === "customer" ? by === "CUSTOMER" : by === "VENDOR");
+  const changed = o.schedule_events?.length && o.schedule_events[o.schedule_events.length - 1].kind === "CHANGED";
+  switch (o.schedule_status) {
+    case "REQUESTED":
+      return viewer === "customer"
+        ? { key: "REQUESTED", label: "Requested — awaiting vendor confirmation", tone: "honey" }
+        : { key: "REQUESTED", label: "Requested — confirm or propose a time", tone: "honey" };
+    case "REVIEWING":
+      return { key: "REVIEWING", label: viewer === "customer" ? "Vendor reviewing" : "Reviewing — no time agreed yet", tone: "sky" };
+    case "PROPOSED":
+      if (mine(o.proposal_by)) return { key: "PROPOSED", label: changed ? "Change proposed — awaiting customer response" : "Alternative proposed — awaiting customer response", tone: "plum" };
+      return viewer === "customer"
+        ? { key: "PROPOSED", label: changed ? "The shop needs to change the time — your answer is needed" : "Alternative proposed — your answer is needed", tone: "plum" }
+        : { key: "PROPOSED", label: "Customer proposed a time", tone: "plum" };
+    case "CONFIRMED":
+      if (o.status === "COMPLETED") return { key: "COMPLETED", label: "Completed", tone: "muted" };
+      if (o.status === "READY") return { key: "READY", label: `Ready for ${FULFILMENT[o.fulfilment].noun}`, tone: "forest" };
+      return { key: "CONFIRMED", label: "Confirmed", tone: "forest" };
+    case "CANCELLED":
+      return { key: "CANCELLED", label: "Arrangement cancelled — a new time is needed", tone: "chili" };
+    default:
+      return null;
+  }
+}
+
+export const SCHEDULE_EVENT = {
+  REQUESTED: "Time requested",
+  ESTIMATED: "Production estimate",
+  CONFIRMED: "Time confirmed",
+  PROPOSED: "Alternative proposed",
+  CHANGED: "Change proposed",
+  ACCEPTED: "Proposal accepted",
+  DECLINED: "Proposal declined",
+  CANCELLED: "Arrangement cancelled",
+};
+export const NOTICE = { SENT: "email sent", CAPTURED: "email captured locally (not sent)", FAILED: "email failed", NONE: "no email address" };

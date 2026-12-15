@@ -8,10 +8,11 @@ import { platformError } from "../../../lib/platformActions.js";
 import { usePlatformList } from "../../../composables/usePlatformList.js";
 import { usePlatformStore } from "../../../stores/platform.js";
 import { useToast } from "../../../composables/useToast.js";
-import { rwf, num, when } from "../../../lib/format.js";
+import { rwf, num, when, appt, apptDay, FULFILMENT, scheduleState, SCHEDULE_EVENT } from "../../../lib/format.js";
 import PageHeader from "../../../components/platform/PageHeader.vue";
 import Pager from "../../../components/platform/Pager.vue";
 import Badge from "../../../components/platform/Badge.vue";
+import RowActions from "../../../components/platform/RowActions.vue";
 import LoadState from "../../../components/platform/LoadState.vue";
 import Drawer from "../../../components/platform/Drawer.vue";
 import Facts from "../../../components/platform/Facts.vue";
@@ -80,7 +81,7 @@ async function show(id) {
                 <td class="px-4 py-3"><Badge :value="o.payment_status" /></td>
                 <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ o.payment_method || "—" }}</td>
                 <td class="whitespace-nowrap px-4 py-3 num">{{ rwf(o.total_amount) }}</td>
-                <td class="px-4 py-3"><div class="acts"><button class="act" @click="show(o.id)">Details</button></div></td>
+                <td class="px-4 py-3"><RowActions :label="`Order ${o.id}`" :actions="[{ kind: 'details', primary: true, run: () => show(o.id) }]" /></td>
               </tr>
             </tbody>
           </table>
@@ -120,7 +121,10 @@ async function show(id) {
         <div class="mb-4 flex gap-2"><Badge :value="open.status" /><Badge :value="open.payment_status" /></div>
         <Facts
           :rows="[
-            ['Customer', `${open.customer?.name} (#${open.customer?.id})`], ['Shop', open.vendor?.shop_name], ['Placed', when(open.created_at)], ['Pickup', when(open.pickup_time)],
+            ['Customer', `${open.customer?.name} (#${open.customer?.id})`], ['Shop', open.vendor?.shop_name], ['Placed', when(open.created_at)],
+            ...(open.fulfilment && open.fulfilment !== 'PICKUP_SLOT'
+              ? [['Fulfilment', FULFILMENT[open.fulfilment].label], ['Arrangement', scheduleState(open, 'vendor')?.label], ['Requested (original)', appt(open.requested_for)], ['Agreed appointment', open.appointment_for ? appt(open.appointment_for) : 'Not agreed yet'], ['Expected ready (estimate)', open.ready_by && apptDay(open.ready_by)], ['Delivery address on file', open.fulfilment === 'DELIVERY_ARRANGED' ? (open.delivery_address_on_file ? 'Yes (not shown)' : 'No') : null], ['Arrangement history', open.schedule_events?.length ? open.schedule_events.map((e) => `${SCHEDULE_EVENT[e.kind]}${e.for_at ? ' ' + appt(e.for_at) : ''} (${e.actor_role?.toLowerCase() || 'system'}, ${when(e.created_at)})`).join(' → ') : null]]
+              : [['Pickup', when(open.pickup_time)]]),
             ['Payment method', open.payment_method], ['Payment status (as recorded)', open.payment_status], ['Mobile-money number on file', open.payment_phone_on_file ? 'Yes (not shown)' : 'No'],
             ['Subtotal', rwf(open.subtotal)], ['Discount', rwf(open.discount)], ['Total', rwf(open.total_amount)], ['Promo', open.promo_code], ['Cancel reason', open.cancel_reason],
           ]"

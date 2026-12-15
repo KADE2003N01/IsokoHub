@@ -1,4 +1,10 @@
 <script setup>
+import BulkBar from "../../../components/platform/BulkBar.vue";
+import BulkButton from "../../../components/platform/BulkButton.vue";
+import SelectBox from "../../../components/platform/SelectBox.vue";
+import RowActions from "../../../components/platform/RowActions.vue";
+import { runBulk, reportBulk, useSelection } from "../../../lib/bulkActions.js";
+import HistorySection from "../../../components/platform/HistorySection.vue";
 // Owner only. Administrators: appointment (direct), onboarding progress, activation,
 // responsibilities, suspension/restore/revocation, sessions, 2FA reset (one-time PIN shown
 // once), password reset and history. Revoked appointments are final.
@@ -10,6 +16,8 @@ import { runAction, platformError } from "../../../lib/platformActions.js";
 import { PERMISSION_LABELS, EMPLOYMENT_TYPES } from "../../../lib/platformPermissions.js";
 import { useToast } from "../../../composables/useToast.js";
 import { deleteAccount } from "../../../lib/deleteAccount.js";
+import { HINT, isSelf, guard } from "../../../lib/rowGuard.js";
+import { usePlatformStore } from "../../../stores/platform.js";
 import { when } from "../../../lib/format.js";
 import PageHeader from "../../../components/platform/PageHeader.vue";
 import Badge from "../../../components/platform/Badge.vue";
@@ -38,14 +46,33 @@ async function loadAllAdmins() {
     if (page >= data.pages) return all;
   }
 }
+// Invitation history is fetched only once someone opens it (it's for audits, not every day).
+const invitationsWanted = ref(false);
+const invitationsLoading = ref(false);
+const invitationsError = ref("");
+async function loadInvitations() {
+  invitationsLoading.value = true;
+  invitationsError.value = "";
+  try {
+    invitations.value = (await platformApi.get("/admins/invitations")).data.invitations || [];
+  } catch (e) {
+    invitationsError.value = platformError(e);
+  } finally {
+    invitationsLoading.value = false;
+  }
+}
+function openInvitations() {
+  if (invitationsWanted.value) return;
+  invitationsWanted.value = true;
+  loadInvitations();
+}
 async function load() {
   loading.value = true;
   error.value = "";
   try {
-    const [a, r, i] = await Promise.all([loadAllAdmins(), platformApi.get("/admins/responsibilities"), platformApi.get("/admins/invitations")]);
+    const [a, r] = await Promise.all([loadAllAdmins(), platformApi.get("/admins/responsibilities"), invitationsWanted.value ? loadInvitations() : null]);
     admins.value = a;
     resp.value = r.data.responsibilities;
-    invitations.value = i.data.invitations || [];
   } catch (e) {
     error.value = platformError(e);
   } finally {
@@ -58,7 +85,13 @@ onMounted(() => {
   load();
   if (Number(route.query.open) > 0) show(Number(route.query.open));
 });
-const shown = computed(() => (filter.value ? admins.value.filter((a) => a.status === filter.value) : admins.value));
+// Search: any word typed must appear in the name, job title, Account ID, emails or responsibilities.
+const q = ref("");
+const haystack = (a) => [a.name, a.employment?.title, a.userRef, a.signinEmail, a.workEmail, a.pendingSigninEmail, ...a.responsibilities.map((r) => r.name)].filter(Boolean).join(" ").toLowerCase();
+const shown = computed(() => {
+  const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return admins.value.filter((a) => (!filter.value || a.status === filter.value) && words.every((w) => haystack(a).includes(w)));
+});
 // Paged in the browser (all administrators are loaded): the same controls as the other tables.
 const pageSize = ref(savedRows());
 const page = ref(1);
@@ -70,7 +103,7 @@ function savedRows() {
     return 25;
   }
 }
-watch(filter, () => (page.value = 1));
+watch([filter, q], () => (page.value = 1));
 const table = reactive({
   items: computed(() => shown.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value)),
   total: computed(() => shown.value.length),
@@ -193,6 +226,27 @@ async function act(kind, extra = {}) {
   }
   await Promise.all([show(a.id), load()]);
 }
+// Ticked rows: revoke and delete many administrators at once (each checked and audited separately).
+const platform = usePlatformStore();
+// Why a row can't be ticked or acted on ("" when it can): own account first, then revoked.
+const blockOf = (a) => (isSelf(platform, a.id) ? HINT.self : a.status === "REVOKED" ? HINT.revoked : "");
+const selectable = (a) => !blockOf(a);
+const sel = useSelection(() => table.items, { selectable });
+const bulkOn = true; // this page is owner-only
+async function bulkDelete() {
+  const res = await runBulk({
+    items: sel.items,
+    title: `Revoke and delete ${sel.count} administrators`,
+    body: "Their access is revoked permanently. Their accounts and audit trail are kept so past actions stay readable. This can't be undone.",
+    danger: true,
+    confirmLabel: "Revoke and delete all",
+    run: (a, vals) => platformApi.post(`/people/${a.id}/delete`, vals),
+  });
+  if (!res) return;
+  reportBulk(toast, res, "Revoked");
+  sel.clear();
+  await load();
+}
 async function removeAdmin(a) {
   const res = await deleteAccount(a, { admin: true });
   if (!res) return;
@@ -228,15 +282,23 @@ async function removeResp(r) {
       v-model="filter"
       :tabs="[{ key: '', label: 'All', count: admins.length }, { key: 'PENDING_ONBOARDING', label: 'Onboarding', count: counts.PENDING_ONBOARDING }, { key: 'ACTIVE', label: 'Active', count: counts.ACTIVE }, { key: 'SUSPENDED', label: 'Suspended', count: counts.SUSPENDED }, { key: 'REVOKED', label: 'Revoked', count: counts.REVOKED }]"
     />
-    <DataTable :state="table" title="Administrators" empty-text="No administrators here.">
+    <div class="mb-3 flex flex-wrap items-center gap-3">
+      <input v-model="q" type="search" class="field max-w-sm" placeholder="Search name, email, job title, Account ID or responsibility" aria-label="Search administrators" />
+      <p v-if="q.trim()" class="text-sm text-muted" aria-live="polite">{{ shown.length }} {{ shown.length === 1 ? "match" : "matches" }}</p>
+    </div>
+    <BulkBar :count="sel.count" @clear="sel.clear()">
+      <BulkButton kind="delete" label="Revoke and delete" :count="sel.count" @click="bulkDelete" />
+    </BulkBar>
+    <DataTable :state="table" title="Administrators" :empty-text="q.trim() ? `No administrators match “${q.trim()}”.` : 'No administrators here.'">
         <table class="w-full min-w-[2200px] text-left text-sm">
           <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted">
             <tr>
-              <th class="whitespace-nowrap px-4 py-2.5">Name</th><th class="whitespace-nowrap px-4 py-2.5">Job title</th><th class="whitespace-nowrap px-4 py-2.5">Account ID</th><th class="whitespace-nowrap px-4 py-2.5">Email</th><th class="whitespace-nowrap px-4 py-2.5">Status</th><th class="whitespace-nowrap px-4 py-2.5">Email confirmed</th><th class="whitespace-nowrap px-4 py-2.5">Ready to activate</th><th class="whitespace-nowrap px-4 py-2.5">Responsibilities</th><th class="whitespace-nowrap px-4 py-2.5">Appointed</th><th class="whitespace-nowrap px-4 py-2.5">Appointed by</th><th class="whitespace-nowrap px-4 py-2.5">Activated</th><th class="whitespace-nowrap px-4 py-2.5">Activated by</th><th class="whitespace-nowrap px-4 py-2.5">Last sign-in</th><th class="whitespace-nowrap px-4 py-2.5">Two-factor</th><th class="whitespace-nowrap px-4 py-2.5">Recovery codes left</th><th class="whitespace-nowrap px-4 py-2.5">Security keys</th><th class="whitespace-nowrap px-4 py-2.5">Actions</th>
+              <th v-if="bulkOn" class="dt-sel px-1 py-1"><SelectBox :checked="sel.allOnPage" :indeterminate="sel.someOnPage" label="Select everyone on this page" @toggle="sel.togglePage()" /></th><th class="whitespace-nowrap px-4 py-2.5">Name</th><th class="whitespace-nowrap px-4 py-2.5">Job title</th><th class="whitespace-nowrap px-4 py-2.5">Account ID</th><th class="whitespace-nowrap px-4 py-2.5">Email</th><th class="whitespace-nowrap px-4 py-2.5">Status</th><th class="whitespace-nowrap px-4 py-2.5">Email confirmed</th><th class="whitespace-nowrap px-4 py-2.5">Ready to activate</th><th class="whitespace-nowrap px-4 py-2.5">Responsibilities</th><th class="whitespace-nowrap px-4 py-2.5">Appointed</th><th class="whitespace-nowrap px-4 py-2.5">Appointed by</th><th class="whitespace-nowrap px-4 py-2.5">Activated</th><th class="whitespace-nowrap px-4 py-2.5">Activated by</th><th class="whitespace-nowrap px-4 py-2.5">Last sign-in</th><th class="whitespace-nowrap px-4 py-2.5">Two-factor</th><th class="whitespace-nowrap px-4 py-2.5">Recovery codes left</th><th class="whitespace-nowrap px-4 py-2.5">Security keys</th><th class="whitespace-nowrap px-4 py-2.5">Actions</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="a in table.items" :key="a.id" class="border-b border-line last:border-0 hover:bg-paper-2/40">
+            <tr v-for="a in table.items" :key="a.id" class="border-b border-line last:border-0 hover:bg-paper-2/40" :class="sel.has(a) && 'bg-[#159B83]/5'">
+              <td v-if="bulkOn" class="dt-sel px-1 py-1"><SelectBox :disabled="!selectable(a)" :hint="blockOf(a)" :checked="sel.has(a)" :label="`Select ${a.name}`" @toggle="sel.toggle(a)" /></td>
               <td class="px-4 py-3"><p class="min-w-[9rem] font-medium">{{ a.name }}</p></td>
               <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ a.employment?.title || "—" }}</td>
               <td class="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold">{{ a.userRef }}</td>
@@ -253,16 +315,19 @@ async function removeResp(r) {
               <td class="whitespace-nowrap px-4 py-3" :class="a.security.twoFactorEnabled ? 'text-ink-2' : 'font-semibold text-[#c27716]'">{{ a.security.twoFactorEnabled ? "On" : "Not set up" }}</td>
               <td class="px-4 py-3 num" :class="a.security.twoFactorEnabled && a.security.recoveryCodesLeft <= 3 ? 'font-semibold text-danger' : 'text-ink-2'">{{ a.security.twoFactorEnabled ? a.security.recoveryCodesLeft : "—" }}</td>
               <td class="px-4 py-3 num text-ink-2">{{ a.security.securityKeys || 0 }}</td>
-              <td class="px-4 py-3"><div class="acts"><button class="act" @click="show(a.id)">Details</button><button v-if="a.status !== 'REVOKED'" class="act act-danger" @click="removeAdmin(a)">Delete</button></div></td>
+              <td class="px-4 py-3"><RowActions :label="a.name" :actions="[
+                { kind: 'manage', primary: true, ...guard(platform, isSelf(platform, a.id) ? HINT.self : ''), run: () => show(a.id) },
+                { kind: 'delete', label: 'Revoke and delete', ...guard(platform, blockOf(a), 'owner'), run: () => removeAdmin(a) },
+              ]" /></td>
             </tr>
           </tbody>
         </table>
     </DataTable>
 
-    <section class="mt-8">
-      <h2 class="text-lg font-semibold">Invitation history</h2>
-      <p class="mt-1 text-sm text-muted">Brevo acceptance means the provider accepted the message; it does not confirm delivery to the inbox. Check Brevo Transactional Logs using the message ID for delivery or bounce details.</p>
-      <div v-if="invitations.length" class="mt-3 overflow-x-auto rounded-xl border border-line bg-card">
+    <HistorySection title="Invitation history" :count="invitationsWanted && !invitationsLoading ? invitations.length : null" description="Brevo acceptance means the provider accepted the message; it does not confirm delivery to the inbox. Check Brevo Transactional Logs using the message ID for delivery or bounce details." @open="openInvitations">
+      <p v-if="invitationsLoading" class="mt-3 text-sm text-muted">Loading…</p>
+      <p v-else-if="invitationsError" class="mt-3 text-sm text-danger">{{ invitationsError }} <button class="act" @click="loadInvitations">Try again</button></p>
+      <div v-else-if="invitations.length" class="mt-3 overflow-x-auto rounded-xl border border-line bg-card">
         <table class="w-full min-w-[1100px] text-left text-sm">
           <thead class="border-b border-line bg-paper-2 text-xs uppercase text-muted">
             <tr><th class="px-3 py-2">Recipient</th><th class="px-3 py-2">Administrator</th><th class="px-3 py-2">Administrator status</th><th class="px-3 py-2">Invitation</th><th class="px-3 py-2">Email status</th><th class="px-3 py-2">Email error</th><th class="px-3 py-2">Expires</th><th class="px-3 py-2">Provider ID</th><th class="px-3 py-2">Actions</th></tr>
@@ -277,13 +342,13 @@ async function removeResp(r) {
               <td class="px-3 py-2" :class="inv.emailErrorCode && inv.emailErrorCode !== PORTAL ? 'text-danger' : 'text-muted'">{{ inv.emailErrorCode === PORTAL ? "—" : inv.emailErrorCode || "—" }}</td>
               <td class="px-3 py-2">{{ when(inv.expiresAt) }}</td>
               <td class="px-3 py-2 font-mono text-xs">{{ inv.providerMessageId || "—" }}</td>
-              <td class="px-3 py-2"><button v-if="inv.adminId" class="act" @click="show(inv.adminId)">Manage</button></td>
+              <td class="px-3 py-2"><RowActions :label="inv.adminName || inv.email" :actions="[{ kind: 'manage', primary: true, disabled: !inv.adminId, hint: inv.adminId ? '' : 'The administrator account no longer exists', run: () => show(inv.adminId) }]" /></td>
             </tr>
           </tbody>
         </table>
       </div>
       <p v-else class="mt-3 text-sm text-muted">No invitations yet.</p>
-    </section>
+    </HistorySection>
 
     <Drawer :open="!!open" :title="open?.name" @close="open = null">
       <template v-if="open">

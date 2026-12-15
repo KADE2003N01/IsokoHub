@@ -6,6 +6,7 @@ import { stamp } from "../../../lib/format.js";
 import { ref, onMounted, watch, computed } from "vue";
 import { usePlatformList } from "../../../composables/usePlatformList.js";
 import { usePlatformStore } from "../../../stores/platform.js";
+import { HINT, isSelf, guard } from "../../../lib/rowGuard.js";
 import PageHeader from "../../../components/platform/PageHeader.vue";
 import Badge from "../../../components/platform/Badge.vue";
 import DataTable from "../../../components/platform/DataTable.vue";
@@ -13,6 +14,11 @@ import Tabs from "../../../components/platform/Tabs.vue";
 import platformApi from "../../../lib/platformApi.js";
 import { runAction } from "../../../lib/platformActions.js";
 import { useToast } from "../../../composables/useToast.js";
+import RowActions from "../../../components/platform/RowActions.vue";
+import BulkBar from "../../../components/platform/BulkBar.vue";
+import BulkButton from "../../../components/platform/BulkButton.vue";
+import SelectBox from "../../../components/platform/SelectBox.vue";
+import { runBulk, reportBulk, useSelection } from "../../../lib/bulkActions.js";
 
 const platform = usePlatformStore();
 const toast = useToast();
@@ -65,12 +71,37 @@ async function rowAction(kind, v) {
   await list.load();
 }
 
+// Ticked rows: suspend or reinstate many owners' accounts at once (each checked and audited
+// separately by the server). Approval decisions stay one business at a time.
+const blockOf = (v) => (isSelf(platform, v.owner.id) ? HINT.self : v.owner.deleted ? HINT.deleted : "");
+const selectable = (v) => !blockOf(v);
+const sel = useSelection(() => list.items, { selectable });
+const bulkOn = computed(() => platform.can("businesses.suspend"));
+watch(view, () => sel.clear());
+const toSuspend = computed(() => sel.items.filter((v) => !v.owner.accountSuspended));
+const toReinstate = computed(() => sel.items.filter((v) => v.owner.accountSuspended));
+const ownerName = (v) => `${v.owner.name} (${v.shopName})`;
+async function bulk(kind) {
+  const spec = {
+    suspend: { items: toSuspend.value, title: `Suspend ${toSuspend.value.length} vendor accounts`, confirmLabel: "Suspend all", danger: true, body: "Each vendor loses account access and their shop is hidden while the account is suspended. Shops and records are retained.", run: (v, values) => platformApi.post(`/businesses/${v.id}/account/suspend`, values), verb: "Suspended" },
+    reinstate: { items: toReinstate.value, title: `Reinstate ${toReinstate.value.length} vendor accounts`, confirmLabel: "Reinstate all", body: "Each vendor can sign in again. Each shop's own approval and suspension state still apply.", run: (v, values) => platformApi.post(`/businesses/${v.id}/account/reinstate`, values), verb: "Reinstated" },
+  }[kind];
+  const res = await runBulk({ ...spec, name: ownerName });
+  if (!res) return;
+  reportBulk(toast, res, spec.verb, ownerName);
+  sel.clear();
+  await list.load();
+}
 </script>
 
 <template>
   <div>
     <PageHeader eyebrow="Marketplace partners" title="Businesses & vendors" description="Applications wait here for review. Approved businesses appear in the marketplace; suspended, pending or rejected ones never do." />
     <Tabs v-model="view" :tabs="[{ key: 'all', label: 'All businesses' }, { key: 'accepted', label: 'Accepted' }, { key: 'applications', label: 'Applications' }, { key: 'rejected', label: 'Rejected' }]" />
+    <BulkBar :count="sel.count" @clear="sel.clear()">
+      <BulkButton kind="suspend" label="Suspend account" :count="toSuspend.length" @click="bulk('suspend')" />
+      <BulkButton kind="restore" label="Reinstate account" :count="toReinstate.length" @click="bulk('reinstate')" />
+    </BulkBar>
     <DataTable :state="list" title="Businesses &amp; vendors" :empty-text="view === 'applications' ? 'No applications waiting.' : view === 'accepted' ? 'No accepted businesses match.' : 'No businesses match.'">
       <template #filters>
         <input v-model="q" type="search" class="field max-w-sm" placeholder="Search shop, owner, location, SHOP-000123 or owner Account ID" aria-label="Search businesses" />
@@ -85,10 +116,11 @@ async function rowAction(kind, v) {
       </template>
         <table class="w-full min-w-[1300px] text-left text-sm">
           <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted">
-            <tr><th class="whitespace-nowrap px-4 py-2.5">Shop</th><th class="whitespace-nowrap px-4 py-2.5">Business ID</th><th class="whitespace-nowrap px-4 py-2.5">Owner</th><th class="whitespace-nowrap px-4 py-2.5">Account ID</th><th class="whitespace-nowrap px-4 py-2.5">Location</th><th class="whitespace-nowrap px-4 py-2.5">Approval</th><th class="whitespace-nowrap px-4 py-2.5">Verification</th><th class="whitespace-nowrap px-4 py-2.5">Visible</th><th class="whitespace-nowrap px-4 py-2.5">{{ view === "all" || view === "accepted" ? "Joined" : "Submitted" }}</th><th class="whitespace-nowrap px-4 py-2.5">Actions</th></tr>
+            <tr><th v-if="bulkOn" class="dt-sel px-1 py-1"><SelectBox :checked="sel.allOnPage" :indeterminate="sel.someOnPage" label="Select every business on this page" @toggle="sel.togglePage()" /></th><th class="whitespace-nowrap px-4 py-2.5">Shop</th><th class="whitespace-nowrap px-4 py-2.5">Business ID</th><th class="whitespace-nowrap px-4 py-2.5">Owner</th><th class="whitespace-nowrap px-4 py-2.5">Account ID</th><th class="whitespace-nowrap px-4 py-2.5">Location</th><th class="whitespace-nowrap px-4 py-2.5">Approval</th><th class="whitespace-nowrap px-4 py-2.5">Verification</th><th class="whitespace-nowrap px-4 py-2.5">Visible</th><th class="whitespace-nowrap px-4 py-2.5">{{ view === "all" || view === "accepted" ? "Joined" : "Submitted" }}</th><th class="whitespace-nowrap px-4 py-2.5">Actions</th></tr>
           </thead>
           <tbody>
-            <tr v-for="v in list.items" :key="v.id" class="border-b border-line last:border-0 hover:bg-paper-2/40">
+            <tr v-for="v in list.items" :key="v.id" class="border-b border-line last:border-0 hover:bg-paper-2/40" :class="sel.has(v) && 'bg-[#159B83]/5'">
+              <td v-if="bulkOn" class="dt-sel px-1 py-1"><SelectBox :disabled="!selectable(v)" :hint="blockOf(v)" :checked="sel.has(v)" :label="`Select ${v.shopName}`" @toggle="sel.toggle(v)" /></td>
               <td class="px-4 py-3"><p class="min-w-[9rem] font-medium">{{ v.shopName }}</p></td>
               <td class="whitespace-nowrap px-4 py-3 font-mono text-xs">{{ v.businessCode || "—" }}</td>
               <td class="px-4 py-3"><p class="min-w-[8rem]">{{ v.owner.name }}</p></td>
@@ -98,7 +130,14 @@ async function rowAction(kind, v) {
               <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ v.verification }}</td>
               <td class="px-4 py-3"><Badge :value="String(v.visible)">{{ v.visible ? "Yes" : "No" }}</Badge></td>
               <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ stamp(view === "all" || view === "accepted" ? v.createdAt : v.submittedAt || v.createdAt) }}</td>
-              <td class="px-4 py-3"><div class="acts"><RouterLink :to="`${base}/businesses/${v.id}`" class="act">Details</RouterLink><template v-if="view !== 'all'"><button v-if="platform.isOwner && !v.owner.deleted" class="act act-danger" @click="rowAction('delete', v)">Delete</button><button v-if="platform.can('businesses.suspend') && !v.owner.deleted && !v.owner.accountSuspended" class="act act-danger" @click="rowAction('suspend', v)">Suspend</button><button v-if="platform.can('businesses.suspend') && v.owner.accountSuspended && !v.owner.deleted" class="act" @click="rowAction('reinstateAccount', v)">Reinstate</button><template v-if="view === 'accepted' && platform.can('businesses.suspend')"><button v-if="!v.businessSuspended && !v.owner.deleted" class="act act-danger" @click="rowAction('remove', v)">Remove from marketplace</button><button v-else-if="v.businessSuspended && !v.owner.deleted && !v.owner.accountSuspended" class="act" @click="rowAction('restoreShop', v)">Restore marketplace</button></template></template></div></td>
+              <td class="px-4 py-3"><RowActions :label="v.shopName" :actions="[
+                { kind: 'details', primary: true, to: `${base}/businesses/${v.id}` },
+                { kind: 'suspend', label: 'Suspend account', primary: true, show: view !== 'all' && !v.owner.accountSuspended, ...guard(platform, blockOf(v), 'businesses.suspend'), run: () => rowAction('suspend', v) },
+                { kind: 'restore', label: 'Reinstate account', primary: true, show: view !== 'all' && !!v.owner.accountSuspended, ...guard(platform, blockOf(v), 'businesses.suspend'), run: () => rowAction('reinstateAccount', v) },
+                { kind: 'removeItem', label: 'Remove from marketplace', show: view === 'accepted' && !v.businessSuspended, ...guard(platform, blockOf(v), 'businesses.suspend'), run: () => rowAction('remove', v) },
+                { kind: 'restoreItem', label: 'Restore to marketplace', show: view === 'accepted' && !!v.businessSuspended, ...guard(platform, blockOf(v) || (v.owner.accountSuspended ? 'Reinstate the owner account first' : ''), 'businesses.suspend'), run: () => rowAction('restoreShop', v) },
+                { kind: 'delete', label: 'Delete account', show: view !== 'all', ...guard(platform, blockOf(v), 'owner'), run: () => rowAction('delete', v) },
+              ]" /></td>
             </tr>
           </tbody>
         </table>

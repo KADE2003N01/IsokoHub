@@ -107,7 +107,7 @@ async function add() {
           <h1 class="display mt-2 text-[2rem] font-semibold leading-tight sm:text-[2.4rem]">{{ item.name }}</h1>
           <p class="num mt-3 text-2xl font-semibold text-brand-navy">{{ rwf(item.price) }}</p>
           <p class="mt-2 text-sm" :class="item.is_available ? 'text-[#0f7a67]' : 'text-danger'">
-            {{ item.is_available ? (open ? "Available. The business is open now." : `Available. The business opens at ${vendor.opens_at}.`) : "Currently unavailable" }}
+            {{ item.is_available ? (open ? "Available. The business is open now." : vendor.is_open && vendor.fixed_hours !== false ? `Available. The business opens at ${vendor.opens_at}.` : "Available. The business isn't taking orders right now.") : "Currently unavailable" }}
           </p>
           <p v-if="item.description" class="mt-5 whitespace-pre-line leading-relaxed text-ink-2">{{ item.description }}</p>
           <p v-if="item.sold_30d" class="mt-3 text-sm text-muted">{{ item.sold_30d }} ordered in the last 30 days</p>

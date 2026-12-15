@@ -18,6 +18,11 @@ import AccountIdentity from "../../../components/platform/AccountIdentity.vue";
 import Facts from "../../../components/platform/Facts.vue";
 import Tabs from "../../../components/platform/Tabs.vue";
 import LoadState from "../../../components/platform/LoadState.vue";
+import RowActions from "../../../components/platform/RowActions.vue";
+import BulkBar from "../../../components/platform/BulkBar.vue";
+import BulkButton from "../../../components/platform/BulkButton.vue";
+import SelectBox from "../../../components/platform/SelectBox.vue";
+import { runBulk, reportBulk, useSelection } from "../../../lib/bulkActions.js";
 
 const route = useRoute();
 const platform = usePlatformStore();
@@ -86,6 +91,29 @@ async function act(kind) {
   if (!res) return;
   toast.success(res.message || "Done.");
   audit.value = null;
+  await load();
+}
+
+// Ticked listings of this business (owner only): remove or restore many at once; each one is
+// still sent, checked and audited on its own.
+const listingSel = useSelection(() => b.value?.listings?.items || []);
+const toRemove = computed(() => listingSel.items.filter((i) => !i.removed_at));
+const toRestore = computed(() => listingSel.items.filter((i) => i.removed_at));
+async function bulkListings(remove) {
+  const items = remove ? toRemove.value : toRestore.value;
+  const res = await runBulk({
+    items,
+    title: remove ? `Remove ${items.length} listings from the marketplace` : `Restore ${items.length} listings`,
+    body: remove
+      ? "They are hidden from customers and can't be ordered; the business can't switch them back on. Nothing is deleted: past orders keep them and you can restore them later."
+      : "They become visible again (where the business keeps them available).",
+    danger: remove,
+    confirmLabel: remove ? "Remove all" : "Restore all",
+    run: (i, vals) => platformApi.post(`/marketplace/listings/${i.id}/${remove ? "remove" : "restore"}`, vals),
+  });
+  if (!res) return;
+  reportBulk(toast, res, remove ? "Removed" : "Restored", (i) => i.name, ["listing", "listings"]);
+  listingSel.clear();
   await load();
 }
 
@@ -166,7 +194,9 @@ const kindLabel = (k) => ({ PRODUCT: "Product", SERVICE: "Service" })[k] || "Not
               :rows="[
                 ['Business ID', b.businessCode], ['Category', sector?.label || 'Other'], ['Business type (as entered)', b.cuisine],
                 ['Registered', when(b.createdAt)], ['Application submitted', b.submittedAt && when(b.submittedAt)],
-                ['Location', b.location], ['Business phone', b.phone], ['Hours', `${b.hours.opens} – ${b.hours.closes}`], ['Usual preparation time', `${b.hours.prepMinutes} min`],
+                ['Location', b.location], ['Business phone', b.phone], ['Hours', b.hours.fixed === false ? 'No fixed hours (by arrangement)' : `${b.hours.opens} – ${b.hours.closes}`], ['Usual preparation time', `${b.hours.prepMinutes} min`],
+                ['Customers receive orders by', b.fulfilment ? [b.fulfilment.pickupSlots && 'Pickup slots', b.fulfilment.pickupArranged && 'Pickup by arrangement', b.fulfilment.deliveryArranged && 'Delivery by arrangement'].filter(Boolean).join(', ') : null],
+                ['Usual production time (by arrangement)', b.fulfilment && (b.fulfilment.pickupArranged || b.fulfilment.deliveryArranged) ? (b.fulfilment.leadDays != null ? `${b.fulfilment.leadDays} day${b.fulfilment.leadDays === 1 ? '' : 's'}` : 'Not set') : null],
                 ['Reviewed', b.reviewedAt && `${when(b.reviewedAt)}${b.reviewedBy ? ` by ${b.reviewedBy.name}` : ''}`], ['Rejection reason', b.rejectionReason],
                 ['Identity verified', b.identityVerifiedAt ? when(b.identityVerifiedAt) : 'No'], ['Ownership verified', b.ownershipVerifiedAt ? when(b.ownershipVerifiedAt) : 'No'],
                 ['Suspension reason', b.suspendedReason], ['Rating', b.rating.count ? `${b.rating.average.toFixed(1)} from ${b.rating.count} reviews` : 'No ratings'],
@@ -207,13 +237,18 @@ const kindLabel = (k) => ({ PRODUCT: "Product", SERVICE: "Service" })[k] || "Not
             <span class="rounded-full bg-paper-2 px-3 py-1">{{ b.listings.counts.removedByIsokoHub }} removed by IsokoHub</span>
           </div>
           <p v-if="!b.listings.items.length" class="rounded-lg border border-dashed border-line-3 px-4 py-10 text-center text-sm text-muted">This business hasn't listed anything.</p>
-          <div v-else class="overflow-x-auto rounded-xl border border-line bg-card">
+          <BulkBar v-if="b.listings.items.length" :count="listingSel.count" @clear="listingSel.clear()">
+            <BulkButton kind="removeItem" label="Remove from marketplace" :count="toRemove.length" @click="bulkListings(true)" />
+            <BulkButton kind="restoreItem" label="Restore" :count="toRestore.length" @click="bulkListings(false)" />
+          </BulkBar>
+          <div v-if="b.listings.items.length" class="overflow-x-auto rounded-xl border border-line bg-card">
             <table class="w-full min-w-[1000px] text-left text-sm">
               <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted">
-                <tr><th class="whitespace-nowrap px-4 py-2.5">Listing</th><th class="whitespace-nowrap px-4 py-2.5">Category</th><th class="whitespace-nowrap px-4 py-2.5">Type</th><th class="whitespace-nowrap px-4 py-2.5">Price</th><th class="whitespace-nowrap px-4 py-2.5">State</th><th class="whitespace-nowrap px-4 py-2.5">Removal reason</th><th class="whitespace-nowrap px-4 py-2.5">Listed</th><th class="whitespace-nowrap px-4 py-2.5">Actions</th></tr>
+                <tr><th v-if="platform.isOwner" class="dt-sel px-1 py-1"><SelectBox :checked="listingSel.allOnPage" :indeterminate="listingSel.someOnPage" label="Select every listing" @toggle="listingSel.togglePage()" /></th><th class="whitespace-nowrap px-4 py-2.5">Listing</th><th class="whitespace-nowrap px-4 py-2.5">Category</th><th class="whitespace-nowrap px-4 py-2.5">Type</th><th class="whitespace-nowrap px-4 py-2.5">Price</th><th class="whitespace-nowrap px-4 py-2.5">State</th><th class="whitespace-nowrap px-4 py-2.5">Removal reason</th><th class="whitespace-nowrap px-4 py-2.5">Listed</th><th class="whitespace-nowrap px-4 py-2.5">Actions</th></tr>
               </thead>
               <tbody>
-                <tr v-for="i in b.listings.items" :key="i.id" class="border-b border-line last:border-0">
+                <tr v-for="i in b.listings.items" :key="i.id" class="border-b border-line last:border-0" :class="listingSel.has(i) && 'bg-[#159B83]/5'">
+                  <td v-if="platform.isOwner" class="dt-sel px-1 py-1"><SelectBox :checked="listingSel.has(i)" :label="`Select ${i.name}`" @toggle="listingSel.toggle(i)" /></td>
                   <td class="px-4 py-3"><p class="font-medium">{{ i.name }}</p></td>
                   <td class="px-4 py-3 text-ink-2">{{ i.category || "—" }}</td>
                   <td class="px-4 py-3 text-ink-2">{{ kindLabel(i.kind) }}</td>
@@ -225,11 +260,10 @@ const kindLabel = (k) => ({ PRODUCT: "Product", SERVICE: "Service" })[k] || "Not
                   <td class="px-4 py-3 text-ink-2"><p class="min-w-[10rem] max-w-[16rem]">{{ i.removed_reason || "—" }}</p></td>
                   <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ stamp(i.created_at) }}</td>
                   <td class="px-4 py-3">
-                    <div v-if="platform.isOwner" class="acts">
-                      <button v-if="!i.removed_at" class="act act-danger" @click="moderate(i, true)">Remove</button>
-                      <button v-else class="act" @click="moderate(i, false)">Restore</button>
-                    </div>
-                    <span v-else class="text-muted">—</span>
+                    <RowActions :label="i.name" :actions="[
+                      { kind: 'removeItem', label: 'Remove from marketplace', primary: true, show: platform.isOwner && !i.removed_at, run: () => moderate(i, true) },
+                      { kind: 'restoreItem', label: 'Restore listing', primary: true, show: platform.isOwner && !!i.removed_at, run: () => moderate(i, false) },
+                    ]" />
                   </td>
                 </tr>
               </tbody>

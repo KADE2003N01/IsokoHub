@@ -1,4 +1,5 @@
 <script setup>
+import HistorySection from "../../../components/platform/HistorySection.vue";
 // Recruitment. Vacancies (owner creates, publishes, closes, invites) and applications.
 // Recruitment assistants can shortlist, request information, schedule interviews and record
 // checks; the Owner alone can read private assessment notes and make final decisions.
@@ -10,12 +11,14 @@ import { runAction, withStepUp, platformError } from "../../../lib/platformActio
 import { EMPLOYMENT_TYPES } from "../../../lib/platformPermissions.js";
 import { usePlatformList } from "../../../composables/usePlatformList.js";
 import { usePlatformStore } from "../../../stores/platform.js";
+import { HINT, isSelf, guard } from "../../../lib/rowGuard.js";
 import { useToast } from "../../../composables/useToast.js";
 import { when, stamp, appRef } from "../../../lib/format.js";
 import PageHeader from "../../../components/platform/PageHeader.vue";
 import DataTable from "../../../components/platform/DataTable.vue";
 import SearchInput from "../../../components/platform/SearchInput.vue";
 import Badge from "../../../components/platform/Badge.vue";
+import RowActions from "../../../components/platform/RowActions.vue";
 import LoadState from "../../../components/platform/LoadState.vue";
 import Drawer from "../../../components/platform/Drawer.vue";
 import Facts from "../../../components/platform/Facts.vue";
@@ -27,6 +30,9 @@ const platform = usePlatformStore();
 const toast = useToast();
 const isOwner = computed(() => platform.isOwner);
 const canManageCandidateAccount = computed(() => platform.isOwner || platform.can("candidates.suspend"));
+// Why an applicant's account can't be acted on ("" when it can).
+const applicantBlock = (x) => (isSelf(platform, x.candidate.user.id) ? HINT.self : x.candidate.user.suspended_reason === "Account deleted" ? HINT.deleted : "");
+const applicantGuard = (x, owner) => guard(platform, applicantBlock(x) || (owner ? "" : canManageCandidateAccount.value ? "" : HINT.perm), owner ? "owner" : null);
 const canAssist = computed(() => platform.can("recruitment.assist"));
 const view = ref("applications");
 const status = ref("active");
@@ -494,7 +500,12 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
                 <td class="whitespace-nowrap px-4 py-3 font-mono text-xs">{{ appRef(x.id) }}</td>
                 <td class="px-4 py-3"><Badge :value="x.status" /></td>
                 <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ stamp(x.submitted_at) }}</td>
-                <td class="px-4 py-3"><div class="acts"><button class="act" @click="show(x.id)">Details</button><template v-if="canManageCandidateAccount && x.candidate.user.suspended_reason !== 'Account deleted'"><button v-if="!x.candidate.user.suspended_at" class="act act-danger" @click="candidateAccountAction('suspend', x)">Suspend</button><button v-else class="act" @click="candidateAccountAction('reinstate', x)">Reinstate</button></template><button v-if="isOwner && x.candidate.user.suspended_reason !== 'Account deleted'" class="act act-danger" @click="deleteApplicantAccount(x)">Delete</button></div></td>
+                <td class="px-4 py-3"><RowActions :label="x.candidate.user?.name || appRef(x.id)" :actions="[
+                  { kind: 'details', primary: true, run: () => show(x.id) },
+                  { kind: 'suspend', label: 'Suspend account', primary: true, show: !x.candidate.user.suspended_at, ...applicantGuard(x), run: () => candidateAccountAction('suspend', x) },
+                  { kind: 'restore', label: 'Reinstate account', primary: true, show: !!x.candidate.user.suspended_at, ...applicantGuard(x), run: () => candidateAccountAction('reinstate', x) },
+                  { kind: 'delete', label: 'Delete account', ...applicantGuard(x, true), run: () => deleteApplicantAccount(x) },
+                ]" /></td>
               </tr>
             </tbody>
           </table>
@@ -511,16 +522,20 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
             </div>
             <p class="mt-1 text-sm text-ink-2">{{ v.summary }}</p>
             <p class="mt-2 text-xs text-muted">{{ v.employment_type.toLowerCase() }} · {{ v.visibility === "PUBLIC" ? "public" : "invite only" }} · {{ v._count.applications }} applications · {{ v._count.attachments || 0 }} documents<template v-if="v.applications_open_at && vacancyState(v) === 'UPCOMING'"> · opens {{ stamp(v.applications_open_at) }}</template><template v-if="v.deadline"> · closes {{ stamp(v.deadline) }}</template><template v-if="v.announced_at"> · announced {{ stamp(v.announced_at) }}</template></p>
-            <div v-if="isOwner" class="mt-3 flex flex-wrap gap-2">
-              <button class="btn btn-sm btn-outline" :disabled="v.status === 'CLOSED' || !!v.archived_at" :title="v.archived_at ? 'Unarchive before editing' : v.status === 'CLOSED' ? 'Closed vacancies cannot be edited' : ''" @click="editVacancy(v)">Edit</button>
-              <button class="btn btn-sm btn-outline" @click="openDocs(v)">Documents</button>
-              <button class="btn btn-sm btn-outline" :disabled="v.status !== 'PUBLISHED' || !!v.archived_at" :title="v.status !== 'PUBLISHED' || v.archived_at ? 'Publish and unarchive the vacancy before inviting' : ''" @click="vacancyAction(v, 'invite')">Invite candidate</button>
-              <button class="btn btn-sm btn-ghost text-danger" :disabled="!['DRAFT', 'PUBLISHED'].includes(v.status) || !!v.archived_at" @click="vacancyAction(v, 'close')">Close</button>
-              <button v-if="v.status === 'PUBLISHED' && v.visibility === 'PUBLIC' && !v.archived_at" class="btn btn-sm btn-ghost" @click="vacancyAction(v, 'announce')">Announce again</button>
-              <button v-if="(v.status === 'DRAFT' || v.status === 'CLOSED') && !v.archived_at" class="btn btn-sm btn-ghost" @click="vacancyAction(v, 'archive')">Archive</button>
-              <button v-if="v.archived_at" class="btn btn-sm btn-ghost" @click="vacancyAction(v, 'unarchive')">Unarchive</button>
-              <button v-if="v.status === 'DRAFT' && !v.archived_at" class="btn btn-sm bg-[#159B83] text-white" @click="vacancyAction(v, 'publish')">Publish</button>
-              <button class="btn btn-sm btn-danger" @click="vacancyAction(v, 'delete')">Delete</button>
+            <!-- Same actions and rules as before; Edit, Documents and Invite as icons, the rest under ⋯.
+                 Publish has no approved icon, so it stays a labelled button. -->
+            <div v-if="isOwner" class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+              <RowActions align="start" :label="v.title" :actions="[
+                { kind: 'edit', primary: true, disabled: v.status === 'CLOSED' || !!v.archived_at, hint: v.archived_at ? 'Unarchive before editing' : 'Closed vacancies cannot be edited', run: () => editVacancy(v) },
+                { kind: 'documents', primary: true, run: () => openDocs(v) },
+                { kind: 'invite', primary: true, disabled: v.status !== 'PUBLISHED' || !!v.archived_at, hint: 'Publish and unarchive the vacancy before inviting', run: () => vacancyAction(v, 'invite') },
+                { kind: 'close', label: 'Close vacancy', danger: true, disabled: !['DRAFT', 'PUBLISHED'].includes(v.status) || !!v.archived_at, hint: v.archived_at ? 'Archived vacancies are already closed' : 'Only draft or published vacancies can be closed', run: () => vacancyAction(v, 'close') },
+                { kind: 'announce', label: 'Announce again', show: v.status === 'PUBLISHED' && v.visibility === 'PUBLIC' && !v.archived_at, run: () => vacancyAction(v, 'announce') },
+                { kind: 'archive', show: (v.status === 'DRAFT' || v.status === 'CLOSED') && !v.archived_at, run: () => vacancyAction(v, 'archive') },
+                { kind: 'unarchive', show: !!v.archived_at, run: () => vacancyAction(v, 'unarchive') },
+                { kind: 'delete', label: 'Delete vacancy', run: () => vacancyAction(v, 'delete') },
+              ]" />
+              <button v-if="v.status === 'DRAFT' && !v.archived_at" class="btn btn-sm bg-[#159B83] text-white [@media(pointer:coarse)]:min-h-11" @click="vacancyAction(v, 'publish')">Publish</button>
             </div>
           </article>
         </div>
@@ -536,16 +551,14 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
               <span class="min-w-0"><span class="block font-medium">{{ d.title }}</span><span v-if="d.description" class="block text-ink-2">{{ d.description }}</span><span class="block text-xs text-muted">{{ d.original_name }} · {{ Math.max(1, Math.round(d.size_bytes / 1024)) }} KB · added {{ when(d.created_at) }}</span></span>
               <Badge :tone="d.is_public ? 'good' : 'muted'">{{ d.is_public ? "Public" : "Private" }}</Badge>
             </div>
-            <div class="flex flex-wrap gap-1.5">
-              <button class="btn btn-sm btn-ghost" @click="readDoc(d)">Read</button>
-              <button class="btn btn-sm btn-ghost" @click="downloadDoc(d)">Download</button>
-              <template v-if="!docs.archived_at">
-                <button class="btn btn-sm btn-ghost" :disabled="docsBusy" @click="toggleDocPublic(d)">{{ d.is_public ? "Make private" : "Make public" }}</button>
-                <button class="btn btn-sm btn-ghost" :disabled="docsBusy" @click="editDoc(d)">Edit</button>
-                <button class="btn btn-sm btn-ghost" :disabled="docsBusy" @click="startReplace(d)">Replace</button>
-                <button class="btn btn-sm btn-ghost text-danger" :disabled="docsBusy" @click="removeDoc(d)">Remove</button>
-              </template>
-            </div>
+            <RowActions align="start" :label="d.title" :actions="[
+              { kind: 'details', label: 'Read', primary: true, run: () => readDoc(d) },
+              { kind: 'edit', label: 'Edit details', primary: true, show: !docs.archived_at, disabled: docsBusy, run: () => editDoc(d) },
+              { kind: 'download', label: 'Download', run: () => downloadDoc(d) },
+              { kind: 'visibility', label: d.is_public ? 'Make private' : 'Make public', show: !docs.archived_at, disabled: docsBusy, run: () => toggleDocPublic(d) },
+              { kind: 'replace', label: 'Replace file', show: !docs.archived_at, disabled: docsBusy, run: () => startReplace(d) },
+              { kind: 'removeItem', label: 'Remove document', show: !docs.archived_at, disabled: docsBusy, run: () => removeDoc(d) },
+            ]" />
           </li>
         </ul>
         <p v-else class="mt-4 rounded-lg border border-dashed border-line-3 px-4 py-6 text-center text-sm text-muted">No documents yet.</p>
@@ -593,7 +606,7 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
               <dt class="font-semibold text-ink-2">Responsibilities</dt><dd>{{ pendingDecision.responsibilityKeys.map(respLabel).join(", ") || "—" }}</dd>
               <dt class="font-semibold text-ink-2">Platform account</dt><dd class="text-muted">Not created yet. No invitation has been sent.</dd>
             </dl>
-            <div class="mt-3 flex flex-wrap gap-2">
+            <div class="wf-actions mt-3 flex flex-wrap gap-2">
               <template v-if="canAssist && a.status === 'SUBMITTED'">
                 <button class="btn btn-sm bg-[#159B83] text-white" @click="appAction('shortlist')">Shortlist</button>
                 <button class="btn btn-sm btn-outline" @click="appAction('request')">Request information</button>
@@ -679,11 +692,12 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
           <li v-for="n in a.notes || []" :key="n.id" class="rounded-lg bg-paper-2 p-3"><p class="whitespace-pre-line [overflow-wrap:anywhere]">{{ n.body }}</p><p class="mt-1 text-xs text-muted">{{ n.author?.name }} · {{ when(n.created_at) }}</p></li>
           <li v-if="!a.notes?.length" class="text-muted">None.</li>
         </ul>
-        <h3 class="mt-5 text-sm font-semibold">Application status history (candidate-visible events)</h3>
-        <ul class="mt-2 space-y-1 text-sm text-ink-2">
-          <li v-for="e in a.events" :key="e.id">{{ when(e.created_at) }} — {{ e.message }}<span v-if="e.actor"> · {{ e.actor.name }} ({{ e.actor.role.toLowerCase().replace('_', ' ') }})</span></li>
-          <li v-if="!a.events.length" class="text-muted">{{ unavailable }}</li>
-        </ul>
+        <HistorySection size="panel" title="Application status history (candidate-visible events)" :count="a.events.length">
+          <ul class="mt-2 space-y-1 text-sm text-ink-2">
+            <li v-for="e in a.events" :key="e.id">{{ when(e.created_at) }} — {{ e.message }}<span v-if="e.actor"> · {{ e.actor.name }} ({{ e.actor.role.toLowerCase().replace('_', ' ') }})</span></li>
+            <li v-if="!a.events.length" class="text-muted">{{ unavailable }}</li>
+          </ul>
+        </HistorySection>
         <p v-if="a.platform_admin" class="mt-5 rounded-lg bg-[#159B83]/10 p-3 text-sm">Appointment: platform account ({{ a.platform_admin.status.replace('_', ' ').toLowerCase() }}).</p>
       </template>
       <template #actions>

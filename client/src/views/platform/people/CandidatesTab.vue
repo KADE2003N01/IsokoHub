@@ -1,9 +1,16 @@
 <script setup>
 // People → Candidates: every account with a candidate profile (job applicants, including
 // customers who also applied). "Open" goes to their latest application in Recruitment.
+import BulkBar from "../../../components/platform/BulkBar.vue";
+import BulkButton from "../../../components/platform/BulkButton.vue";
+import SelectBox from "../../../components/platform/SelectBox.vue";
+import RowActions from "../../../components/platform/RowActions.vue";
+import { runBulk, reportBulk, useSelection } from "../../../lib/bulkActions.js";
+import platformApi from "../../../lib/platformApi.js";
 import { ref, computed, watch, onMounted } from "vue";
 import { usePlatformList } from "../../../composables/usePlatformList.js";
 import { usePlatformStore } from "../../../stores/platform.js";
+import { HINT, isSelf, guard } from "../../../lib/rowGuard.js";
 import { useToast } from "../../../composables/useToast.js";
 import { deleteAccount } from "../../../lib/deleteAccount.js";
 import { stamp, appRef } from "../../../lib/format.js";
@@ -27,10 +34,33 @@ async function remove(c) {
   toast.success(res.message || "Deleted.");
   await list.load(list.page);
 }
+
+// Ticked rows: delete many candidates at once (each still checked and audited separately).
+const blockOf = (c) => (isSelf(platform, c.id) ? HINT.self : c.status === "DELETED" ? HINT.deleted : "");
+const selectable = (c) => !blockOf(c);
+const sel = useSelection(() => list.items, { key: (c) => c.profileId, selectable });
+const bulkOn = computed(() => platform.isOwner);
+async function bulkDelete() {
+  const res = await runBulk({
+    items: sel.items,
+    title: `Delete ${sel.count} candidate accounts`,
+    body: "Each account with no orders, payments, reviews, job applications or support cases is removed completely. The others have their personal details erased and can never sign in again; their applications and records are kept. Candidates who are also customers lose their whole account. This can't be undone.",
+    danger: true,
+    confirmLabel: "Delete all",
+    run: (c, vals) => platformApi.post(`/people/${c.id}/delete`, vals),
+  });
+  if (!res) return;
+  reportBulk(toast, res, "Deleted");
+  sel.clear();
+  await list.load(list.page);
+}
 </script>
 
 <template>
   <div>
+    <BulkBar :count="sel.count" @clear="sel.clear()">
+      <BulkButton kind="delete" :count="sel.count" @click="bulkDelete" />
+    </BulkBar>
     <DataTable :state="list" title="Candidates" empty-text="No candidates match.">
       <template #filters>
         <input v-model="q" type="search" class="field max-w-sm" placeholder="Search name, email, phone or Account ID" aria-label="Search candidates" />
@@ -43,10 +73,11 @@ async function remove(c) {
       </template>
         <table class="w-full min-w-[1500px] text-left text-sm">
           <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted">
-            <tr><th class="whitespace-nowrap px-4 py-2.5">Name</th><th class="whitespace-nowrap px-4 py-2.5">Account ID</th><th class="whitespace-nowrap px-4 py-2.5">Email</th><th class="whitespace-nowrap px-4 py-2.5">Phone</th><th class="whitespace-nowrap px-4 py-2.5">Status</th><th class="whitespace-nowrap px-4 py-2.5">Also a customer</th><th class="whitespace-nowrap px-4 py-2.5">Applications</th><th class="whitespace-nowrap px-4 py-2.5">Latest vacancy</th><th class="whitespace-nowrap px-4 py-2.5">Application status</th><th class="whitespace-nowrap px-4 py-2.5">Reference ID</th><th class="whitespace-nowrap px-4 py-2.5">Joined</th><th class="whitespace-nowrap px-4 py-2.5 text-right">Actions</th></tr>
+            <tr><th v-if="bulkOn" class="dt-sel px-1 py-1"><SelectBox :checked="sel.allOnPage" :indeterminate="sel.someOnPage" label="Select everyone on this page" @toggle="sel.togglePage()" /></th><th class="whitespace-nowrap px-4 py-2.5">Name</th><th class="whitespace-nowrap px-4 py-2.5">Account ID</th><th class="whitespace-nowrap px-4 py-2.5">Email</th><th class="whitespace-nowrap px-4 py-2.5">Phone</th><th class="whitespace-nowrap px-4 py-2.5">Status</th><th class="whitespace-nowrap px-4 py-2.5">Also a customer</th><th class="whitespace-nowrap px-4 py-2.5">Applications</th><th class="whitespace-nowrap px-4 py-2.5">Latest vacancy</th><th class="whitespace-nowrap px-4 py-2.5">Application status</th><th class="whitespace-nowrap px-4 py-2.5">Reference ID</th><th class="whitespace-nowrap px-4 py-2.5">Joined</th><th class="whitespace-nowrap px-4 py-2.5 text-right">Actions</th></tr>
           </thead>
           <tbody>
-            <tr v-for="c in list.items" :key="c.profileId" class="border-b border-line last:border-0 hover:bg-paper-2/40">
+            <tr v-for="c in list.items" :key="c.profileId" class="border-b border-line last:border-0 hover:bg-paper-2/40" :class="sel.has(c) && 'bg-[#159B83]/5'">
+              <td v-if="bulkOn" class="dt-sel px-1 py-1"><SelectBox :disabled="!selectable(c)" :hint="blockOf(c)" :checked="sel.has(c)" :label="`Select ${c.name}`" @toggle="sel.toggle(c)" /></td>
               <td class="px-4 py-3"><p class="min-w-[9rem] font-medium">{{ c.name }}</p></td>
               <td class="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold">{{ c.userRef }}</td>
               <td class="px-4 py-3 text-ink-2"><span class="whitespace-nowrap">{{ c.email }}</span></td>
@@ -59,12 +90,11 @@ async function remove(c) {
               <td class="whitespace-nowrap px-4 py-3 font-mono text-xs">{{ c.latest ? appRef(c.latest.id) : "—" }}</td>
               <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ stamp(c.joinedAt) }}</td>
               <td class="px-4 py-3">
-                <div class="acts">
-                  <RouterLink v-if="c.latest" :to="{ path: `${base}/recruitment`, query: { application: c.latest.id } }" class="act">Details</RouterLink>
-                  <RouterLink v-else-if="c.role === 'CUSTOMER' && platform.can('customers.view')" :to="`${base}/customers/${c.id}`" class="act">Details</RouterLink>
-                  <RouterLink v-if="c.latest && c.role === 'CUSTOMER' && platform.can('customers.view')" :to="`${base}/customers/${c.id}`" class="act act-muted">Customer profile</RouterLink>
-                  <button v-if="platform.isOwner && c.status !== 'DELETED'" class="act act-danger" @click="remove(c)">Delete</button>
-                </div>
+                <RowActions :label="c.name" :actions="[
+                  { kind: 'details', label: 'Latest application', primary: true, disabled: !c.latest, hint: c.latest ? '' : 'No application yet', to: c.latest ? { path: `${base}/recruitment`, query: { application: c.latest.id } } : null },
+                  { kind: 'details', label: 'Customer profile', ...guard(platform, c.role === 'CUSTOMER' ? '' : 'Not a customer account', 'customers.view'), to: `${base}/customers/${c.id}` },
+                  { kind: 'delete', ...guard(platform, blockOf(c), 'owner'), run: () => remove(c) },
+                ]" />
               </td>
             </tr>
           </tbody>

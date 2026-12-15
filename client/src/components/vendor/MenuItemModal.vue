@@ -6,13 +6,13 @@ import FoodImage from "../ui/FoodImage.vue";
 import { exampleItemPhoto } from "../../lib/marketplace.js";
 import api, { errMsg } from "../../composables/useApi.js";
 import { useToast } from "../../composables/useToast.js";
-import { cropImage, COMMON_RATIOS } from "../../lib/imageCrop.js";
+import { cropImage } from "../../lib/imageCrop.js";
 
 const props = defineProps({ open: Boolean, item: Object, categories: Array });
 const emit = defineEmits(["close", "saved"]);
 const toast = useToast();
 
-const form = reactive({ name: "", description: "", category: "", price: "", kind: "" });
+const form = reactive({ name: "", description: "", category: "", price: "", kind: "", showcase: false });
 const file = ref(null);
 const preview = ref(null);
 const removeImage = ref(false);
@@ -28,6 +28,7 @@ watch(
     form.category = props.item?.category || "";
     form.price = props.item?.price ?? "";
     form.kind = props.item?.kind || "";
+    form.showcase = !!props.item?.showcase_position;
     file.value = null;
     preview.value = null;
     removeImage.value = false;
@@ -40,7 +41,9 @@ async function pickFile(e) {
   const picked = e.target.files?.[0];
   e.target.value = "";
   if (!picked) return;
-  const f = await cropImage(picked, { aspect: 4 / 3, ratios: COMMON_RATIOS, title: "Adjust the photo", saveLabel: "Use photo" });
+  // Square, because item photos are shown square across the marketplace: what you frame here
+  // is exactly what customers see.
+  const f = await cropImage(picked, { aspect: 1, title: "Adjust the photo", hint: "Drag to position the photo and zoom in or out. Customers see exactly this square.", saveLabel: "Use photo", allowOriginal: false });
   if (!f) return;
   if (f.size > 4 * 1024 * 1024) return toast.error("Choose a photo under 4 MB.", "Photo too large");
   file.value = f;
@@ -52,6 +55,7 @@ function clearImage() {
   file.value = null;
   preview.value = null;
   removeImage.value = true;
+  form.showcase = false;
   if (fileInput.value) fileInput.value.value = "";
 }
 
@@ -64,6 +68,7 @@ async function save() {
   fd.append("category", form.category);
   fd.append("price", String(price));
   fd.append("kind", form.kind || "NONE");
+  fd.append("showcase", form.showcase && shownImage.value ? "1" : "0");
   if (file.value) fd.append("image", file.value);
   else if (removeImage.value && props.item) fd.append("remove_image", "1");
   busy.value = true;
@@ -120,6 +125,15 @@ async function save() {
           <option value="SERVICE">Service (work you do for the customer)</option>
         </select>
       </div>
+      <label class="flex items-start gap-3 rounded-lg border border-line p-3" :class="shownImage ? 'cursor-pointer hover:bg-paper-2' : 'opacity-60'">
+        <input v-model="form.showcase" type="checkbox" class="mt-0.5 h-4 w-4 accent-[#159B83]" :disabled="!shownImage" />
+        <span class="text-sm">
+          <span class="font-semibold">Show at the top of my shop</span>
+          <span class="block text-xs text-muted">
+            {{ shownImage ? "Adds this photo to the slideshow customers see first, next to your logo. Up to 8 items; change the order in Shop settings." : "Add a photo first: the slideshow shows photos." }}
+          </span>
+        </span>
+      </label>
     </form>
     <template #footer>
       <button class="btn btn-ghost" @click="emit('close')">Cancel</button>

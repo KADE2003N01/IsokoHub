@@ -184,7 +184,7 @@ function logout() {
       <span class="rail-only mx-auto mb-1 h-3 w-3 rounded-full" :class="shop.profile?.is_open ? 'bg-forest-2' : 'bg-line-2'" :title="shop.profile?.is_open ? 'Accepting orders' : 'Orders paused'" aria-hidden="true" />
       <div class="rail-fold mx-3 min-w-[13.5rem] rounded-lg border border-side-line bg-side-panel p-3">
         <p class="truncate text-sm font-semibold">{{ shop.profile?.shop_name }}</p>
-        <p class="truncate text-xs text-side-ink/75">{{ shop.profile?.cuisine || "Shop" }} · {{ shop.profile?.opens_at }}–{{ shop.profile?.closes_at }}</p>
+        <p class="truncate text-xs text-side-ink/75">{{ shop.profile?.cuisine || "Shop" }} · {{ shop.profile?.fixed_hours === false ? "No fixed hours" : `${shop.profile?.opens_at}–${shop.profile?.closes_at}` }}</p>
         <button
           class="mt-3 flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm font-semibold transition"
           :class="shop.profile?.is_open ? 'bg-forest-2 text-white hover:bg-forest' : 'bg-side-line text-side-ink hover:bg-white/10'"

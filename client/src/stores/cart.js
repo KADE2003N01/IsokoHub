@@ -17,7 +17,7 @@ function load() {
 export const useCartStore = defineStore("cart", () => {
   const saved = load();
   const items = ref(saved?.items || []);
-  const vendor = ref(saved?.vendor || null); // { id, shop_name, prep_minutes, opens_at, closes_at, location }
+  const vendor = ref(saved?.vendor || null); // { id, shop_name, prep_minutes, opens_at, closes_at, fixed_hours, pickup_slots, pickup_arranged, delivery_arranged, lead_days, location }
   const open = ref(false);
   const startedAt = ref(saved?.startedAt || null); // for usability measurement (brief §2.10)
 
@@ -55,6 +55,11 @@ export const useCartStore = defineStore("cart", () => {
       prep_minutes: v.prep_minutes,
       opens_at: v.opens_at,
       closes_at: v.closes_at,
+      fixed_hours: v.fixed_hours,
+      pickup_slots: v.pickup_slots,
+      pickup_arranged: v.pickup_arranged,
+      delivery_arranged: v.delivery_arranged,
+      lead_days: v.lead_days ?? null,
       location: v.location,
     };
     const existing = items.value.find((i) => i.menu_item_id === menuItem.id);

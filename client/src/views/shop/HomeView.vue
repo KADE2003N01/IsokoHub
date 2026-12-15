@@ -14,7 +14,7 @@ import { useRouter } from "vue-router";
 import api from "../../composables/useApi.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { useMarketplace } from "../../composables/useMarketplace.js";
-import { clock, withinHours, STATUS } from "../../lib/format.js";
+import { clock, appt, withinHours, STATUS } from "../../lib/format.js";
 import { sectorOf, sectorByKey } from "../../lib/marketplace.js";
 import { siteImage } from "../../lib/siteImages.js";
 import ShopCard from "../../components/shop/ShopCard.vue";
@@ -166,7 +166,9 @@ onMounted(async () => {
         <span class="min-w-0 flex-1 truncate">
           <span class="font-mono font-semibold">{{ o.code }}</span>
           · {{ o.vendor.shop_name }} · {{ STATUS[o.status].label }}
-          <span class="hidden sm:inline">· pickup {{ clock(o.pickup_time) }}</span>
+          <span v-if="o.pickup_time" class="hidden sm:inline">· pickup {{ clock(o.pickup_time) }}</span>
+          <span v-else-if="o.appointment_for" class="hidden sm:inline">· agreed {{ appt(o.appointment_for) }}</span>
+          <span v-else class="hidden sm:inline">· time not agreed yet</span>
         </span>
         <span class="shrink-0 font-semibold hover:underline underline-offset-4">Track</span>
       </RouterLink>

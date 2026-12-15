@@ -125,8 +125,20 @@ function dayName(date) {
             <dt class="text-muted">Came back again</dt>
             <dd class="num font-semibold">{{ stats.last30.repeat_customers }} <span class="font-normal text-muted">({{ stats.last30.customers ? Math.round((stats.last30.repeat_customers / stats.last30.customers) * 100) : 0 }}%)</span></dd>
           </div>
-          <div class="flex justify-between px-4 py-2.5 sm:px-5"><dt class="text-muted">Avg. prep time</dt><dd class="num font-semibold">{{ stats.avg_prep_minutes != null ? `${stats.avg_prep_minutes} min` : "—" }}</dd></div>
+          <div class="flex justify-between px-4 py-2.5 sm:px-5"><dt class="text-muted">Avg. prep time <span class="text-xs">(pickup-slot orders)</span></dt><dd class="num font-semibold">{{ stats.avg_prep_minutes != null ? `${stats.avg_prep_minutes} min` : "—" }}</dd></div>
         </dl>
+        <!-- Arranged orders (pickup/delivery by arrangement): only facts on record, no promises. -->
+        <template v-if="stats.scheduling && Object.values(stats.scheduling).some((n) => n > 0)">
+          <h2 class="px-4 py-3 font-semibold sm:px-5">Arranged orders</h2>
+          <dl class="divide-y divide-line text-sm">
+            <div class="flex justify-between px-4 py-2.5 sm:px-5"><dt class="text-muted">Waiting for you to arrange a time</dt><dd class="num font-semibold">{{ stats.scheduling.requested }}</dd></div>
+            <div class="flex justify-between px-4 py-2.5 sm:px-5"><dt class="text-muted">Waiting for the customer's answer</dt><dd class="num font-semibold">{{ stats.scheduling.awaiting_customer }}</dd></div>
+            <div class="flex justify-between px-4 py-2.5 sm:px-5"><dt class="text-muted">Confirmed, upcoming</dt><dd class="num font-semibold">{{ stats.scheduling.confirmed_upcoming }}</dd></div>
+            <div class="flex justify-between px-4 py-2.5 sm:px-5"><dt class="text-muted">Expected ready date passed</dt><dd class="num font-semibold" :class="stats.scheduling.overdue_ready && 'text-danger'">{{ stats.scheduling.overdue_ready }}</dd></div>
+            <div class="flex justify-between px-4 py-2.5 sm:px-5"><dt class="text-muted">Rescheduled (30 days)</dt><dd class="num font-semibold">{{ stats.scheduling.rescheduled_30d }}</dd></div>
+            <div class="flex justify-between px-4 py-2.5 sm:px-5"><dt class="text-muted">Completed (30 days)</dt><dd class="num font-semibold">{{ stats.scheduling.completed_30d }}</dd></div>
+          </dl>
+        </template>
       </section>
     </div>
 

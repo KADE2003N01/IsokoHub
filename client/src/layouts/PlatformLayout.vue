@@ -117,7 +117,7 @@ async function signOut() {
     <!-- Sidebar (desktop) / drawer (mobile) -->
     <div v-if="drawer" class="fixed inset-0 z-30 bg-black/40 lg:hidden" aria-hidden="true" @click="drawer = false" />
     <aside
-      class="rail fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-[#193B50] text-white transition-[transform,visibility] lg:translate-x-0"
+      class="rail fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-side text-white transition-[transform,visibility] lg:translate-x-0"
       :class="drawer ? 'translate-x-0' : '-translate-x-full max-lg:invisible'"
       aria-label="Admin Portal"
     >

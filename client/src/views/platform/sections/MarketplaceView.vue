@@ -13,6 +13,11 @@ import Pager from "../../../components/platform/Pager.vue";
 import Badge from "../../../components/platform/Badge.vue";
 import LoadState from "../../../components/platform/LoadState.vue";
 import Tabs from "../../../components/platform/Tabs.vue";
+import RowActions from "../../../components/platform/RowActions.vue";
+import BulkBar from "../../../components/platform/BulkBar.vue";
+import BulkButton from "../../../components/platform/BulkButton.vue";
+import SelectBox from "../../../components/platform/SelectBox.vue";
+import { runBulk, reportBulk, useSelection } from "../../../lib/bulkActions.js";
 
 const platform = usePlatformStore();
 const toast = useToast();
@@ -80,6 +85,28 @@ async function moderateListing(i, remove) {
   });
   if (res) (toast.success(remove ? "Listing removed." : "Listing restored."), listings.load());
 }
+// Ticked listings (owner only): remove many from the marketplace, or restore them. One reason
+// for the group; each listing is still sent, checked and audited on its own.
+const listingSel = useSelection(() => listings.items);
+const toRemove = computed(() => listingSel.items.filter((i) => !i.removed_at));
+const toRestore = computed(() => listingSel.items.filter((i) => i.removed_at));
+async function bulkListings(remove) {
+  const items = remove ? toRemove.value : toRestore.value;
+  const res = await runBulk({
+    items,
+    title: remove ? `Remove ${items.length} listings from the marketplace` : `Restore ${items.length} listings`,
+    body: remove
+      ? "Customers can't see or order them, and the businesses can't switch them back on. Nothing is deleted: past orders keep them and you can restore them later. Each business sees your reason."
+      : "They become visible again (where the business keeps them available).",
+    danger: remove,
+    confirmLabel: remove ? "Remove all" : "Restore all",
+    run: (i, v) => platformApi.post(`/marketplace/listings/${i.id}/${remove ? "remove" : "restore"}`, v),
+  });
+  if (!res) return;
+  reportBulk(toast, res, remove ? "Removed" : "Restored", (i) => i.name, ["listing", "listings"]);
+  listingSel.clear();
+  listings.load();
+}
 const kindLabel = (k) => ({ PRODUCT: "Product", SERVICE: "Service" })[k] || "—";
 const base = computed(() => (platform.isOwner ? "/owner" : "/admin"));
 </script>
@@ -94,12 +121,17 @@ const base = computed(() => (platform.isOwner ? "/owner" : "/admin"));
         <input v-model="q" type="search" class="field max-w-sm" placeholder="Search items, categories or SHOP-000123" aria-label="Search listings" />
         <select v-model="state" class="field w-auto" aria-label="Listing state"><option value="">Live</option><option value="unavailable">Unavailable</option><option value="archived">Deleted by business</option><option value="removed">Removed by IsokoHub</option><option value="all">All</option></select>
       </div>
+      <BulkBar :count="listingSel.count" @clear="listingSel.clear()">
+        <BulkButton kind="removeItem" label="Remove from marketplace" :count="toRemove.length" @click="bulkListings(true)" />
+        <BulkButton kind="restoreItem" label="Restore" :count="toRestore.length" @click="bulkListings(false)" />
+      </BulkBar>
       <LoadState :loading="listings.loading" :error="listings.error" :empty="!listings.items.length" empty-text="No listings." @retry="listings.load()">
         <div class="overflow-x-auto rounded-xl border border-line bg-card">
           <table class="w-full min-w-[1150px] text-left text-sm">
-            <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted"><tr><th class="whitespace-nowrap px-4 py-2.5">Item</th><th class="whitespace-nowrap px-4 py-2.5">Shop</th><th class="whitespace-nowrap px-4 py-2.5">Business ID</th><th class="whitespace-nowrap px-4 py-2.5">Type</th><th class="whitespace-nowrap px-4 py-2.5">Category</th><th class="whitespace-nowrap px-4 py-2.5">Price</th><th class="whitespace-nowrap px-4 py-2.5">State</th><th class="whitespace-nowrap px-4 py-2.5">Removal reason</th><th class="whitespace-nowrap px-4 py-2.5">Actions</th></tr></thead>
+            <thead class="border-b border-line bg-paper-2/60 text-xs uppercase tracking-wide text-muted"><tr><th v-if="platform.isOwner" class="dt-sel px-1 py-1"><SelectBox :checked="listingSel.allOnPage" :indeterminate="listingSel.someOnPage" label="Select every listing on this page" @toggle="listingSel.togglePage()" /></th><th class="whitespace-nowrap px-4 py-2.5">Item</th><th class="whitespace-nowrap px-4 py-2.5">Shop</th><th class="whitespace-nowrap px-4 py-2.5">Business ID</th><th class="whitespace-nowrap px-4 py-2.5">Type</th><th class="whitespace-nowrap px-4 py-2.5">Category</th><th class="whitespace-nowrap px-4 py-2.5">Price</th><th class="whitespace-nowrap px-4 py-2.5">State</th><th class="whitespace-nowrap px-4 py-2.5">Removal reason</th><th class="whitespace-nowrap px-4 py-2.5">Actions</th></tr></thead>
             <tbody>
-              <tr v-for="i in listings.items" :key="i.id" class="border-b border-line last:border-0">
+              <tr v-for="i in listings.items" :key="i.id" class="border-b border-line last:border-0" :class="listingSel.has(i) && 'bg-[#159B83]/5'">
+                <td v-if="platform.isOwner" class="dt-sel px-1 py-1"><SelectBox :checked="listingSel.has(i)" :label="`Select ${i.name}`" @toggle="listingSel.toggle(i)" /></td>
                 <td class="px-4 py-3 font-medium">{{ i.name }}</td>
                 <td class="px-4 py-3"><RouterLink v-if="i.vendor && platform.can('businesses.view')" :to="`${base}/businesses/${i.vendor.id}`" class="link">{{ i.vendor.shop_name }}</RouterLink><span v-else>{{ i.vendor?.shop_name }}</span></td>
                 <td class="whitespace-nowrap px-4 py-3 font-mono text-xs">{{ i.vendor?.business_code || "—" }}</td>
@@ -112,11 +144,10 @@ const base = computed(() => (platform.isOwner ? "/owner" : "/admin"));
                 </td>
                 <td class="px-4 py-3 text-ink-2"><p class="min-w-[10rem] max-w-[16rem]">{{ i.removed_reason || "—" }}</p></td>
                 <td class="px-4 py-3">
-                  <div v-if="platform.isOwner" class="acts">
-                    <button v-if="!i.removed_at" class="act act-danger" @click="moderateListing(i, true)">Remove</button>
-                    <button v-else class="act" @click="moderateListing(i, false)">Restore</button>
-                  </div>
-                  <span v-else class="text-muted">—</span>
+                  <RowActions :label="i.name" :actions="[
+                    { kind: 'removeItem', label: 'Remove from marketplace', primary: true, show: platform.isOwner && !i.removed_at, run: () => moderateListing(i, true) },
+                    { kind: 'restoreItem', label: 'Restore listing', primary: true, show: platform.isOwner && !!i.removed_at, run: () => moderateListing(i, false) },
+                  ]" />
                 </td>
               </tr>
             </tbody>

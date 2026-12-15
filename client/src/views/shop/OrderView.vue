@@ -6,7 +6,7 @@ import { useToast } from "../../composables/useToast.js";
 import { usePolling } from "../../composables/usePolling.js";
 import { useLive } from "../../composables/useLive.js";
 import { useRealtime } from "../../composables/useRealtime.js";
-import { rwf, clock, when, minutesUntil, STATUS, PAYMENT } from "../../lib/format.js";
+import { rwf, clock, when, minutesUntil, STATUS, PAYMENT, FULFILMENT, appt } from "../../lib/format.js";
 import { assetUrl } from "../../lib/urls.js";
 import StatusPill from "../../components/ui/StatusPill.vue";
 import Stars from "../../components/ui/Stars.vue";
@@ -17,6 +17,8 @@ import Lightbox from "../../components/ui/Lightbox.vue";
 import OrderTimeline from "../../components/shop/OrderTimeline.vue";
 import ReviewForm from "../../components/shop/ReviewForm.vue";
 import { reorder } from "./reorder.js";
+import ScheduleSummary from "../../components/orders/ScheduleSummary.vue";
+import ScheduleAnswer from "../../components/shop/ScheduleAnswer.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -43,12 +45,16 @@ async function rateEase(n) {
 const ACTIVE = ["SUBMITTED", "ACCEPTED", "PREPARING", "READY"];
 const isActive = computed(() => order.value && ACTIVE.includes(order.value.status));
 const needsPayment = computed(() => order.value && order.value.payment_method !== "CASH" && order.value.payment_status === "PENDING" && order.value.status !== "CANCELLED");
-const eta = computed(() => (order.value ? minutesUntil(order.value.pickup_time) : 0));
+const arranged = computed(() => order.value && order.value.fulfilment && order.value.fulfilment !== "PICKUP_SLOT");
+const noun = computed(() => FULFILMENT[order.value?.fulfilment]?.noun || "pickup");
+const eta = computed(() => (order.value?.pickup_time ? minutesUntil(order.value.pickup_time) : 0));
+// The answer component reloads on a 409 (null) and otherwise takes the fresh order.
+const scheduled = (o) => (o ? (order.value = o) : load());
 
 const headline = computed(() => {
   const o = order.value;
   if (!o) return "";
-  if (o.status === "READY") return "Ready to collect";
+  if (o.status === "READY") return o.fulfilment === "DELIVERY_ARRANGED" ? "Ready for delivery" : "Ready to collect";
   if (o.status === "COMPLETED") return "Order complete";
   if (o.status === "CANCELLED") return "Order cancelled";
   if (o.status === "PREPARING") return "Your order is being prepared";
@@ -147,20 +153,25 @@ function reviewed(review) {
               <div class="flex flex-wrap items-start justify-between gap-4">
                 <div>
                   <StatusPill v-if="order.status !== 'READY'" :status="order.status" />
-                  <span v-else class="tag bg-white/15 text-white"><span class="h-1.5 w-1.5 animate-pulse rounded-full bg-honey" /> Ready for pickup</span>
+                  <span v-else class="tag bg-white/15 text-white"><span class="h-1.5 w-1.5 animate-pulse rounded-full bg-honey" /> Ready for {{ noun }}</span>
                   <h1 class="display mt-3 text-[2rem] font-semibold leading-tight">{{ headline }}</h1>
-                  <p v-if="isActive" class="mt-1 text-sm" :class="order.status === 'READY' ? 'text-white/80' : 'text-ink-2'">
+                  <p v-if="isActive && arranged" class="mt-1 text-sm" :class="order.status === 'READY' ? 'text-white/80' : 'text-ink-2'">
+                    <template v-if="order.appointment_for">Agreed {{ noun }}: <strong class="num">{{ appt(order.appointment_for) }}</strong></template>
+                    <template v-else>{{ FULFILMENT[order.fulfilment].label }} · time not agreed yet</template>
+                    · {{ order.vendor.location }}
+                  </p>
+                  <p v-else-if="isActive" class="mt-1 text-sm" :class="order.status === 'READY' ? 'text-white/80' : 'text-ink-2'">
                     Pickup at <strong class="num">{{ clock(order.pickup_time) }}</strong>
                     <template v-if="eta > 0"> · in {{ eta }} min</template>
                     · {{ order.vendor.location }}
                   </p>
                   <p v-else class="mt-1 text-sm text-ink-2">{{ when(order.created_at) }}</p>
-                  <p class="mt-2 max-w-md text-sm" :class="order.status === 'READY' ? 'text-white/90' : 'text-muted'">{{ STATUS[order.status].help }}</p>
+                  <p v-if="!arranged" class="mt-2 max-w-md text-sm" :class="order.status === 'READY' ? 'text-white/90' : 'text-muted'">{{ STATUS[order.status].help }}</p>
                 </div>
                 <div class="text-right">
-                  <p class="eyebrow" :class="order.status === 'READY' && 'text-white/70'">Pickup code</p>
+                  <p class="eyebrow" :class="order.status === 'READY' && 'text-white/70'">{{ order.fulfilment === "DELIVERY_ARRANGED" ? "Order code" : "Pickup code" }}</p>
                   <p class="font-mono text-3xl font-semibold tracking-wider">{{ order.code.replace("CB-", "") }}</p>
-                  <p class="text-xs" :class="order.status === 'READY' ? 'text-white/70' : 'text-muted'">Show this when you collect</p>
+                  <p class="text-xs" :class="order.status === 'READY' ? 'text-white/70' : 'text-muted'">{{ order.fulfilment === "DELIVERY_ARRANGED" ? "Show this when it's delivered" : "Show this when you collect" }}</p>
                 </div>
               </div>
             </div>
@@ -181,6 +192,13 @@ function reviewed(review) {
             <div v-if="order.status === 'CANCELLED'" class="border-t border-line bg-danger-soft p-6 text-sm">
               <p><strong>{{ order.cancelled_by === "VENDOR" ? `${order.vendor.shop_name} cancelled` : "You cancelled" }}:</strong> {{ order.cancel_reason }}</p>
               <p v-if="order.payment_status === 'REFUNDED'" class="mt-1 text-ink-2">{{ rwf(order.total_amount) }} refunded to {{ order.payment_phone }}. Mobile money refunds usually land within minutes.</p>
+            </div>
+
+            <!-- Collection / delivery arrangement (arranged orders only) -->
+            <div v-if="arranged" class="space-y-4 border-t border-line p-6 sm:p-7">
+              <h2 class="display text-lg font-semibold">{{ FULFILMENT[order.fulfilment].label }}</h2>
+              <ScheduleAnswer :order="order" @updated="scheduled" />
+              <ScheduleSummary :order="order" viewer="customer" />
             </div>
 
             <div v-if="order.status !== 'CANCELLED'" class="border-t border-line p-6 sm:p-7">
@@ -241,7 +259,7 @@ function reviewed(review) {
             <div class="mt-4 flex items-center justify-between rounded-md bg-paper-2 px-3 py-2 text-xs">
               <span>{{ PAYMENT[order.payment_method] }}</span>
               <span class="font-semibold" :class="order.payment_status === 'PAID' ? 'text-forest' : order.payment_status === 'REFUNDED' ? 'text-sky' : 'text-ink'">
-                {{ order.payment_status === "PAID" ? "Paid" : order.payment_status === "REFUNDED" ? "Refunded" : order.payment_method === "CASH" ? "Pay at pickup" : "Awaiting payment" }}
+                {{ order.payment_status === "PAID" ? "Paid" : order.payment_status === "REFUNDED" ? "Refunded" : order.payment_method === "CASH" ? (order.fulfilment === "DELIVERY_ARRANGED" ? "Pay on delivery" : "Pay at pickup") : "Awaiting payment" }}
               </span>
             </div>
           </section>
@@ -258,7 +276,7 @@ function reviewed(review) {
         confirm-label="Cancel order"
         danger
         :busy="cancelling"
-        :reasons="['Changed my plans', 'Ordered by mistake', 'Pickup time no longer works']"
+        :reasons="['Changed my plans', 'Ordered by mistake', arranged ? 'The time no longer works' : 'Pickup time no longer works']"
         @close="cancelOpen = false"
         @confirm="cancel"
       />

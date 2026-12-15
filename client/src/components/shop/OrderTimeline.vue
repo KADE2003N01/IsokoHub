@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { clock } from "../../lib/format.js";
+import { clock, FULFILMENT } from "../../lib/format.js";
 
 const props = defineProps({ order: Object });
 const steps = computed(() => {
@@ -8,8 +8,8 @@ const steps = computed(() => {
   return [
     { key: "SUBMITTED", label: "Submitted", at: o.created_at },
     { key: "ACCEPTED", label: "Accepted by the vendor", at: o.accepted_at },
-    { key: "PREPARING", label: "Preparing", at: null },
-    { key: "READY", label: "Ready for pickup", at: o.ready_at },
+    { key: "PREPARING", label: o.fulfilment && o.fulfilment !== "PICKUP_SLOT" ? "In production" : "Preparing", at: null },
+    { key: "READY", label: `Ready for ${FULFILMENT[o.fulfilment]?.noun || "pickup"}`, at: o.ready_at },
     { key: "COMPLETED", label: "Completed", at: o.completed_at },
   ];
 });

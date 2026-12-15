@@ -8,7 +8,8 @@ import { useRealtime } from "../../composables/useRealtime.js";
 
 const { connected } = useRealtime();
 import { useShopStore } from "../../stores/shop.js";
-import { rwf, num, when, PAYMENT } from "../../lib/format.js";
+import { rwf, num, when, appt, PAYMENT, FULFILMENT } from "../../lib/format.js";
+import ScheduleModal from "../../components/vendor/ScheduleModal.vue";
 import OrderCard from "../../components/vendor/OrderCard.vue";
 import StatusPill from "../../components/ui/StatusPill.vue";
 import ConfirmDialog from "../../components/ui/ConfirmDialog.vue";
@@ -81,6 +82,17 @@ async function advance(order, status) {
     busyId.value = null;
   }
 }
+
+// ── Arranged orders: one scheduling window at a time ──
+const scheduling = ref(null);
+function scheduled(data) {
+  if (!data) { loadBoard(); scheduling.value = null; return; } // changed meanwhile: reload
+  const o = board.value.find((x) => x.id === data.id);
+  if (o) Object.assign(o, data);
+  scheduling.value = o || data;
+}
+const awaiting = computed(() => board.value.filter((o) => o.fulfilment !== "PICKUP_SLOT" && ["REQUESTED", "REVIEWING", "CANCELLED"].includes(o.schedule_status)).length);
+const whenOf = (o) => (o.pickup_time ? when(o.pickup_time) : o.appointment_for ? appt(o.appointment_for) : FULFILMENT[o.fulfilment]?.short || "—");
 
 const cancelling = ref(null);
 const cancelBusy = ref(false);
@@ -159,6 +171,9 @@ const itemsText = (o) => o.items.map((i) => `${i.quantity}× ${i.menu_item.name}
       <div v-if="!shop.profile?.is_open" class="mb-4 rounded-lg border-l-4 border-warn bg-warn-soft px-4 py-3 text-sm text-ink">
         Orders are paused, so customers can't place new orders. Use the switch in the sidebar to reopen.
       </div>
+      <p v-if="awaiting" class="mb-4 rounded-lg border-l-4 border-forest bg-forest-soft px-4 py-3 text-sm text-ink">
+        {{ awaiting }} arranged order{{ awaiting > 1 ? "s need" : " needs" }} a time: confirm the customer's request or propose another one (“Arrange time” on the card).
+      </p>
       <div v-if="!boardLoaded" class="grid gap-3 md:grid-cols-4">
         <div v-for="i in 4" :key="i" class="skeleton h-72" />
       </div>
@@ -180,6 +195,7 @@ const itemsText = (o) => o.items.map((i) => `${i.quantity}× ${i.menu_item.name}
               :busy="busyId === o.id"
               @advance="(s) => advance(o, s)"
               @cancel="cancelling = o"
+              @schedule="scheduling = o"
             />
             <p v-if="!byStatus[col.status].length" class="rounded-lg border border-dashed border-line-3 px-3 py-6 text-center text-xs text-muted">Nothing here</p>
           </div>
@@ -214,7 +230,7 @@ const itemsText = (o) => o.items.map((i) => `${i.quantity}× ${i.menu_item.name}
               <th class="px-4 py-2.5 font-semibold">Order</th>
               <th class="px-4 py-2.5 font-semibold">Customer</th>
               <th class="px-4 py-2.5 font-semibold">Items</th>
-              <th class="px-4 py-2.5 font-semibold">Pickup</th>
+              <th class="px-4 py-2.5 font-semibold">Pickup / appointment</th>
               <th class="px-4 py-2.5 font-semibold">Payment</th>
               <th class="px-4 py-2.5 font-semibold">Status</th>
               <th class="px-4 py-2.5 text-right font-semibold">Total</th>
@@ -228,7 +244,7 @@ const itemsText = (o) => o.items.map((i) => `${i.quantity}× ${i.menu_item.name}
                 <span class="line-clamp-2">{{ itemsText(o) }}</span>
                 <span v-if="o.cancel_reason" class="mt-0.5 block text-xs text-danger">{{ o.cancelled_by === "CUSTOMER" ? "Customer" : "You" }}: {{ o.cancel_reason }}</span>
               </td>
-              <td class="whitespace-nowrap px-4 py-2.5 text-ink-2">{{ when(o.pickup_time) }}</td>
+              <td class="whitespace-nowrap px-4 py-2.5 text-ink-2">{{ whenOf(o) }}<span v-if="o.fulfilment !== 'PICKUP_SLOT'" class="block text-xs text-muted">{{ FULFILMENT[o.fulfilment].label }}</span></td>
               <td class="whitespace-nowrap px-4 py-2.5 text-xs text-ink-2">{{ PAYMENT[o.payment_method] }}<span class="block text-muted">{{ o.payment_status.toLowerCase() }}</span></td>
               <td class="px-4 py-2.5"><StatusPill :status="o.status" short /></td>
               <td class="num whitespace-nowrap px-4 py-2.5 text-right font-semibold" :class="o.status === 'CANCELLED' && 'text-muted line-through'">{{ rwf(o.total_amount) }}</td>
@@ -245,7 +261,7 @@ const itemsText = (o) => o.items.map((i) => `${i.quantity}× ${i.menu_item.name}
             <p class="text-ink-2">{{ itemsText(o) }}</p>
             <p v-if="o.cancel_reason" class="text-xs text-danger">{{ o.cancel_reason }}</p>
             <div class="mt-1 flex justify-between text-xs text-muted">
-              <span>{{ when(o.pickup_time) }} · {{ PAYMENT[o.payment_method] }}</span>
+              <span>{{ whenOf(o) }} · {{ PAYMENT[o.payment_method] }}</span>
               <span class="num font-semibold text-ink">{{ rwf(o.total_amount) }}</span>
             </div>
           </li>
@@ -264,5 +280,6 @@ const itemsText = (o) => o.items.map((i) => `${i.quantity}× ${i.menu_item.name}
       @close="cancelling = null"
       @confirm="confirmCancel"
     />
+    <ScheduleModal :order="scheduling" :can-manage="shop.can('orders.manage')" @close="scheduling = null" @updated="scheduled" />
   </div>
 </template>

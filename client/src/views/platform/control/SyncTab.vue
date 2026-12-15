@@ -1,4 +1,5 @@
 <script setup>
+import HistorySection from "../../../components/platform/HistorySection.vue";
 // Synchronization: state, local changes (outbox), packages, import issues and keys. Recovery
 // actions offered here: resolve an import issue, re-queue a rejected/failed change, abandon a
 // package not yet handed over. Key installation and package import/export/apply stay in the
@@ -10,6 +11,7 @@ import { usePlatformGet, usePlatformList } from "../../../composables/usePlatfor
 import LoadState from "../../../components/platform/LoadState.vue";
 import DataTable from "../../../components/platform/DataTable.vue";
 import Badge from "../../../components/platform/Badge.vue";
+import RowActions from "../../../components/platform/RowActions.vue";
 import Tabs from "../../../components/platform/Tabs.vue";
 import Drawer from "../../../components/platform/Drawer.vue";
 import Facts from "../../../components/platform/Facts.vue";
@@ -66,8 +68,9 @@ const abandon = (p) => act({ title: `Abandon package ${p.manifestId}`, danger: t
               ['Packages', Object.entries(overview.data.packages).map(([k, v]) => `${k.toLowerCase()} ${v}`).join(' · ') || 'none'],
               ['Open import issues', Object.entries(overview.data.openImportErrors).map(([k, v]) => `${k.toLowerCase()} ${v}`).join(' · ') || 'none'],
             ]" /></div>
-            <h3 class="mt-5 text-sm font-semibold">Recent runs</h3>
-            <ul class="mt-2 space-y-1 text-sm"><li v-for="r in overview.data.lastRuns" :key="r.id">{{ stamp(r.startedAt) }} · {{ r.kind }} <Badge :value="r.status" :tone="tone(r.status)" /> <span class="font-mono text-xs">{{ r.manifestId || "" }}</span></li><li v-if="!overview.data.lastRuns.length" class="text-ink-2">No runs yet.</li></ul>
+            <HistorySection size="panel" title="Recent runs" :count="overview.data.lastRuns.length">
+              <ul class="mt-2 space-y-1 text-sm"><li v-for="r in overview.data.lastRuns" :key="r.id">{{ stamp(r.startedAt) }} · {{ r.kind }} <Badge :value="r.status" :tone="tone(r.status)" /> <span class="font-mono text-xs">{{ r.manifestId || "" }}</span></li><li v-if="!overview.data.lastRuns.length" class="text-ink-2">No runs yet.</li></ul>
+            </HistorySection>
           </section>
         </template>
       </LoadState>
@@ -89,7 +92,7 @@ const abandon = (p) => act({ title: `Abandon package ${p.manifestId}`, danger: t
         <tbody>
           <tr v-for="e in outbox.items" :key="e.id" class="border-b border-line last:border-0">
             <td class="px-4 py-3">{{ e.id }}</td><td class="px-4 py-3">{{ e.entityType }} <span class="font-mono text-xs">{{ e.syncRef }}</span></td><td class="px-4 py-3">{{ e.operation }}</td><td class="px-4 py-3"><Badge :value="e.status" :tone="tone(e.status)" /></td><td class="px-4 py-3">{{ e.actor || "—" }}</td><td class="whitespace-nowrap px-4 py-3">{{ stamp(e.capturedAt) }}</td><td class="px-4 py-3 font-mono text-xs">{{ e.manifestId || "—" }}</td><td class="max-w-xs px-4 py-3 text-ink-2">{{ e.outcome || e.lastError || "—" }}</td>
-            <td class="px-4 py-3"><div class="acts"><button v-if="['REJECTED', 'FAILED'].includes(e.status)" class="act" @click="requeue(e)">Re-queue</button></div></td>
+            <td class="px-4 py-3"><RowActions :label="`Change #${e.id}`" :actions="[{ kind: 'requeue', label: 'Re-queue', primary: true, show: ['REJECTED', 'FAILED'].includes(e.status), run: () => requeue(e) }]" /></td>
           </tr>
         </tbody>
       </table>
@@ -101,7 +104,10 @@ const abandon = (p) => act({ title: `Abandon package ${p.manifestId}`, danger: t
         <tbody>
           <tr v-for="p in packages.items" :key="p.manifestId" class="border-b border-line last:border-0">
             <td class="px-4 py-3 font-mono text-xs">{{ p.manifestId }}</td><td class="px-4 py-3">{{ p.type }}</td><td class="px-4 py-3">{{ p.direction }}</td><td class="px-4 py-3"><Badge :value="p.status" :tone="tone(p.status)" /></td><td class="px-4 py-3">{{ p.recordCount ?? "—" }}</td>
-            <td class="px-4 py-3"><div class="acts"><button class="act" @click="openPackage(p.manifestId)">Details</button><button v-if="['ASSEMBLED', 'EXPORTED'].includes(p.status) && p.direction === 'OFFLINE_TO_PRODUCTION'" class="act act-danger" @click="abandon(p)">Abandon</button></div></td>
+            <td class="px-4 py-3"><RowActions :label="`Package ${p.manifestId}`" :actions="[
+              { kind: 'details', primary: true, run: () => openPackage(p.manifestId) },
+              { kind: 'abandon', label: 'Abandon package', danger: true, show: ['ASSEMBLED', 'EXPORTED'].includes(p.status) && p.direction === 'OFFLINE_TO_PRODUCTION', run: () => abandon(p) },
+            ]" /></td>
           </tr>
         </tbody>
       </table>
@@ -114,7 +120,7 @@ const abandon = (p) => act({ title: `Abandon package ${p.manifestId}`, danger: t
         <tbody>
           <tr v-for="e in errors.items" :key="e.id" class="border-b border-line last:border-0">
             <td class="px-4 py-3">{{ e.id }}</td><td class="px-4 py-3">{{ e.kind }}</td><td class="px-4 py-3">{{ e.entityType }} <span class="font-mono text-xs">{{ e.syncRef }}</span></td><td class="max-w-sm px-4 py-3 text-ink-2">{{ e.message }}</td><td class="px-4 py-3">{{ e.attempts }}</td><td class="whitespace-nowrap px-4 py-3">{{ stamp(e.lastAttemptAt) }}</td><td class="px-4 py-3">{{ e.resolvedAt ? `${stamp(e.resolvedAt)}: ${e.resolution}` : "—" }}</td>
-            <td class="px-4 py-3"><div class="acts"><button v-if="!e.resolvedAt" class="act" @click="resolveError(e)">Resolve</button></div></td>
+            <td class="px-4 py-3"><RowActions :label="`Import issue #${e.id}`" :actions="[{ kind: 'resolve', label: 'Resolve', primary: true, show: !e.resolvedAt, run: () => resolveError(e) }]" /></td>
           </tr>
         </tbody>
       </table>

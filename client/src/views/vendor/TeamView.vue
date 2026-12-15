@@ -5,6 +5,8 @@ import { ref, onMounted } from "vue";
 import api, { errMsg } from "../../composables/useApi.js";
 import { useToast } from "../../composables/useToast.js";
 import { when } from "../../lib/format.js";
+import RowActions from "../../components/platform/RowActions.vue";
+import { confirmDialog } from "../../composables/useConfirm.js";
 
 const toast = useToast();
 const staff = ref(null);
@@ -56,8 +58,8 @@ const savePerms = (m) =>
     await api.patch(`/vendor/staff/${m.id}/permissions`, { permissions: editPerms.value });
     editing.value = null;
   }, "Permissions updated.");
-function act(m, what, label) {
-  if (what === "remove" && !confirm(`Remove ${m.name || m.email} from your team? They lose access immediately.`)) return;
+async function act(m, what, label) {
+  if (what === "remove" && !(await confirmDialog({ title: `Remove ${m.name || m.email} from your team?`, body: "They lose access immediately.", confirmLabel: "Remove from team", danger: true }))) return;
   run(() => api.post(`/vendor/staff/${m.id}/${what}`), label);
 }
 function edit(m) {
@@ -100,12 +102,12 @@ const TONE = { ACTIVE: "bg-forest-soft text-forest", INVITED: "bg-paper-2 text-i
               <p class="text-xs text-muted">{{ m.email }}<template v-if="m.title"> · {{ m.title }}</template> · invited {{ when(m.invitedAt) }}<template v-if="m.expiresAt"> · expires {{ when(m.expiresAt) }}</template></p>
               <p v-if="editing !== m.id" class="mt-1 text-xs text-ink-2">{{ m.permissions.map((p) => perms[p] || p).join(" · ") }}</p>
             </div>
-            <div v-if="m.status !== 'REMOVED'" class="flex flex-wrap gap-2">
-              <button v-if="editing !== m.id" class="btn btn-ghost btn-sm" @click="edit(m)">Permissions</button>
-              <button v-if="m.status === 'ACTIVE'" class="btn btn-ghost btn-sm" :disabled="busy" @click="act(m, 'suspend', 'Suspended.')">Suspend</button>
-              <button v-if="m.status === 'SUSPENDED'" class="btn btn-ghost btn-sm" :disabled="busy" @click="act(m, 'reinstate', 'Reinstated.')">Reinstate</button>
-              <button class="btn btn-ghost btn-sm text-danger" :disabled="busy" @click="act(m, 'remove', 'Removed from the team.')">Remove</button>
-            </div>
+            <RowActions v-if="m.status !== 'REMOVED'" align="end" :label="m.name || m.email" :actions="[
+              { kind: 'manage', label: 'Permissions', primary: true, show: editing !== m.id, run: () => edit(m) },
+              { kind: 'suspend', primary: true, show: m.status === 'ACTIVE', disabled: busy, run: () => act(m, 'suspend', 'Suspended.') },
+              { kind: 'restore', label: 'Reinstate', primary: true, show: m.status === 'SUSPENDED', disabled: busy, run: () => act(m, 'reinstate', 'Reinstated.') },
+              { kind: 'remove', label: 'Remove from team', primary: true, disabled: busy, run: () => act(m, 'remove', 'Removed from the team.') },
+            ]" />
           </div>
           <div v-if="editing === m.id" class="mt-3 rounded-lg bg-paper-2 p-3">
             <div class="grid gap-2 sm:grid-cols-2">

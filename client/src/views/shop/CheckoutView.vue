@@ -5,8 +5,9 @@ import api, { errMsg } from "../../composables/useApi.js";
 import { useCartStore } from "../../stores/cart.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { useToast } from "../../composables/useToast.js";
-import { rwf, withinHours } from "../../lib/format.js";
+import { rwf, withinHours, shopMethods, FULFILMENT } from "../../lib/format.js";
 import PickupSlots from "../../components/shop/PickupSlots.vue";
+import DateTime24 from "../../components/ui/DateTime24.vue";
 import FoodImage from "../../components/ui/FoodImage.vue";
 import { exampleItemPhoto } from "../../lib/marketplace.js";
 
@@ -17,6 +18,26 @@ const toast = useToast();
 
 const vendor = ref(null);
 const pickup = ref("");
+// How the customer receives the order: a pickup slot today, or a date and time arranged with
+// the shop (pickup or delivery). An arranged time is a REQUEST until the shop confirms it.
+const fulfilment = ref("PICKUP_SLOT");
+const requestedFor = ref("");
+const scheduleNote = ref("");
+const address = ref(auth.user?.address || "");
+const methodsOffered = computed(() => shopMethods(vendor.value || cart.vendor));
+watch(methodsOffered, (list) => { if (!list.includes(fulfilment.value)) fulfilment.value = list[0]; }, { immediate: true });
+const arranged = computed(() => fulfilment.value !== "PICKUP_SLOT");
+// The shop's usual production time: its calendar starts that many days from today.
+const leadDays = computed(() => Number((vendor.value || cart.vendor)?.lead_days) || 0);
+const pad2 = (n) => String(n).padStart(2, "0");
+const earliestDay = computed(() => {
+  const d = new Date();
+  d.setDate(d.getDate() + leadDays.value);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+});
+const earliestText = computed(() => earliestDay.value.split("-").reverse().join("/"));
+const tooSoon = computed(() => !!requestedFor.value && leadDays.value > 0 && requestedFor.value < new Date(`${earliestDay.value}T00:00:00`).toISOString());
+const requestOk = computed(() => !!requestedFor.value && new Date(requestedFor.value).getTime() > Date.now() + 60_000 && !tooSoon.value);
 const method = ref("MOMO");
 const phone = ref(auth.user?.phone || "");
 const note = ref("");
@@ -31,14 +52,17 @@ const slotsRef = ref(null);
 const discount = computed(() => promo.value?.discount || 0);
 const total = computed(() => cart.subtotal - discount.value);
 const phoneOk = computed(() => method.value === "CASH" || /^07[2389]\d{7}$/.test(phone.value.replace(/\s/g, "")));
-const live = computed(() => vendor.value && vendor.value.is_open && withinHours(vendor.value));
-const canPlace = computed(() => cart.items.length && pickup.value && phoneOk.value && live.value && !problems.value.length && !placing.value);
+// Fixed hours limit pickup slots only: an arranged order is a request the shop answers later.
+const live = computed(() => vendor.value && vendor.value.is_open && (arranged.value || withinHours(vendor.value)));
+const timeOk = computed(() => (arranged.value ? requestOk.value && (fulfilment.value !== "DELIVERY_ARRANGED" || address.value.trim().length >= 4) : !!pickup.value));
+const canPlace = computed(() => cart.items.length && timeOk.value && phoneOk.value && live.value && !problems.value.length && !placing.value);
 
 const methods = [
   { id: "MOMO", name: "MTN MoMo", sub: "Approve the prompt on your phone", color: "#FFCC00" },
   { id: "AIRTEL", name: "Airtel Money", sub: "Approve the prompt on your phone", color: "#E40000" },
   { id: "CASH", name: "Cash at pickup", sub: "Pay the vendor when you collect", color: "var(--color-ink-2)" },
 ];
+const payMethods = computed(() => methods.map((m) => (m.id === "CASH" && fulfilment.value === "DELIVERY_ARRANGED" ? { ...m, name: "Cash on delivery", sub: "Pay when your order is delivered" } : m)));
 
 onMounted(async () => {
   if (!cart.items.length) return;
@@ -97,7 +121,11 @@ async function place() {
   try {
     const { data } = await api.post("/orders", {
       vendor_id: cart.vendorId,
-      pickup_time: pickup.value,
+      fulfilment: fulfilment.value,
+      pickup_time: arranged.value ? undefined : pickup.value,
+      requested_for: arranged.value ? requestedFor.value : undefined,
+      schedule_note: arranged.value ? scheduleNote.value.trim() || undefined : undefined,
+      delivery_address: fulfilment.value === "DELIVERY_ARRANGED" ? address.value.trim() : undefined,
       note: note.value.trim() || undefined,
       items: cart.items.map((i) => ({ menu_item_id: i.menu_item_id, quantity: i.quantity })),
       promo_code: promo.value?.code,
@@ -144,18 +172,55 @@ async function place() {
 
           <section class="card p-5 sm:p-6">
             <div class="flex items-baseline justify-between">
-              <h2 class="display text-xl font-semibold"><span class="mr-2 font-mono text-sm text-muted">01</span>Pickup time</h2>
+              <h2 class="display text-xl font-semibold"><span class="mr-2 font-mono text-sm text-muted">01</span>{{ methodsOffered.length > 1 ? "How you'll get your order" : arranged ? FULFILMENT[fulfilment].label : "Pickup time" }}</h2>
               <span v-if="vendor" class="text-xs text-muted">{{ vendor.location }}</span>
             </div>
-            <p class="mt-1 text-sm text-muted">The shop needs about {{ cart.vendor.prep_minutes }} minutes to prepare your order. Your order page will show when it's ready.</p>
-            <div class="mt-4"><PickupSlots ref="slotsRef" v-model="pickup" :vendor="vendor || cart.vendor" /></div>
+            <fieldset v-if="methodsOffered.length > 1" class="mt-4 grid gap-2 sm:grid-cols-3">
+              <legend class="sr-only">How you'll get your order</legend>
+              <label
+                v-for="m in methodsOffered"
+                :key="m"
+                class="flex min-h-11 cursor-pointer flex-col rounded-lg border p-3.5 transition"
+                :class="fulfilment === m ? 'border-ink bg-paper ring-1 ring-ink' : 'border-line-2 hover:border-ink-2'"
+              >
+                <input v-model="fulfilment" type="radio" name="fulfilment" :value="m" class="sr-only" />
+                <span class="text-sm font-semibold">{{ FULFILMENT[m].label }}</span>
+                <span class="mt-1 text-xs text-muted">{{ FULFILMENT[m].help }}</span>
+              </label>
+            </fieldset>
+
+            <template v-if="!arranged">
+              <p class="mt-3 text-sm text-muted">The shop needs about {{ cart.vendor.prep_minutes }} minutes to prepare your order. Your order page will show when it's ready.</p>
+              <div class="mt-4"><PickupSlots ref="slotsRef" v-model="pickup" :vendor="vendor || cart.vendor" /></div>
+            </template>
+            <div v-else class="mt-4 space-y-4">
+              <p class="rounded-md border border-line bg-paper-2 px-4 py-3 text-sm text-ink-2">
+                Choose when you'd like {{ fulfilment === "DELIVERY_ARRANGED" ? "it delivered" : "to collect it" }}. This is a <strong>request</strong>:
+                your order will show <strong>“Requested — awaiting vendor confirmation”</strong> until the shop confirms it, or proposes another time for you to accept.
+                Made-to-order work can take days; the shop will tell you its estimate.
+              </p>
+              <p v-if="leadDays" class="rounded-md bg-forest-soft px-4 py-2.5 text-sm text-ink">
+                {{ (vendor || cart.vendor).shop_name }} usually needs <strong class="num">{{ leadDays }} day{{ leadDays === 1 ? "" : "s" }}</strong> to make an order, so the earliest day you can choose is <strong class="num">{{ earliestText }}</strong>.
+              </p>
+              <DateTime24 v-model="requestedFor" :min="earliestDay" :label="fulfilment === 'DELIVERY_ARRANGED' ? 'Requested delivery date and time' : 'Requested collection date and time'" required />
+              <p v-if="tooSoon" class="hint text-danger" role="alert">Choose {{ earliestText }} or later.</p>
+              <div v-if="fulfilment === 'DELIVERY_ARRANGED'">
+                <label class="label" for="co-address">Delivery address <span class="text-danger" aria-hidden="true">*</span></label>
+                <textarea id="co-address" v-model="address" rows="2" maxlength="300" class="field" placeholder="Street, house number, landmark" required />
+                <p class="hint">Shared only with this shop, for this order.</p>
+              </div>
+              <div>
+                <label class="label" for="co-sched-note">Scheduling instructions <span class="font-normal text-muted">(optional)</span></label>
+                <textarea id="co-sched-note" v-model="scheduleNote" rows="2" maxlength="500" class="field" placeholder="e.g. weekdays after 16:00, call before coming" />
+              </div>
+            </div>
           </section>
 
           <section class="card p-5 sm:p-6">
             <h2 class="display text-xl font-semibold"><span class="mr-2 font-mono text-sm text-muted">02</span>Payment</h2>
             <div class="mt-4 grid gap-2 sm:grid-cols-3">
               <label
-                v-for="m in methods"
+                v-for="m in payMethods"
                 :key="m.id"
                 class="flex cursor-pointer flex-col rounded-lg border p-3.5 transition"
                 :class="method === m.id ? 'border-ink bg-paper ring-1 ring-ink' : 'border-line-2 hover:border-ink-2'"
@@ -223,6 +288,7 @@ async function place() {
             <button class="btn btn-hot btn-lg mt-5 w-full" :disabled="!canPlace" @click="place">
               {{ placing ? "Placing order…" : method === "CASH" ? "Place order" : `Place order · pay ${rwf(total)}` }}
             </button>
+            <p v-if="arranged && !requestOk" class="mt-2 text-center text-xs text-danger">Choose a requested date and time (in the future) first.</p>
             <p class="mt-2 text-center text-xs text-muted">You can cancel for free until the shop accepts.</p>
           </div>
         </aside>

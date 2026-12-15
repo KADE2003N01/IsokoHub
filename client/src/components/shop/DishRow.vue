@@ -22,7 +22,7 @@ const emit = defineEmits(["add", "dec"]);
       </div>
     </div>
     <div class="relative shrink-0">
-      <FoodImage :src="item.image_url" :example="exampleItemPhoto(item, vendor)" :alt="item.name" class="h-28 w-28 text-2xl sm:h-32 sm:w-36" />
+      <FoodImage :src="item.image_url" :example="exampleItemPhoto(item, vendor)" :alt="item.name" class="h-28 w-28 text-2xl sm:h-32 sm:w-32" />
       <div v-if="item.is_available && !disabled" class="absolute -bottom-3 left-1/2 -translate-x-1/2">
         <button
           v-if="!qty"

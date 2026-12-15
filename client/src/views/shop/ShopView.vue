@@ -4,7 +4,7 @@ import { useRoute } from "vue-router";
 import api, { errMsg } from "../../composables/useApi.js";
 import { useCartStore } from "../../stores/cart.js";
 import { useAuthStore } from "../../stores/auth.js";
-import { rwf, withinHours } from "../../lib/format.js";
+import { rwf, withinHours, shopMethods, FULFILMENT } from "../../lib/format.js";
 import { assetUrl } from "../../lib/urls.js";
 import DishRow from "../../components/shop/DishRow.vue";
 import ReviewCard from "../../components/shop/ReviewCard.vue";
@@ -13,6 +13,7 @@ import Stars from "../../components/ui/Stars.vue";
 import Lightbox from "../../components/ui/Lightbox.vue";
 import ConfirmDialog from "../../components/ui/ConfirmDialog.vue";
 import FoodImage from "../../components/ui/FoodImage.vue";
+import Slideshow from "../../components/ui/Slideshow.vue";
 import { sectorOf, listLabel, exampleShopPhoto } from "../../lib/marketplace.js";
 
 const route = useRoute();
@@ -57,6 +58,24 @@ const grouped = computed(() => {
   }
   return [...map.entries()];
 });
+
+// Top of the shop: its cover, then the listings the business chose for the slideshow, in order.
+const slides = computed(() => {
+  const v = vendor.value;
+  if (!v) return [];
+  const chosen = items.value
+    .filter((i) => i.showcase_position && i.image_url)
+    .sort((a, b) => a.showcase_position - b.showcase_position)
+    .map((i) => ({ key: `item-${i.id}`, url: i.image_url, alt: i.name, title: i.name, subtitle: i.is_available ? rwf(i.price) : `${rwf(i.price)} · sold out today`, itemId: i.id }));
+  return v.cover_url ? [{ key: "cover", url: v.cover_url, alt: `${v.shop_name} cover photo` }, ...chosen] : chosen;
+});
+async function openSlide(s) {
+  if (!s.itemId) return;
+  tab.value = "menu";
+  menuQ.value = "";
+  await nextTick();
+  document.getElementById(`item-${s.itemId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+}
 
 const inBasketHere = computed(() => cart.vendorId === vendor.value?.id);
 
@@ -133,7 +152,7 @@ watch(() => route.params.id, (id) => id && load(), { immediate: true });
 
 <template>
   <div v-if="loading" class="mx-auto max-w-7xl px-4 pt-6 sm:px-6">
-    <div class="skeleton h-64 w-full" />
+    <div class="skeleton h-72 w-full sm:h-[26rem] lg:h-[30rem]" />
     <div class="skeleton mt-6 h-8 w-72" />
     <div class="skeleton mt-3 h-4 w-96 max-w-full" />
   </div>
@@ -144,14 +163,28 @@ watch(() => route.params.id, (id) => id && load(), { immediate: true });
   </div>
 
   <div v-else-if="vendor">
-    <!-- Cover -->
+    <!-- Top of the shop: cover + chosen listings as a slideshow, with the shop's logo in front -->
     <div class="mx-auto max-w-7xl sm:px-6 sm:pt-5">
-      <FoodImage :src="vendor.cover_url || vendor.image_url" :example="exampleShopPhoto(vendor)" :alt="vendor.shop_name" eager class="h-52 text-6xl sm:h-72" rounded="sm:rounded-xl" />
+      <div class="relative">
+        <div class="h-72 overflow-hidden sm:h-[26rem] lg:h-[30rem] sm:rounded-xl">
+          <Slideshow v-if="slides.length" :slides="slides" :label="`${vendor.shop_name} photos`" @open="openSlide" />
+          <FoodImage v-else :example="exampleShopPhoto(vendor)" :alt="vendor.shop_name" eager class="h-full text-6xl" rounded="" />
+        </div>
+        <FoodImage
+          :src="vendor.image_url"
+          :example="exampleShopPhoto(vendor)"
+          compact-tag
+          :alt="`${vendor.shop_name} logo`"
+          eager
+          class="absolute -bottom-10 left-4 z-20 h-20 w-20 border-4 border-paper text-2xl shadow-lg sm:left-6 sm:h-24 sm:w-24"
+          rounded="rounded-2xl"
+        />
+      </div>
     </div>
 
     <div class="mx-auto max-w-7xl px-4 sm:px-6">
       <!-- Header -->
-      <header class="flex flex-col gap-5 border-b border-line pb-6 pt-6 md:flex-row md:items-end md:justify-between">
+      <header class="flex flex-col gap-5 border-b border-line pb-6 pt-14 md:flex-row md:items-end md:justify-between">
         <div class="min-w-0">
           <p class="eyebrow">
             <RouterLink :to="{ name: 'shops', query: { sector: sector.key } }" class="hover:underline">{{ sector.label }}</RouterLink>
@@ -166,12 +199,16 @@ watch(() => route.params.id, (id) => id && load(), { immediate: true });
             </div>
             <div class="flex items-center gap-1.5 text-ink-2">
               <span class="h-2 w-2 rounded-full" :class="live ? 'bg-forest-2' : 'bg-danger'" />
-              <span v-if="live">Open · until {{ vendor.closes_at }}</span>
+              <span v-if="live && vendor.fixed_hours === false">Taking orders · by arrangement</span>
+              <span v-else-if="live">Open · until {{ vendor.closes_at }}</span>
               <span v-else-if="!vendor.is_open">Not taking orders right now</span>
               <span v-else>Closed · opens {{ vendor.opens_at }}</span>
             </div>
-            <div v-if="vendor.opens_at && vendor.closes_at" class="num text-ink-2">Hours {{ vendor.opens_at }}–{{ vendor.closes_at }}</div>
-            <div v-if="vendor.prep_minutes" class="text-ink-2">Ready for pickup in {{ vendor.prep_minutes }}–{{ vendor.prep_minutes + 10 }} min</div>
+            <div v-if="vendor.fixed_hours !== false && vendor.opens_at && vendor.closes_at" class="num text-ink-2">Hours {{ vendor.opens_at }}–{{ vendor.closes_at }}</div>
+            <div v-else-if="vendor.fixed_hours === false" class="text-ink-2">No fixed hours</div>
+            <div v-if="vendor.prep_minutes && vendor.pickup_slots !== false" class="text-ink-2">Ready for pickup in {{ vendor.prep_minutes }}–{{ vendor.prep_minutes + 10 }} min</div>
+            <div class="text-ink-2">{{ shopMethods(vendor).map((m) => FULFILMENT[m].label).join(" · ") }}</div>
+            <div v-if="vendor.lead_days && (vendor.pickup_arranged || vendor.delivery_arranged)" class="text-ink-2 num">Usually needs {{ vendor.lead_days }} day{{ vendor.lead_days === 1 ? "" : "s" }} to make an order</div>
             <div v-if="vendor.location" class="text-ink-2">{{ vendor.location }}</div>
             <a v-if="phoneListed" :href="`tel:${vendor.phone}`" class="num text-ink-2 underline-offset-4 hover:underline">{{ vendor.phone }}</a>
             <span v-else class="text-ink-2">Contact details not listed</span>
@@ -203,7 +240,7 @@ watch(() => route.params.id, (id) => id && load(), { immediate: true });
       </div>
 
       <div v-if="!live && !auth.isVendor" class="mt-6 rounded-md border-l-4 border-warn bg-warn-soft px-4 py-3 text-sm text-ink">
-        <strong>{{ vendor.shop_name }}</strong> isn't taking orders right now. You can still browse their items{{ vendor.is_open ? ` — they open at ${vendor.opens_at}` : "" }}.
+        <strong>{{ vendor.shop_name }}</strong> isn't taking orders right now. You can still browse their items{{ vendor.is_open && vendor.fixed_hours !== false ? ` — they open at ${vendor.opens_at}` : "" }}.
       </div>
 
       <!-- MENU -->

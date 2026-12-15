@@ -11,6 +11,8 @@ import { rwf } from "../../../lib/format.js";
 import { assetUrl } from "../../../lib/urls.js";
 import Badge from "../../../components/platform/Badge.vue";
 import LoadState from "../../../components/platform/LoadState.vue";
+import ActionButton from "../../../components/platform/ActionButton.vue";
+import RowActions from "../../../components/platform/RowActions.vue";
 import { cropImage, COMMON_RATIOS } from "../../../lib/imageCrop.js";
 
 const route = useRoute();
@@ -159,9 +161,9 @@ async function destroy() {
             <a v-if="c.status === 'PUBLISHED'" :href="`/collections/${c.slug}`" target="_blank" rel="noopener" class="btn btn-sm btn-ghost">View public page ↗</a>
             <button v-if="c.status === 'DRAFT'" class="btn btn-sm bg-[#159B83] text-white hover:bg-[#12866f]" :disabled="busy || !c.visibleCount" :title="c.visibleCount ? '' : 'Add at least one listing that is shown publicly'" @click="setStatus('publish')">Publish</button>
             <button v-if="c.status === 'PUBLISHED'" class="btn btn-sm btn-outline" :disabled="busy" @click="setStatus('unpublish')">Unpublish</button>
-            <button v-if="c.status !== 'ARCHIVED'" class="btn btn-sm btn-outline" :disabled="busy" @click="setStatus('archive')">Archive</button>
-            <button v-else class="btn btn-sm btn-outline" :disabled="busy" @click="setStatus('restore')">Restore as draft</button>
-            <button v-if="c.status !== 'PUBLISHED'" class="btn btn-sm btn-danger" :disabled="busy" @click="destroy">Delete</button>
+            <ActionButton v-if="c.status !== 'ARCHIVED'" labelled :action="{ kind: 'archive', disabled: busy, run: () => setStatus('archive') }" />
+            <ActionButton v-else labelled :action="{ kind: 'unarchive', label: 'Restore as draft', disabled: busy, run: () => setStatus('restore') }" />
+            <ActionButton v-if="c.status !== 'PUBLISHED'" labelled :action="{ kind: 'delete', label: 'Delete collection', disabled: busy, run: destroy }" />
           </div>
         </header>
 
@@ -232,8 +234,10 @@ async function destroy() {
                   <span class="flex shrink-0 items-center gap-1">
                     <button class="btn btn-sm btn-ghost px-2" :disabled="busy || n === 0" :aria-label="`Move ${i.name} up`" @click="move(n, -1)">↑</button>
                     <button class="btn btn-sm btn-ghost px-2" :disabled="busy || n === c.items.length - 1" :aria-label="`Move ${i.name} down`" @click="move(n, 1)">↓</button>
-                    <button v-if="i.imageUrl && i.imageUrl !== c.coverUrl && /^(https:|\/uploads\/)/.test(i.imageUrl)" class="btn btn-sm btn-ghost" :disabled="busy" @click="useAsCover(i)">Use as cover</button>
-                    <button class="btn btn-sm btn-outline" :disabled="busy" @click="removeItem(i)">Remove</button>
+                    <RowActions :label="i.name" :actions="[
+                      { kind: 'removeItem', label: 'Remove from collection', primary: true, disabled: busy, run: () => removeItem(i) },
+                      { kind: 'cover', label: 'Use as cover', show: !!i.imageUrl && i.imageUrl !== c.coverUrl && /^(https:|\/uploads\/)/.test(i.imageUrl), disabled: busy, run: () => useAsCover(i) },
+                    ]" />
                   </span>
                 </li>
               </ol>

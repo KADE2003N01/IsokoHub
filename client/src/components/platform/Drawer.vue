@@ -20,7 +20,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
           </button>
         </header>
         <div class="flex-1 overflow-y-auto px-5 py-5 sm:px-8"><slot /></div>
-        <footer v-if="$slots.actions" class="flex flex-wrap gap-2 border-t border-line px-5 py-3.5 sm:px-8"><slot name="actions" /></footer>
+        <footer v-if="$slots.actions" class="wf-actions flex flex-wrap gap-2 border-t border-line px-5 py-3.5 sm:px-8"><slot name="actions" /></footer>
       </aside>
     </div>
   </Teleport>

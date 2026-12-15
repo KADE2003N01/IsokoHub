@@ -42,11 +42,11 @@
   --color-warn: #8a6a1f;
   --color-warn-soft: #f7efd6;
 
-  /* vendor sidebar keeps its own colours in both themes */
-  --color-side: #4a4a4a;
+  /* sidebars (shop, candidate and Admin Portal): IsokoHub blue in both themes */
+  --color-side: #193b50;
   --color-side-ink: #ffffe3;
-  --color-side-panel: #3e3e3e;
-  --color-side-line: #5e5e5e;
+  --color-side-panel: #133043;
+  --color-side-line: #2c5068;
   /* rating stars */
   --color-star: #4a4a4a;
   --color-star-off: #cbcbcb;
@@ -397,9 +397,9 @@ h1.display {
   --color-warn: #e2b65b;
   --color-warn-soft: #36301e;
 
-  --color-side: #141414;
-  --color-side-panel: #222222;
-  --color-side-line: #2e2e2e;
+  --color-side: #11293a;
+  --color-side-panel: #0c2030;
+  --color-side-line: #21415a;
   --color-star: #ffffe3;
   --color-star-off: #4f4f4f;
 
@@ -579,3 +579,37 @@ h1.display {
 .act-danger { color: var(--color-danger, #c0392b); }
 .act-muted { color: var(--color-ink-2); }
 .acts { display: flex; justify-content: center; align-items: center; gap: 0.875rem; white-space: nowrap; }
+
+/* Icon action buttons (components/platform/ActionButton.vue, ActionMenu.vue): 32px with a
+   mouse, 44px when the main pointer is a finger. Detected by pointer type, not screen width,
+   so no breakpoint is added. */
+.ab {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  min-width: 2rem; height: 2rem; padding: 0 0.25rem; border-radius: 0.5rem; border: 0;
+  background: transparent; color: #159b83; cursor: pointer; text-decoration: none;
+  transition: background 0.12s, color 0.12s;
+}
+.ab:hover { background: color-mix(in srgb, #159b83 12%, transparent); text-decoration: none; }
+.ab:focus-visible { outline: 2px solid #159b83; outline-offset: 1px; }
+.ab[aria-expanded="true"] { background: color-mix(in srgb, #159b83 16%, transparent); }
+.ab-danger { color: var(--color-danger, #c0392b); }
+.ab-danger:hover { background: color-mix(in srgb, var(--color-danger, #c0392b) 12%, transparent); }
+.ab:disabled, .ab[aria-disabled="true"] { opacity: 0.4; cursor: not-allowed; background: transparent; }
+@media (pointer: coarse) { .ab { min-width: 2.75rem; height: 2.75rem; } }
+/* Labelled action buttons (ActionButton labelled): icon + name, for workflow and page actions. */
+.abl { gap: 0.4rem; }
+.abl:disabled, .abl[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+.abl-danger { border: 1px solid color-mix(in srgb, var(--color-danger, #c0392b) 45%, transparent); color: var(--color-danger, #c0392b); background: var(--color-card, #fff); }
+.abl-danger:hover { background: var(--color-danger-soft, #f6e7e2); }
+@media (pointer: coarse) { .abl { min-height: 2.75rem; } }
+/* Workflow steps (Shortlist, Approve, Resolve…) stay named buttons; on touch screens they get
+   the same 44px tap height as every other action. Used in drawer footers and step groups. */
+@media (pointer: coarse) { .wf-actions .btn-sm { min-height: 2.75rem; } }
+
+/* Tick-box column (bulk selection): narrow and centred. The column after it is the name, which
+   is left-aligned like the first column of tables without tick boxes. */
+.dt-scroll table :is(th, td).dt-sel { width: 3rem; text-align: center; }
+.dt-scroll table .dt-sel + th,
+.dt-scroll table .dt-sel + td { text-align: left; }
+.dt-sel input { width: 1.1rem; height: 1.1rem; }
+@media (pointer: coarse) { .dt-sel input { width: 1.35rem; height: 1.35rem; } }

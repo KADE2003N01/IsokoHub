@@ -3,6 +3,8 @@
 // Edits stay a draft in this browser tab until "Publish", which sends one page at a time (with a
 // reason, the "website.content" unlock, audited). The preview uses the same component as the
 // public pages (PageBlocks), so it shows exactly what visitors will see.
+import ActionButton from "../../../components/platform/ActionButton.vue";
+import RowActions from "../../../components/platform/RowActions.vue";
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from "vue";
 import { useRoute } from "vue-router";
 import platformApi from "../../../lib/platformApi.js";
@@ -558,7 +560,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", beforeUnload));
                 <span class="block truncate line-through opacity-60">{{ b.title || TYPES[b.type].label }}</span>
                 <span class="block text-xs text-danger">Removed: leaves the website when you publish</span>
               </span>
-              <button type="button" class="act" @click="restore(k, b)">Restore</button>
+              <ActionButton labelled :action="{ kind: 'restoreItem', label: 'Restore block', run: () => restore(k, b) }" />
             </div>
             <div v-if="adding === k" class="grid grid-cols-2 gap-1.5 border-t border-dashed border-line p-2">
               <button v-for="(t, key) in TYPES" :key="key" type="button" class="rounded-lg border border-line bg-card p-2 text-left text-sm hover:border-[#159B83]" @click="addBlock(k, key)">
@@ -572,7 +574,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", beforeUnload));
 
         <!-- Selected block -->
         <div v-if="current" data-block-editor class="scroll-mt-24 rounded-xl border-2 bg-card p-4" :class="problems(current.b).length ? 'border-danger' : 'border-[#159B83]'">
-          <div class="flex items-center justify-between"><h3 class="text-base font-semibold">{{ TYPES[current.b.type].label }}</h3><button type="button" class="act act-muted" @click="sel = ''">Close</button></div>
+          <div class="flex items-center justify-between"><h3 class="text-base font-semibold">{{ TYPES[current.b.type].label }}</h3><ActionButton :action="{ kind: 'close', label: 'Close the block editor', run: () => (sel = '') }" /></div>
           <p class="text-xs text-muted">In: {{ page.spots[current.spot] }}</p>
           <ul v-if="problems(current.b).length" class="mt-2 rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">
             <li v-for="p in problems(current.b)" :key="p">{{ p }}</li>
@@ -585,7 +587,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", beforeUnload));
               <input v-if="current.b.type === 'row'" v-model="(current.b.caps || (current.b.caps = []))[i]" class="field h-8 flex-1 text-sm" maxlength="40" placeholder="Caption (optional)" />
               <span v-else class="flex-1 truncate text-sm" :class="{ 'text-danger': !mediaById.get(id) }">{{ mediaById.get(id)?.name || "Missing file (deleted)" }}</span>
               <button type="button" class="act" :class="{ 'font-bold underline': replaceAt === i }" @click="replaceAt = replaceAt === i ? -1 : i">{{ replaceAt === i ? "Pick below…" : "Replace" }}</button>
-              <button type="button" class="act act-danger" @click="unpick(i)">Remove</button>
+              <ActionButton :action="{ kind: 'removeItem', label: 'Remove from this block', run: () => unpick(i) }" />
             </div>
           </template>
 
@@ -634,7 +636,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", beforeUnload));
           <p v-if="(current.b.from || current.b.until) && !inWindow(current.b, today())" class="mt-1 text-xs text-[#b7791f]">Not showing today: outside its dates.</p>
           <label class="mt-3 flex items-center gap-2 text-sm"><input v-model="current.b.show" type="checkbox" /> Visible to visitors</label>
           <div class="mt-4 flex flex-wrap gap-x-4 gap-y-2">
-            <button type="button" class="act act-danger" @click="removeBlock">Remove block</button>
+            <ActionButton labelled :action="{ kind: 'removeItem', label: 'Remove block', run: removeBlock }" />
             <button v-if="status(current.b).key === 'edited'" type="button" class="act" @click="revertBlock">Undo changes to this block</button>
           </div>
           <div v-if="status(current.b).key !== 'new'" class="mt-3 rounded-lg border border-line bg-paper-2/60 p-3 text-sm">
@@ -679,10 +681,10 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", beforeUnload));
                   In: <button type="button" class="act" @click="focusBlock(u.b.id)">{{ u.page.label }} › {{ u.b.title || TYPES[u.b.type].label }}</button>
                 </span>
               </span>
-              <span class="flex shrink-0 flex-col items-end gap-1">
-                <button v-if="draftUses(m.id).length" type="button" class="act" @click="stripFromDraft(m)">Take out of blocks</button>
-                <button type="button" class="act act-danger" :class="{ 'opacity-40': m.used || inDraft(m.id) }" @click="deleteMedia(m)">Delete</button>
-              </span>
+              <RowActions class="shrink-0" align="end" :label="m.name" :actions="[
+                { kind: 'delete', label: m.used || inDraft(m.id) ? 'Delete file (in use)' : 'Delete file', primary: true, run: () => deleteMedia(m) },
+                { kind: 'takeOut', label: 'Take out of blocks', show: draftUses(m.id).length > 0, run: () => stripFromDraft(m) },
+              ]" />
             </div>
           </div>
         </div>
