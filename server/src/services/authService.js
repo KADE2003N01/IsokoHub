@@ -97,9 +97,18 @@ export async function login(input, req = null) {
   if (user.suspended_at) throw SUSPENDED();
 
   if (!user.email_verified_at) {
-    // The password was right, so it's safe to say why and send a fresh code.
-    await sendNewVerificationCode(user).catch(() => null); // a 429 here just means a code was sent recently
-    throw NOT_VERIFIED();
+    // The password was right, so it's safe to say why. A code that is still valid is
+    // kept: logging in again must not silently replace it (the person asks for a new
+    // one with "Send a new code"). Only when no usable code is left is a new one sent.
+    let codeSent = false;
+    if (!(await tokens.hasUsableCode(user.id, "VERIFY_EMAIL"))) {
+      codeSent = Boolean(await sendNewVerificationCode(user).catch(() => null)); // a 429 just means one was sent recently
+    }
+    const err = codeSent
+      ? NOT_VERIFIED()
+      : new AppError("Please confirm your email first. Use the code we already emailed you, or ask for a new one.", 403, "EMAIL_NOT_VERIFIED");
+    err.extra = { codeSent };
+    throw err;
   }
   return session(user);
 }

@@ -103,7 +103,8 @@ async function emailPasswordFlows(api) {
   mark = api.output.length;
   r = await call(api, "POST", "/auth/login", { body: { email, password: "firstPass123" } });
   check(r.status === 403 && r.data?.code === "EMAIL_NOT_VERIFIED" && !r.data.token, "unconfirmed account cannot sign in", r.data);
-  check(!(await emailTo(api, email, mark, "verification code")), "no second code within the 60 s cooldown");
+  check(r.data?.codeSent === false, "a still-valid code is kept (no automatic new code)", r.data);
+  check(!(await emailTo(api, email, mark, "verification code")), "signing in does not replace a still-valid code");
   r = await call(api, "POST", "/auth/login", { body: { email, password: "wrongPass123" } });
   check(r.status === 401 && r.data?.code === "INVALID_PASSWORD" && !r.data.token, "wrong password is refused before the unconfirmed check", r.data);
 

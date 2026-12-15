@@ -73,6 +73,16 @@ export async function createCode(userId, purpose) {
   return code;
 }
 
+/** True when the user still has an unused, unexpired, unlocked code of this purpose. */
+export async function hasUsableCode(userId, purpose) {
+  const token = await prisma.authToken.findFirst({
+    where: { user_id: userId, purpose, used_at: null },
+    orderBy: { created_at: "desc" },
+    select: { expires_at: true, attempts: true },
+  });
+  return Boolean(token && token.expires_at > new Date() && token.attempts < MAX_CODE_ATTEMPTS);
+}
+
 /**
  * Checks a code against the user's newest unused code of that purpose and spends it
  * on success. Never throws for a bad code; returns what happened so each flow can

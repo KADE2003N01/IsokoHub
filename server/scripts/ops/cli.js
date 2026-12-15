@@ -20,8 +20,9 @@
 // recovery codes are never shown that way; the few that must be shown (a 2FA-reset PIN, new
 // recovery codes) are printed once to the terminal only, by the command that issues them.
 import { authorize, maskEmail, terminalActor } from "../../src/platform/actors.js";
-import { PRIVATE_KEYS, maskValue, revealScope } from "../../src/platform/privacy.js";
+import { PRIVATE_KEYS, maskEmbeddedEmails, maskValue, revealScope } from "../../src/platform/privacy.js";
 import { syncRefusal } from "../../src/sync/dbRefusals.js";
+import { bullets, counts, dateTime, detail, fmt, grid, humanize, join, layoutOf, listBody, record, section, table } from "./render.js";
 
 export const READ = "read";
 export const REMOVE = "remove";
@@ -67,8 +68,11 @@ export class CliError extends Error {}
 const ALWAYS_REDACT = /password|jwt|token|ticket|secret|totp|manual.?key|recovery.?codes?|code_hash|public.?key|credential.?id|challenge/i;
 // A yes/no flag or a count is never a secret, even when its name mentions one
 // ("recoveryCodesLeft: 3", "hasPassword: true").
-const harmless = (k, v) => typeof v === "boolean" || v === null || (typeof v === "number" && /(left|count|keys)$/i.test(k));
+// A timestamp is never a secret either ("recoveryCodesAcknowledgedAt").
+const harmless = (k, v) => typeof v === "boolean" || v === null || (typeof v === "number" && /(left|count|keys)$/i.test(k)) || (v instanceof Date && /At$/.test(k)) || (typeof v === "string" && /At$/.test(k) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v));
 export function masked(value, show, redactEnrollmentPin = false) {
+  // Email addresses inside any other text (actor labels, "by" labels, notes) are masked too.
+  if (typeof value === "string") return show ? value : maskEmbeddedEmails(value);
   if (Array.isArray(value)) return value.map((v) => masked(v, show, redactEnrollmentPin));
   if (value && typeof value === "object" && !(value instanceof Date)) {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => {
@@ -81,64 +85,9 @@ export function masked(value, show, redactEnrollmentPin = false) {
   return value;
 }
 
-/**
- * A bordered table: every row and column has visible lines.
- *   ┌────┬──────────┐
- *   │ ID │ Name     │
- *   ├────┼──────────┤
- *   │  7 │ Jane Doe │
- *   └────┴──────────┘
- * Cells longer than 40 characters end in "…". Number-only columns are right-aligned.
- */
-const MAX_CELL = 40;
-export function table(rows, cols) {
-  if (!rows.length) return "  (none)";
-  const clean = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
-  const cells = rows.map((r) => cols.map(([, f]) => clean(f(r))));
-  const widths = cols.map(([h], i) => Math.min(MAX_CELL, Math.max(h.length, ...cells.map((c) => c[i].length))));
-  const numeric = cols.map((_, i) => cells.every((c) => c[i] === "" || /^-?\d+(\.\d+)?$/.test(c[i])));
-  const fit = (v, i) => {
-    const text = v.length > widths[i] ? `${v.slice(0, widths[i] - 1)}…` : v;
-    return numeric[i] ? text.padStart(widths[i]) : text.padEnd(widths[i]);
-  };
-  const row = (vals) => `  │ ${vals.map(fit).join(" │ ")} │`;
-  const rule = (left, mid, right) => `  ${left}${widths.map((w) => "─".repeat(w + 2)).join(mid)}${right}`;
-  const header = `  │ ${cols.map(([h], i) => h.padEnd(widths[i])).join(" │ ")} │`;
-  const body = cells.map(row);
-  // A line between rows keeps long tables easy to follow across the screen.
-  const between = rule("├", "┼", "┤");
-  return [rule("┌", "┬", "┐"), header, rule("╞", "╪", "╡").replace(/─/g, "═"), body.join(`\n${between}\n`), rule("└", "┴", "┘")].join("\n");
-}
-
-/**
- * The same records as boxed cards, one per record, every field on its own line and nothing cut
- * off. Used when a table would be wider than the terminal (or with --layout cards).
- */
-export function cards(rows, cols, title = (r, i) => `Record ${i + 1}`) {
-  if (!rows.length) return "  (none)";
-  const label = Math.max(...cols.map(([h]) => h.length));
-  return rows
-    .map((r, i) => {
-      const head = `  ┌─ ${title(r, i)} `;
-      const lines = cols.map(([h, f]) => `  │ ${h.padEnd(label)}  ${String(f(r) ?? "").replace(/\s+/g, " ").trim()}`);
-      return [head + "─".repeat(Math.max(4, 60 - head.length)), ...lines, `  └${"─".repeat(58)}`].join("\n");
-    })
-    .join("\n");
-}
-
-/**
- * Table or cards: --layout table|cards, or by default a table when it fits the terminal and
- * cards when it doesn't (a wrapped table is unreadable). Output to a file or pipe: a table.
- */
-export function grid(rows, cols, ctx = {}, { title } = {}) {
-  const wanted = String(ctx.opts?.layout || "auto").toLowerCase();
-  if (!["auto", "table", "cards"].includes(wanted)) throw new CliError('--layout must be "table", "cards" or "auto".');
-  const t = table(rows, cols);
-  const width = t.split("\n")[0].length;
-  if (wanted === "table" || (wanted === "auto" && (!ctx.width || width <= ctx.width))) return t;
-  const why = wanted === "auto" ? `\n  (Shown as cards: the table is ${width} characters wide, this terminal ${ctx.width}. Use --layout table to force a table, e.g. in a maximised window.)` : "";
-  return `${cards(rows, cols, title)}${why}`;
-}
+// Tables, cards, records and the generic renderer live in render.js: one rendering layer for
+// every command. Re-exported here for existing callers.
+export { table, cards, grid } from "./render.js";
 
 // Cell helpers. "—" = empty / doesn't apply; "Not recorded" = IsokoHub doesn't store it.
 const NONE = "—";
@@ -150,7 +99,7 @@ const since = (d, reason) => (d ? `${when(d)}${reason ? ` (${reason})` : ""}` : 
 const LEGEND = "  — = empty or not applicable · Not recorded = IsokoHub doesn't store this · times in UTC";
 
 const pageTable = (data, cols) => `${table(data.items, cols)}\n  Page ${data.page}/${data.pages}, ${data.total} total`;
-const when = (d) => (d ? new Date(d).toISOString().slice(0, 16).replace("T", " ") : "");
+const when = (d) => { if (!d) return ""; const t = new Date(d); return Number.isNaN(t.getTime()) ? String(d) : t.toISOString().slice(0, 16).replace("T", " "); };
 const authorizeTerminalOwnerRead = (actor) => authorize(actor, { ownerOnly: true, kind: "read" });
 function parseSettingValue(value) {
   if (value === undefined || value === true) throw new CliError("Give --value <value>.");
@@ -302,7 +251,7 @@ def("admin:suspend", { area: "Platform administrators", kind: REMOVE, ownerAutho
 def("admin:reinstate", { area: "Platform administrators", kind: GRANT, reason: true, needKeys: true, summary: "Reinstate a SUSPENDED administrator [Owner code] (revoked ones never) (--id)", preview: (c) => describeAdmin(c), run: (c) => c.svc.admins.restore(c.actor, idArg(c.opts), c.reason) });
 def("admin:revoke", { area: "Platform administrators", kind: REMOVE, ownerAuthorization: true, reason: true, summary: "PERMANENTLY revoke an appointment (--id)", preview: (c) => describeAdmin(c), run: (c) => c.svc.admins.revoke(c.actor, idArg(c.opts), c.reason) });
 def("admin:sessions:revoke", { area: "Platform administrators", kind: REMOVE, ownerAuthorization: true, reason: true, summary: "End every Admin Portal session of an administrator (--id)", preview: (c) => describeAdmin(c), run: (c) => c.svc.admins.endSessions(c.actor, idArg(c.opts), c.reason) });
-def("admin:reset-2fa", { area: "Platform administrators", kind: GRANT, reason: true, needKeys: true, summary: "Reset an administrator's 2FA; prints a one-time PIN once [Owner code] (--id)", preview: (c) => describeAdmin(c), run: (c) => c.svc.admins.resetTwoFactor(c.actor, idArg(c.opts), c.reason), show: (d) => `\n  One-time enrolment PIN (valid ${d.pinValidMinutes} minutes, shown once, give it over a trusted channel):\n\n      ${d.enrollmentPin}\n` });
+def("admin:reset-2fa", { area: "Platform administrators", kind: GRANT, reason: true, needKeys: true, secretDisplay: true, summary: "Reset an administrator's 2FA; prints a one-time PIN once [Owner code] (--id)", preview: (c) => describeAdmin(c), run: (c) => c.svc.admins.resetTwoFactor(c.actor, idArg(c.opts), c.reason), show: (d) => `\n  One-time enrolment PIN (valid ${d.pinValidMinutes} minutes, shown once, give it over a trusted channel):\n\n      ${d.enrollmentPin}\n` });
 def("admin:password-reset", { area: "Platform administrators", kind: GRANT, reason: true, needKeys: true, summary: "Email an administrator a password-reset code; 2FA still required [Owner code] (--id)", preview: (c) => describeAdmin(c), run: (c) => c.svc.admins.passwordReset(c.actor, idArg(c.opts), c.reason) });
 def("admin:invitation:resend", { area: "Platform administrators", kind: GRANT, reason: true, needKeys: true, summary: "New onboarding link (old one stops working) [Owner code] (--id)", preview: (c) => describeAdmin(c), run: (c) => c.svc.admins.resendInvitation(c.actor, idArg(c.opts), c.reason) });
 def("admin:responsibility:add", { area: "Platform administrators", kind: GRANT, reason: true, needKeys: true, summary: "Add a responsibility [Owner code] (--id, --key)", preview: (c) => describeAdmin(c), run: (c) => c.svc.admins.addResponsibility(c.actor, idArg(c.opts), c.opts.key, c.reason) });
@@ -520,29 +469,23 @@ const syncPage = (q) => ({ page: q.page, pageSize: q["page-size"], status: q.sta
 const pkgCols = [["Manifest", (r) => r.manifestId], ["Type", (r) => r.type], ["Status", (r) => r.status], ["Entries", (r) => r.entityCount], ["Submitted by", (r) => dash(r.submittedBy)], ["Assembled", (r) => at(r.assembledAt)], ["Signed by", (r) => r.signedBy?.slice(0, 16)]];
 const nextLine = (d) => (d?.next ? `\n  Next: ${d.next}` : "");
 const keyForPeer = (k) => ({ purpose: k.purpose, environment: k.environment, fingerprint: k.fingerprint, keyToInstallOnPeer: k.publicKey, status: k.status });
-def("sync:status", { area: SYNC, kind: READ, summary: "Synchronization overview: role, outbox, packages, checkpoints, keys and what needs attention", run: (c) => c.svc.sync.status.overview(c.reader), show: (d) => [
-  `  Role: ${d.syncRole ?? "none (synchronization disabled here)"}`,
-  `  Outbox: ${JSON.stringify(d.outbox)}   Packages: ${JSON.stringify(d.packages)}`,
-  "  Checkpoints:", table(d.checkpoints, [["Entity", (r) => r.entity], ["Direction", (r) => r.direction], ["Synced up to", (r) => at(r.lastSyncedAt)], ["Package", (r) => dash(r.manifestId)]]),
-  "  Active keys:", table(d.activeKeys, [["Whose", (r) => r.ownership], ["Environment", (r) => r.environment], ["Purpose", (r) => r.purpose], ["Fingerprint", (r) => r.fingerprint]]),
-  d.needsAttention.length ? `  Needs attention:\n${d.needsAttention.map((n) => `   • ${n}`).join("\n")}` : "  Nothing needs attention.",
-].join("\n") });
+def("sync:status", { area: SYNC, kind: READ, summary: "Synchronization overview: role, outbox, packages, checkpoints, keys and what needs attention", run: (c) => c.svc.sync.status.overview(c.reader) });
 def("sync:key:list", { area: SYNC, kind: READ, summary: "This environment's own keys and the installed peer keys (fingerprints, status)", run: async (c) => { const d = await c.svc.sync.keys.list(c.reader); return { syncRole: d.syncRole, keys: d.keys.map((k) => ({ id: k.id, ownership: k.ownership, ...keyForPeer(k), createdAt: k.createdAt })) }; }, show: (d) => table(d.keys, [["ID", (r) => r.id], ["Whose", (r) => r.ownership], ["Environment", (r) => r.environment], ["Purpose", (r) => r.purpose], ["Status", (r) => r.status], ["Fingerprint", (r) => r.fingerprint], ["Created", (r) => at(r.createdAt)]]) });
 def("sync:key:generate", { area: SYNC, kind: GRANT, reason: true, summary: "Create this environment's key (--purpose SIGNING | SEALING; SEALING offline only). Rotates the previous one", preview: (c) => `Create a new ${strArg(c.opts, "purpose", "the purpose (SIGNING or SEALING)").toUpperCase()} key for this environment. An existing active key of that purpose is retired; the other side must install the new public key.`, run: async (c) => { const r = await c.svc.sync.keys.generate(c.actor, { purpose: strArg(c.opts, "purpose", "the purpose").toUpperCase(), reason: c.reason }); return { key: keyForPeer(r.key), retiredFingerprint: r.retired?.fingerprint ?? null, next: r.next }; }, show: (d) => `  Fingerprint: ${d.key.fingerprint}\n  Key to install on the other side: ${d.key.keyToInstallOnPeer}${nextLine(d)}\n  Read the fingerprint aloud to the other Owner; they type it when installing.` });
 def("sync:key:install", { area: SYNC, kind: GRANT, reason: true, summary: "Install the other environment's public key after comparing its fingerprint (--environment, --purpose, --key, --fingerprint)", preview: (c) => `Trust the ${strArg(c.opts, "environment", "the environment (PRODUCTION or OFFLINE)").toUpperCase()} ${strArg(c.opts, "purpose", "the purpose").toUpperCase()} key with fingerprint ${strArg(c.opts, "fingerprint", "the fingerprint the other Owner read to you")}. Packages signed by it will be accepted here.`, run: async (c) => { const r = await c.svc.sync.keys.installPeer(c.actor, { environment: strArg(c.opts, "environment", "the environment").toUpperCase(), purpose: strArg(c.opts, "purpose", "the purpose").toUpperCase(), publicKey: strArg(c.opts, "key", "the key the other side printed"), fingerprint: strArg(c.opts, "fingerprint", "the fingerprint"), reason: c.reason }); return { installed: keyForPeer(r.key), retiredFingerprint: r.retired?.fingerprint ?? null }; } });
 def("sync:key:revoke", { area: SYNC, kind: GRANT, reason: true, summary: "Revoke a key at once (loss or compromise): packages it signed are refused from now on (--id)", preview: (c) => `Revoke synchronization key #${idArg(c.opts)}. This cannot be undone.`, run: async (c) => { const r = await c.svc.sync.keys.revoke(c.actor, { id: idArg(c.opts), reason: c.reason }); return { revoked: keyForPeer(r.key), next: r.next }; } });
 def("sync:full:prepare", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE, once before the first full import: keep rows created here as local-only drafts (D-6)", preview: async (c) => (await c.svc.sync.importer.preparePreview(c.reader)).effect, run: (c) => c.svc.sync.importer.prepare(c.actor, { reason: c.reason }) });
 def("sync:request", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE: write a signed incremental request (your checkpoints) to carry to Production", preview: () => "Write a signed incremental-synchronization request into the sync folder.", run: (c) => c.svc.sync.extract.createIncrementalRequest(c.actor, { reason: c.reason }), show: (d) => `  Request: ${d.requestId}\n  Folder: ${d.path}${nextLine(d)}` });
-def("sync:extract", { area: SYNC, kind: GRANT, reason: true, summary: "PRODUCTION: write a sealed, signed package for the offline workspace (--type FULL, or --type INCREMENTAL --request <folder>)", preview: (c) => `Extract a ${strArg(c.opts, "type", "the type (FULL or INCREMENTAL)").toUpperCase()} package: approved businesses, their menus, categories, collections, orders and reviews, and the customer/vendor accounts they reference (no passwords, 2FA or tokens). Sealed to the installed offline key.`, run: (c) => c.svc.sync.extract.extract(c.actor, { type: strArg(c.opts, "type", "the type").toUpperCase(), requestPath: c.opts.request && c.opts.request !== true ? String(c.opts.request) : null, reason: c.reason }), show: (d) => `  Package: ${d.manifestId} (${d.packageType}, sealed)\n  Folder: ${d.path}\n  Records: ${JSON.stringify(d.counts)}${nextLine(d)}` });
+def("sync:extract", { area: SYNC, kind: GRANT, reason: true, summary: "PRODUCTION: write a sealed, signed package for the offline workspace (--type FULL, or --type INCREMENTAL --request <folder>)", preview: (c) => `Extract a ${strArg(c.opts, "type", "the type (FULL or INCREMENTAL)").toUpperCase()} package: approved businesses, their menus, categories, collections, orders and reviews, and the customer/vendor accounts they reference (no passwords, 2FA or tokens). Sealed to the installed offline key.`, run: (c) => c.svc.sync.extract.extract(c.actor, { type: strArg(c.opts, "type", "the type").toUpperCase(), requestPath: c.opts.request && c.opts.request !== true ? String(c.opts.request) : null, reason: c.reason }), show: (d) => `  Package: ${d.manifestId} (${d.packageType}, sealed)\n  Folder: ${d.path}\n  Records: ${counts(d.counts)}${nextLine(d)}` });
 def("sync:import:preview", { area: SYNC, kind: READ, summary: "OFFLINE: verify a package and show what it holds, without importing (--path <folder>)", run: (c) => c.svc.sync.importer.importPreview(c.reader, { path: strArg(c.opts, "path", "the package folder") }) });
-def("sync:import", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE: verify, decrypt and import a Production package (--path <folder>)", preview: async (c) => { const p = await c.svc.sync.importer.importPreview(c.reader, { path: strArg(c.opts, "path", "the package folder") }); return `Import ${p.packageType} package ${p.manifestId} (signature verified, ${p.alreadyImported ? "ALREADY IMPORTED: nothing will change" : "not yet imported"}). Records: ${JSON.stringify(p.counts)}; deletions: ${p.deletions}.`; }, run: (c) => c.svc.sync.importer.importPackage(c.actor, { path: strArg(c.opts, "path", "the package folder"), reason: c.reason }) });
+def("sync:import", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE: verify, decrypt and import a Production package (--path <folder>)", preview: async (c) => { const p = await c.svc.sync.importer.importPreview(c.reader, { path: strArg(c.opts, "path", "the package folder") }); return `Import ${p.packageType} package ${p.manifestId} (signature verified, ${p.alreadyImported ? "ALREADY IMPORTED: nothing will change" : "not yet imported"}). Records: ${counts(p.counts)}; deletions: ${p.deletions}.`; }, run: (c) => c.svc.sync.importer.importPackage(c.actor, { path: strArg(c.opts, "path", "the package folder"), reason: c.reason }) });
 def("sync:errors", { area: SYNC, kind: READ, summary: "OFFLINE: unresolved import issues (deferred, failed, protected removals) (--all, --page)", run: (c) => c.svc.sync.status.importErrors(c.reader, syncPage(c.opts)), show: (d, c) => `${grid(d.items, [["ID", (r) => r.id], ["Kind", (r) => r.kind], ["Entity", (r) => r.entityType], ["Ref", (r) => dash(r.syncRef)], ["Problem", (r) => r.message], ["Attempts", (r) => r.attempts], ["Resolved", (r) => at(r.resolvedAt)]], c)}\n  Page ${d.page}/${d.pages}, ${d.total} total` });
 def("sync:error:resolve", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE: mark an import issue resolved after fixing its cause (--id, --resolution)", preview: (c) => `Mark import issue #${idArg(c.opts)} resolved.`, run: (c) => c.svc.sync.importer.resolveError(c.actor, { id: idArg(c.opts), resolution: c.opts.resolution === true ? undefined : c.opts.resolution, reason: c.reason }) });
 def("sync:outbox", { area: SYNC, kind: READ, summary: "OFFLINE: local changes waiting for or sent to Production (--status PENDING|PACKAGED|SUBMITTED|ACCEPTED|REJECTED|FAILED)", run: (c) => c.svc.sync.status.outbox(c.reader, syncPage(c.opts)), show: (d, c) => `${grid(d.items, [["ID", (r) => r.id], ["Entity", (r) => r.entityType], ["Change", (r) => r.operation], ["Status", (r) => r.status], ["By", (r) => r.actor], ["Captured", (r) => at(r.capturedAt)], ["Package", (r) => dash(r.manifestId)], ["Outcome", (r) => dash(r.outcome)]], c)}\n  Page ${d.page}/${d.pages}, ${d.total} total` });
 def("sync:packages", { area: SYNC, kind: READ, summary: "Packages on this side and their lifecycle status (--page)", run: (c) => c.svc.sync.status.packages(c.reader, syncPage(c.opts)), show: (d, c) => `${grid(d.items, pkgCols, c)}\n  Page ${d.page}/${d.pages}, ${d.total} total` });
 def("sync:package:show", { area: SYNC, kind: READ, summary: "One package: lifecycle, entries and receipt (--manifest <id>)", run: (c) => c.svc.sync.status.packageDetail(c.reader, strArg(c.opts, "manifest", "the manifest id")) });
 def("sync:submit:preview", { area: SYNC, kind: READ, summary: "OFFLINE: what the next submission would contain", run: (c) => c.svc.sync.submission.assemblePreview(c.reader) });
-def("sync:submit:assemble", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE: package all pending local changes into a signed submission", preview: async (c) => { const p = await c.svc.sync.submission.assemblePreview(c.reader); return `Package ${p.pendingEntries} pending change(s): ${JSON.stringify(p.byType)}.`; }, run: (c) => c.svc.sync.submission.assemble(c.actor, { reason: c.reason }), show: (d) => `  Package: ${d.package.manifestId} (${d.package.entityCount} entries, ${d.files} image file(s))${nextLine(d)}` });
+def("sync:submit:assemble", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE: package all pending local changes into a signed submission", preview: async (c) => { const p = await c.svc.sync.submission.assemblePreview(c.reader); return `Package ${p.pendingEntries} pending change(s): ${counts(p.byType)}.`; }, run: (c) => c.svc.sync.submission.assemble(c.actor, { reason: c.reason }), show: (d) => `  Package: ${d.package.manifestId} (${d.package.entityCount} entries, ${d.files} image file(s))${nextLine(d)}` });
 def("sync:package:export", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE: copy a submission to the transfer medium and verify the copy (--manifest, --to <folder>)", preview: (c) => `Copy package ${strArg(c.opts, "manifest", "the manifest id")} to ${strArg(c.opts, "to", "the destination folder")} and verify the copy.`, run: (c) => c.svc.sync.submission.exportPackage(c.actor, { manifestId: strArg(c.opts, "manifest", "the manifest id"), to: strArg(c.opts, "to", "the destination folder"), reason: c.reason }) });
 def("sync:package:transfer", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE: record that the submission was handed to Production (--manifest)", preview: (c) => `Record that package ${strArg(c.opts, "manifest", "the manifest id")} was delivered to Production. After this it can no longer be abandoned.`, run: (c) => c.svc.sync.submission.transfer(c.actor, { manifestId: strArg(c.opts, "manifest", "the manifest id"), reason: c.reason }) });
 def("sync:package:abandon", { area: SYNC, kind: GRANT, reason: true, summary: "OFFLINE: abandon an assembled/exported submission; its changes return to pending (--manifest)", preview: (c) => `Abandon package ${strArg(c.opts, "manifest", "the manifest id")}. Its changes go back to the pending outbox.`, run: (c) => c.svc.sync.submission.abandon(c.actor, { manifestId: strArg(c.opts, "manifest", "the manifest id"), reason: c.reason }) });
@@ -583,7 +526,7 @@ def("backup:restore:preview", { area: OPS.backup, kind: READ, summary: "What a r
 def("backup:restore", { area: OPS.backup, kind: GRANT, reason: true, summary: "LOCAL only: replace this database with a verified backup after a safety backup (--id, --confirm-database)", guide: { why: "Return a local workspace or test database to an earlier verified state.", changes: "EVERY table of the target database is replaced by the backup in one transaction. A verified SAFETY backup is taken first; backup history is carried over.", risk: "Changes made after the backup are lost (recoverable from the safety backup). Refused for Production, unknown or remote databases, unverified or incompatible backups, cross-environment restores, and while an IsokoHub server is running on the target.", next: "Start the server again and check offline:status / system:diagnostics." }, preview: async (c) => { const p = await c.svc.ops.backup.restorePreview(c.reader, { id: idArg(c.opts) }); return [`Restore backup #${p.backup.id} (${p.backup.file}${p.source ? `, ${p.source.environment}/${p.source.database}` : ""}, ${at(p.backup.createdAt)})`, `into ${p.target ? `${p.target.environment}/${p.target.database} on ${p.target.host}:${p.target.port}` : NONE}.`, `Migrations: ${p.migrationCompatibility.explain}`, p.impact, p.recovery, p.canRestore ? "Allowed." : `REFUSED: ${p.blockers.join(" ")}`].join("\n"); }, run: (c) => c.svc.ops.backup.restore(c.actor, { id: idArg(c.opts), confirmDatabase: optArg(c.opts, "confirm-database"), reason: c.reason }) });
 
 def("monitor:overview", { area: OPS.monitor, kind: READ, summary: "Rules by stage, open alerts, investigations, pending enforcement and appeals", run: (c) => c.svc.ops.monitoring.overview(c.reader) });
-def("monitor:rules", { area: OPS.monitor, kind: READ, summary: "Monitoring rules, their stage (OBSERVATION → SHADOW → REVIEW → ACTIVE, or RETIRED) and settings", run: (c) => c.svc.ops.monitoring.rules(c.reader), show: (d, c) => `${d.initialized ? "" : "  Rules are created by the first monitor:evaluate.\n"}${grid(d.rules, [["Rule", (r) => r.key], ["Stage", (r) => r.stage], ["Severity", (r) => r.severity], ["Settings", (r) => JSON.stringify(r.params)], ["Signals", (r) => r.signals], ["Alerts", (r) => r.alerts], ["Last run", (r) => at(r.lastEvaluatedAt)]], c)}` });
+def("monitor:rules", { area: OPS.monitor, kind: READ, summary: "Monitoring rules, their stage (OBSERVATION → SHADOW → REVIEW → ACTIVE, or RETIRED) and settings", run: (c) => c.svc.ops.monitoring.rules(c.reader), show: (d, c) => `${d.initialized ? "" : "  Rules are created by the first monitor:evaluate.\n"}${grid(d.rules, [["Rule", (r) => r.key], ["Stage", (r) => r.stage], ["Severity", (r) => r.severity], ["Settings", (r) => fmt(r.params)], ["Signals", (r) => r.signals], ["Alerts", (r) => r.alerts], ["Last run", (r) => at(r.lastEvaluatedAt)]], c)}` });
 def("monitor:evaluate", { area: OPS.monitor, kind: GRANT, reason: true, summary: "Run every non-retired rule now; records signals (alerts only for REVIEW/ACTIVE rules)", guide: { why: "Monitoring runs only when asked: there is no background polling.", changes: "New signals (one per subject per rule window) and, for REVIEW/ACTIVE rules, alerts. Nothing is enforced.", risk: "None: observation only." }, preview: () => "Evaluate all monitoring rules once.", run: (c) => c.svc.ops.monitoring.evaluate(c.actor, { reason: c.reason }), show: (d) => table(d.rules, [["Rule", (r) => r.rule], ["Stage", (r) => r.stage], ["Findings", (r) => r.findings], ["New signals", (r) => r.newSignals], ["New alerts", (r) => r.newAlerts]]) });
 def("monitor:rule:stage", { area: OPS.monitor, kind: GRANT, reason: true, summary: "Move a rule one stage forward, demote it, or RETIRE it (--rule, --stage)", guide: { risk: "Promotion is never automatic. ACTIVE rules can lead to enforcement, but only through an investigation and the Owner's approval. Reversible: demote or retire." }, preview: (c) => `Move rule ${strArg(c.opts, "rule", "the rule key")} to ${strArg(c.opts, "stage", "the stage").toUpperCase()}.`, run: (c) => c.svc.ops.monitoring.setStage(c.actor, { key: strArg(c.opts, "rule", "the rule key"), stage: strArg(c.opts, "stage", "the stage"), reason: c.reason }) });
 def("monitor:rule:params", { area: OPS.monitor, kind: GRANT, reason: true, summary: "Calibrate a rule's thresholds (--rule, --set count=3,days=30)", preview: (c) => `Change the settings of ${strArg(c.opts, "rule", "the rule key")} to ${strArg(c.opts, "set", "the settings, e.g. count=3")}.`, run: (c) => c.svc.ops.monitoring.setParams(c.actor, { key: strArg(c.opts, "rule", "the rule key"), params: Object.fromEntries(strArg(c.opts, "set", "the settings").split(",").map((kv) => kv.split("=").map((x) => x.trim()))), reason: c.reason }) });
@@ -593,7 +536,7 @@ def("monitor:alert:handle", { area: OPS.monitor, kind: GRANT, reason: true, summ
 
 const invArg = (o) => strArg(o, "ref", "the investigation reference (INV-YYYY-NNNN) or id");
 def("investigation:list", { area: OPS.inv, kind: READ, summary: "Investigations (--status OPEN|IN_REVIEW|FINDINGS_RECORDED|CLOSED, --q, --page)", run: (c) => c.svc.ops.monitoring.listInvestigations(c.reader, opsPage(c.opts)), show: (d, c) => `${grid(d.items, [["Reference", (r) => r.reference], ["Title", (r) => r.title], ["Subject", (r) => r.subject], ["Status", (r) => r.status], ["Outcome", (r) => dash(r.outcome)], ["Evidence", (r) => r.evidence], ["Assigned", (r) => dash(r.assignedTo)], ["Opened", (r) => at(r.openedAt)]], c)}${pageLine(d)}` });
-def("investigation:show", { area: OPS.inv, kind: READ, summary: "One investigation: alerts, evidence (with integrity check), enforcement, appeals (--ref)", run: (c) => c.svc.ops.monitoring.getInvestigation(c.reader, { investigation: invArg(c.opts) }) });
+def("investigation:show", { area: OPS.inv, kind: READ, summary: "One investigation: alerts, evidence (with integrity check), enforcement, appeals (--ref, [--evidence <id>] for one evidence item in full)", run: (c) => c.svc.ops.monitoring.getInvestigation(c.reader, { investigation: invArg(c.opts) }) });
 def("investigation:open", { area: OPS.inv, kind: GRANT, reason: true, summary: "Open an investigation (--title, --subject-type, --subject-id, --alerts 1,2, --assign)", guide: { changes: "A new investigation (INV-YYYY-NNNN); the listed alerts are escalated; the signals and a snapshot of the subject are preserved as evidence." }, preview: (c) => `Open investigation "${strArg(c.opts, "title", "a title")}" about ${strArg(c.opts, "subject-type", "the subject type (User, Vendor, Review, …)")} ${optArg(c.opts, "subject-id") ?? ""}${c.opts.alerts ? ` with alerts ${c.opts.alerts}` : ""}.`, run: (c) => c.svc.ops.monitoring.openInvestigation(c.actor, { title: strArg(c.opts, "title", "a title"), subjectType: strArg(c.opts, "subject-type", "the subject type"), subjectId: optArg(c.opts, "subject-id"), alertIds: list(c.opts.alerts), assignedTo: optArg(c.opts, "assign"), reason: c.reason }) });
 def("investigation:note", { area: OPS.inv, kind: GRANT, reason: true, summary: "Add a note to the evidence; append-only (--ref, --note)", preview: (c) => `Add a note to ${invArg(c.opts)}. Evidence can never be edited or deleted.`, run: (c) => c.svc.ops.monitoring.addNote(c.actor, { investigation: invArg(c.opts), note: strArg(c.opts, "note", "the note"), reason: c.reason }) });
 def("investigation:evidence:audit", { area: OPS.inv, kind: GRANT, reason: true, summary: "Preserve the subject's audit trail (up to 500 entries) as evidence (--ref)", preview: (c) => `Copy the audit trail of ${invArg(c.opts)}'s subject into its evidence.`, run: (c) => c.svc.ops.monitoring.collectAuditEvidence(c.actor, { investigation: invArg(c.opts), reason: c.reason }) });
@@ -613,6 +556,300 @@ def("offline:sessions", { area: OPS.offline, kind: READ, summary: "Offline worki
 def("offline:session:start", { area: OPS.offline, kind: GRANT, reason: true, summary: "OFFLINE: open a working session; records the sync state now (--notes)", preview: () => "Open an offline working session.", run: (c) => c.svc.ops.offline.startSession(c.actor, { notes: optArg(c.opts, "notes"), reason: c.reason }) });
 def("offline:session:end", { area: OPS.offline, kind: GRANT, reason: true, summary: "OFFLINE: close the working session; records the sync state now (--notes)", preview: () => "Close the open offline working session.", run: (c) => c.svc.ops.offline.endSession(c.actor, { notes: optArg(c.opts, "notes"), reason: c.reason }) });
 def("system:diagnostics", { area: OPS.diag, kind: READ, summary: "Environment, database, migrations with checksums, process, running servers, sync keys and health checks", run: (c) => c.svc.ops.diagnostics.report(c.reader), show: (d) => `  ${d.environment} · ${d.database.type} ${d.database.name} on ${d.database.host}:${d.database.port} · PostgreSQL ${d.database.serverVersion} · ${d.database.latencyMs} ms · read-only connection: ${yes(d.database.readOnlyConnection)}\n  Node ${d.process.node} · memory ${d.process.rssMB} MB · migrations ${d.migrations.applied}/${d.migrations.code}\n${table(d.checks, [["Check", (r) => r.check], ["Result", (r) => (r.ok ? "OK" : "PROBLEM")], ["Detail", (r) => r.detail]])}\n  Running servers: ${d.runningServers.filter((s) => s.alive).map((s) => `${s.environment}/${s.database} pid ${s.pid} port ${s.port}`).join("; ") || "none"}` });
+
+// ── Layouts for important records and operational screens ──
+// Each sets `show` on the registry entry above (the registry stays the source of truth). They
+// receive data that is already masked and redacted. Values that aren't in the data are shown as
+// "Not available" or "—", never as a success.
+const ITEM_STATUS = { headers: ["Item", "Status"] };
+const unavailable = "Not available";
+const state = (b, on, off) => (b === null || b === undefined ? unavailable : b ? on : off);
+const masked_ = (c, v) => (v ? `${v}${c.reveal ? "" : " (masked)"}` : NONE);
+const who = (x) => (x === null || x === undefined ? NONE : typeof x === "object" ? x.name ?? x.label ?? fmt(x) : String(x));
+const omit = (o, keys) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => !keys.includes(k)));
+const sizeOfContent = (v) => (v === null || v === undefined ? NONE : Array.isArray(v) ? `${v.length} entr${v.length === 1 ? "y" : "ies"}` : typeof v === "object" ? `${Object.keys(v).length} field(s)` : `${String(v).length} characters`);
+const rwf = (n) => (n === null || n === undefined ? NONE : `${Number(n).toLocaleString("en-US")} RWF`);
+/** Values named "value" or "...Value" become money in the given currency. */
+const moneyFields = (v, currency) => {
+  if (Array.isArray(v)) return v.map((x) => moneyFields(x, currency));
+  if (v && typeof v === "object" && !(v instanceof Date)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === "number" && /(^value$|Value$|^total$)/.test(k) ? `${x.toLocaleString("en-US")} ${currency || "RWF"}` : moneyFields(x, currency)]));
+  return v;
+};
+const pageFooter = (d) => `  Page ${d.page}/${d.pages}, ${d.total} total`;
+
+// Platform owner
+const LOGIN_EVENTS = { "platform.login.success": "Sign-in successful", "platform.login.failed": "Sign-in failed", "platform.logout": "Signed out", "owner.sessions_ended": "Every session ended" };
+const LOGIN_METHODS = { totp: "Authenticator code (TOTP)", recovery_code: "Recovery code", webauthn: "Security key", password: "Password" };
+const sessionsView = (s, c) => join(
+  section("Security sessions", record([
+    ["Session length", s?.lengthHours ? `${s.lengthHours} hours` : unavailable],
+    ["Open sessions", "Not listed: sessions are signed tokens. owner:sessions:revoke ends all of them at once."],
+  ], c, ITEM_STATUS)),
+  section("Recent sign-in activity (latest 10)", grid(s?.recent ?? [], [
+    ["Date (UTC)", (r) => dateTime(r.at)], ["Event", (r) => LOGIN_EVENTS[r.action] ?? r.action],
+    ["Authentication", (r) => (r.method ? LOGIN_METHODS[r.method] ?? r.method : NONE)], [c.reveal ? "IP address" : "IP address (masked)", (r) => dash(r.ip)],
+  ], c, { title: (r) => dateTime(r.at), empty: "  No sign-in activity recorded." })),
+);
+COMMANDS["owner:status"].show = (d, c) => {
+  const o = d.owner || {};
+  const attention = [
+    o.suspended && "The owner account is suspended.",
+    o.twoFactorEnabled === false && "Two-factor authentication is not enabled for the owner.",
+    o.emailVerified === false && "The owner's email address is not verified.",
+    typeof o.recoveryCodesLeft === "number" && o.recoveryCodesLeft <= 3 && `Only ${o.recoveryCodesLeft} recovery code(s) left: owner:recovery-codes:regenerate.`,
+    o.codesLocked && "Code entry is locked after too many wrong codes.",
+  ].filter(Boolean);
+  return join(
+    section("Platform owner", record([
+      ["Name", dash(o.name)], ["Owner ID", o.id ? `#${o.id}` : NONE], ["Email", masked_(c, o.email)],
+      ["Account status", state(o.suspended === undefined ? undefined : !o.suspended, "Active", "SUSPENDED")],
+      ["Email verification", state(o.emailVerified, "Verified", "Not verified")],
+      ["Password", state(o.hasPassword, "Set", "Not set")],
+      ["Two-factor authentication", o.twoFactorEnabled ? `Enabled since ${dateTime(o.twoFactorEnabledAt)}` : state(o.twoFactorEnabled, "Enabled", "NOT enabled")],
+      ["Recovery codes remaining", fmt(o.recoveryCodesLeft)], ["Security keys", fmt(o.securityKeys)],
+      ["2FA enrolment PIN pending", state(o.enrollmentPinPending, "Yes", "No")],
+      ["Code entry locked", state(o.codesLocked, "Locked (too many wrong codes)", "No")],
+      ["Account created", dateTime(o.createdAt)],
+    ], c)),
+    sessionsView(d.sessions, c),
+    section("Needs attention", bullets(attention)),
+  );
+};
+COMMANDS["owner:sessions"].show = (d, c) => sessionsView(d, c);
+const securityView = (d, c) => {
+  const attention = [
+    ...(d.database?.problems ?? []).map((p) => `Database: ${p}`),
+    d.keysConfigured === false && "Platform keys are not configured: owner-approved actions are unavailable.",
+    d.owner && !d.owner.exists && "This database has no platform owner (owner:bootstrap).",
+    d.owner?.exists && d.owner.twoFactorEnabled === false && "The platform owner has not enabled two-factor authentication.",
+    d.activeAdminsWithout2fa > 0 && `${d.activeAdminsWithout2fa} active administrator(s) without two-factor authentication.`,
+    d.accountsLockedNow > 0 && `${d.accountsLockedNow} account(s) locked out right now.`,
+  ].filter(Boolean);
+  const week = omit(d.last7Days, ["windowDays"]);
+  return join(
+    section("Platform security", record([
+      ["Database protections", d.database ? (d.database.ok ? "OK: migrations applied, audit protections on" : `${d.database.problems.length} problem(s)`) : unavailable],
+      ["Platform keys", state(d.keysConfigured, "Configured", "NOT configured")],
+      ["Platform owner", d.owner ? (d.owner.exists ? "Exists" : "MISSING") : unavailable],
+      ["Owner two-factor", d.owner?.exists ? state(d.owner.twoFactorEnabled, "Enabled", "NOT enabled") : NONE],
+      ["Administrators by status", counts(d.admins)],
+      ["Active administrators without 2FA", fmt(d.activeAdminsWithout2fa)],
+      ["Accounts locked now", fmt(d.accountsLockedNow)],
+    ], c, ITEM_STATUS)),
+    section(`Security events, last ${d.last7Days?.windowDays ?? 7} days`, record(Object.entries(week).map(([k, v]) => [humanize(k), fmt(v)]), c, { headers: ["Event", "Count"] })),
+    section("Needs attention", bullets(attention)),
+  );
+};
+COMMANDS["owner:security-status"].show = securityView;
+COMMANDS["platform:security-status"].show = securityView;
+COMMANDS["platform:overview"].show = (d, c) => detail({ ...d, payments: d.payments && moneyFields(d.payments, d.payments.currency) }, c, { title: "Platform overview" });
+
+// Administrators
+const adminView = (a, c) => join(
+  section(`Administrator #${a.id}`, record([
+    ["Name", dash(a.name)], ["Account ID", dash(a.userRef)], ["Email", masked_(c, a.email)], ["Sign-in email", masked_(c, a.signinEmail)],
+    ["Pending sign-in email", masked_(c, a.pendingSigninEmail)], ["Work email", masked_(c, a.workEmail)], ["Signs in with", a.signInWith === "accountId" ? "Account ID" : dash(a.signInWith)],
+    ["Appointment status", dash(a.status)], ["Account", state(a.accountSuspended === undefined ? undefined : !a.accountSuspended, "Active", "SUSPENDED")],
+    ["Email verification", state(a.emailVerified, "Verified", "Not verified")], ["Joined", dateTime(a.joinedAt)], ["Last sign-in", a.lastSignInAt ? dateTime(a.lastSignInAt) : "Never"],
+  ], c)),
+  section("Employment", a.employment ? record([["Type", dash(a.employment.type)], ["Title", dash(a.employment.title)], ["Start date", dateTime(a.employment.startDate)], ["End date", dateTime(a.employment.endDate)], ["Status", dash(a.employment.status)]], c) : "  No employment record."),
+  section("Appointment", record([
+    ["Source", dash(a.appointment?.source)], ["Reason", dash(a.appointment?.reason)], ["Appointed", dateTime(a.appointment?.appointedAt)], ["Appointed by", who(a.appointment?.appointedBy)],
+    ["Application", a.appointment?.applicationId ? `#${a.appointment.applicationId}` : NONE],
+    ["Linked marketplace account", a.appointment?.linkedAccount ? `#${a.appointment.linkedAccount.id} ${a.appointment.linkedAccount.name} (${a.appointment.linkedAccount.role}) ${a.appointment.linkedAccount.email ?? ""}`.trim() : NONE],
+  ], c)),
+  section("Onboarding", record([
+    ["Invitation accepted", state(a.onboarding?.invitationAccepted, "Yes", "No")], ["Two-factor enrolled", state(a.onboarding?.twoFactorEnrolled, "Yes", "No")],
+    ["Recovery codes confirmed", state(a.onboarding?.recoveryCodesAcknowledged, "Yes", "No")], ["Ready for activation", state(a.onboarding?.readyForActivation, "Yes", "No")],
+    ["Activated", dateTime(a.onboarding?.activatedAt)], ["Activated by", who(a.onboarding?.activatedBy)],
+  ], c)),
+  section("Latest invitation", a.invitation ? record(Object.entries(a.invitation).map(([k, v]) => [humanize(k), fmt(v, k)]), c) : "  No invitation."),
+  section("Security", record([
+    ["Two-factor authentication", a.security?.twoFactorEnabled ? `Enabled since ${dateTime(a.security.twoFactorEnabledAt)}` : state(a.security?.twoFactorEnabled, "Enabled", "NOT enabled")],
+    ["2FA required for sensitive actions", state(a.security?.actionTwoFactorRequired, "Yes", "No")],
+    ["Recovery codes remaining", fmt(a.security?.recoveryCodesLeft)], ["Security keys", fmt(a.security?.securityKeys)],
+    ["2FA enrolment PIN pending", state(a.security?.enrollmentPinPending, "Yes", "No")], ["Code entry locked", state(a.security?.codesLocked, "Locked", "No")],
+  ], c)),
+  permissionsView(a, c),
+);
+const permissionsView = (a, c) => join(
+  section("Responsibilities", grid(a.responsibilities ?? [], [["Key", (r) => r.key], ["Name", (r) => r.name], ["Permissions", (r) => (r.permissions ?? []).join(", ") || NONE], ["Assigned", (r) => dateTime(r.assignedAt)]], c, { title: (r) => r.name ?? r.key, empty: "  No responsibilities." })),
+  section("Permissions", record([
+    ["Granted individually", (a.grants ?? []).join(", ") || "None"],
+    [`Effective (${(a.permissions ?? []).length})`, (a.permissions ?? []).join(", ") || "None"],
+  ], c)),
+);
+COMMANDS["admin:show"].show = (d, c) => adminView(d.admin || {}, c);
+COMMANDS["admin:permissions"].show = (d, c) => join(section(`Administrator #${d.admin?.id} · ${d.admin?.name ?? ""}`, record([["Appointment status", dash(d.admin?.status)]], c, ITEM_STATUS)), permissionsView(d.admin || {}, c));
+COMMANDS["admin:audit"].show = (d) => auditTable(d);
+
+// Customers and businesses
+const ordersTable = (rows, c) => grid(rows ?? [], [
+  ["Order", (r) => r.code], ["Shop / customer", (r) => r.vendor?.shop_name ?? r.customer?.name ?? NONE], ["Status", (r) => r.status], ["Total", (r) => rwf(r.total_amount)],
+  ["Payment", (r) => [r.payment_method, r.payment_status].filter(Boolean).join(" / ") || NONE], ["Placed (UTC)", (r) => dateTime(r.created_at)],
+], c, { title: (r) => `Order ${r.code}`, empty: "  No orders." });
+const casesTable = (rows, c) => (rows === null || rows === undefined ? "  Not shown: needs the support.view permission." : grid(rows, [
+  ["Ref", (r) => r.reference], ["Subject", (r) => r.subject], ["Category", (r) => r.category], ["Status", (r) => r.status], ["Opened (UTC)", (r) => dateTime(r.created_at)], ["Resolved", (r) => dateTime(r.resolved_at)],
+], c, { title: (r) => r.reference, empty: "  No support cases." }));
+COMMANDS["customer:show"].show = (d, c) => {
+  const u = d.customer || {};
+  return join(
+    detail({ customer: omit(u, ["recentOrders", "supportCaseList", "ordersByStatus", "completedOrderValue", "security"]) }, c, { title: "Customer" }),
+    section("Security", record([["Password set", state(u.security?.hasPassword, "Yes", "No")], ["Two-factor", state(u.security?.twoFactor, "Enabled", "Not enabled")], ["Email change pending", state(u.security?.emailChangePending, "Yes", "No")]], c)),
+    section("Orders", record([["By status", counts(u.ordersByStatus)], ["Completed order value", rwf(u.completedOrderValue)]], c)),
+    section("Recent orders (latest 10)", ordersTable(u.recentOrders, c)),
+    section("Support cases", casesTable(u.supportCaseList, c)),
+  );
+};
+COMMANDS["vendor:show"].show = (d, c) => {
+  const b = d.business || {};
+  const hidden = ["recentOrders", "listings", "recentReviews", "supportCases", "staff", "representatives", "ordersByStatus", "reviews", "hours", "images"];
+  return join(
+    detail({ business: omit(b, hidden) }, c, { title: "Business" }),
+    section("Hours and images", record([["Opens", dash(b.hours?.opens)], ["Closes", dash(b.hours?.closes)], ["Preparation (minutes)", dash(b.hours?.prepMinutes)], ["Logo", dash(b.images?.logo)], ["Cover", dash(b.images?.cover)]], c)),
+    section("Owner and representatives", grid(b.representatives ?? [], [["Account", (r) => `#${r.userId}`], ["Name", (r) => r.name], ["Email", (r) => dash(r.email)], ["Role", (r) => r.role]], c, { title: (r) => r.name })),
+    section("Staff", grid(b.staff ?? [], [["ID", (r) => r.id], ["Name", (r) => dash(r.name)], ["Email", (r) => dash(r.email)], ["Title", (r) => dash(r.title)], ["Status", (r) => r.status], ["Permissions", (r) => (r.permissions ?? []).join(", ") || NONE], ["Accepted", (r) => dateTime(r.acceptedAt)]], c, { title: (r) => r.name ?? `Member #${r.id}`, empty: "  No staff." })),
+    section("Orders", record([["By status", counts(b.ordersByStatus)]], c)),
+    section("Recent orders (latest 10)", ordersTable(b.recentOrders, c)),
+    section("Listings", record(Object.entries(b.listings?.counts ?? {}).map(([k, v]) => [humanize(k), fmt(v)]), c, { headers: ["Listings", "Count"] })),
+    section("Listing items (latest 50)", grid(b.listings?.items ?? [], [["ID", (r) => r.id], ["Name", (r) => r.name], ["Kind", (r) => r.kind], ["Category", (r) => dash(r.category)], ["Price", (r) => rwf(r.price)], ["Available", (r) => yes(r.is_available)], ["Removed by IsokoHub", (r) => (r.removed_at ? `${dateTime(r.removed_at)}${r.removed_reason ? ` (${r.removed_reason})` : ""}` : NONE)]], c, { title: (r) => r.name, empty: "  No listings." })),
+    section("Reviews", record([["Visible", fmt(b.reviews?.visible)], ["Hidden", fmt(b.reviews?.hidden)]], c, { headers: ["Reviews", "Count"] })),
+    section("Recent reviews", b.recentReviews === null || b.recentReviews === undefined ? "  Not shown: needs the reviews.moderate or marketplace.view permission." : grid(b.recentReviews, [["ID", (r) => r.id], ["Customer", (r) => r.user?.name ?? NONE], ["Rating", (r) => r.rating], ["Comment", (r) => dash(r.comment)], ["Reply", (r) => dash(r.vendor_reply)], ["Hidden", (r) => (r.hidden_at ? `Yes${r.hidden_reason ? ` (${r.hidden_reason})` : ""}` : "No")], ["Created", (r) => dateTime(r.created_at)]], c, { title: (r) => `Review #${r.id}`, empty: "  No reviews." })),
+    section("Support cases", casesTable(b.supportCases, c)),
+  );
+};
+
+// Settings
+COMMANDS["settings:show"].show = (d, c) => {
+  const groups = {};
+  for (const s of d.settings ?? []) (groups[s.group || "Other"] ||= []).push(s);
+  const value = (v) => (v === "" ? "(empty)" : fmt(v));
+  const parts = Object.entries(groups).map(([g, rows]) => section(`${g} settings`, grid(rows, [
+    ["Setting", (r) => r.label ?? r.key], ["Key", (r) => r.key], ["Value", (r) => value(r.value)], ["Default", (r) => value(r.default)],
+    ["Editable", (r) => (r.locked ? "No (locked)" : yes(r.editable))], ["Last changed", (r) => dateTime(r.changed_at)], ["Description", (r) => dash(r.description)],
+  ], c, { title: (r) => r.label ?? r.key })));
+  return parts.length ? join(...parts, "\n  Change one with: settings:update --key <key> --value <value>") : "  No settings found.";
+};
+
+// Synchronization
+const keyState = (keys, ownership, purpose, ok) => {
+  const k = (keys ?? []).find((x) => x.ownership === ownership && x.purpose === purpose);
+  return k ? `${ok} (fingerprint ${k.fingerprint})` : ownership === "SELF" ? "Not configured" : "Not installed";
+};
+COMMANDS["sync:status"].show = (d, c) => join(
+  section("Synchronization status", record([
+    ["Environment", c.environment ?? "Not identified"], ["Database", dash(c.host)], ["Database connection", "Read-only (verified)"],
+    ["Sync role", d.syncRole ?? "None: synchronization is disabled here"],
+    ["Outbox", `${d.outbox?.PENDING ?? 0} pending${Object.keys(omit(d.outbox, ["PENDING"])).length ? ` · ${counts(omit(d.outbox, ["PENDING"]))}` : ""}`],
+    ["Packages", counts(d.packages, "0")], ["Open import issues", counts(d.openImportErrors, "None")],
+    ["Checkpoints", d.checkpoints?.length ? `${d.checkpoints.length}` : "None"],
+    ["This side's signing key", keyState(d.activeKeys, "SELF", "SIGNING", "Active")],
+    ["Other side's signing key", keyState(d.activeKeys, "PEER", "SIGNING", "Installed")],
+    ["This side's sealing key (offline)", keyState(d.activeKeys, "SELF", "SEALING", "Active")],
+    ["Offline sealing key (on Production)", keyState(d.activeKeys, "PEER", "SEALING", "Installed")],
+  ], c, ITEM_STATUS)),
+  section("Checkpoints", grid(d.checkpoints ?? [], [["Entity", (r) => r.entity], ["Direction", (r) => r.direction], ["Synced up to", (r) => dateTime(r.lastSyncedAt)], ["Package", (r) => dash(r.manifestId)]], c, { title: (r) => `${r.entity} ${r.direction}`, empty: "  None yet." })),
+  section("Recent runs (latest 5)", grid(d.lastRuns ?? [], [["ID", (r) => r.id], ["Kind", (r) => r.kind], ["Status", (r) => r.status], ["Package", (r) => dash(r.manifestId)], ["Started", (r) => dateTime(r.startedAt)], ["Finished", (r) => dateTime(r.finishedAt)]], c, { title: (r) => `Run #${r.id}`, empty: "  No runs yet." })),
+  section("Needs attention", bullets(d.needsAttention)),
+);
+COMMANDS["sync:package:show"].show = (d, c) => join(
+  detail({ package: d.package }, c, { title: "Package" }),
+  section("Entries", grid(d.entries ?? [], [["ID", (r) => r.id], ["Entity", (r) => r.entityType], ["Change", (r) => r.operation], ["Status", (r) => r.status], ["Outcome", (r) => dash(r.outcome)]], c, { title: (r) => `Entry #${r.id}`, empty: "  No entries." })),
+  d.receipt ? detail({ receipt: d.receipt }, c, { title: "Receipt" }) : section("Receipt", "  No receipt yet."),
+);
+const keyLine = (k) => (k ? `${k.environment} ${k.purpose} key, fingerprint ${k.fingerprint} (${k.status})` : NONE);
+COMMANDS["sync:key:install"].show = (d, c) => section("What changed", record([["Now trusted", keyLine(d.installed)], ["Replaced key", d.retiredFingerprint ? `fingerprint ${d.retiredFingerprint} (retired)` : "None"]], c));
+COMMANDS["sync:key:revoke"].show = (d, c) => join(section("What changed", record([["Revoked", keyLine(d.revoked)]], c)), nextLine(d).trim() && `  ${nextLine(d).trim()}`);
+COMMANDS["sync:import:preview"].show = (d, c) => detail(d, c, { title: "Package to import (verified, not imported)" });
+COMMANDS["sync:submit:preview"].show = (d, c) => detail(d, c, { title: "Next submission (preview)" });
+
+// Investigations
+COMMANDS["investigation:show"].show = (d, c) => {
+  const i = d.investigation || {};
+  const wanted = c.opts?.evidence;
+  const item = wanted !== undefined && wanted !== true ? (d.evidence ?? []).find((e) => String(e.id) === String(wanted)) : null;
+  return join(
+    section(`Investigation ${i.reference ?? ""}`, record([
+      ["Title", dash(i.title)], ["Subject", i.subject ? `${i.subject.type ?? "?"}${i.subject.id ? ` #${i.subject.id}` : ""}` : NONE], ["Status", dash(i.status)],
+      ["Outcome", dash(i.outcome)], ["Finding", dash(i.finding)], ["Resolution", dash(i.resolution)], ["Assigned to", dash(i.assignedTo)],
+      ["Opened", `${dateTime(i.openedAt)}${i.openedBy ? ` by ${i.openedBy}` : ""}`], ["Closed", i.closedAt ? `${dateTime(i.closedAt)}${i.closedBy ? ` by ${i.closedBy}` : ""}` : NONE],
+    ], c)),
+    section("Alerts", grid(d.alerts ?? [], [["ID", (r) => r.id], ["Rule", (r) => r.rule], ["Summary", (r) => dash(r.summary)]], c, { title: (r) => `Alert #${r.id}`, empty: "  No alerts." })),
+    section("Evidence", grid(d.evidence ?? [], [
+      ["ID", (r) => r.id], ["Kind", (r) => r.kind], ["Description", (r) => dash(r.description)], ["Captured", (r) => `${dateTime(r.capturedAt)}${r.capturedBy ? ` by ${r.capturedBy}` : ""}`],
+      ["Integrity", (r) => (r.intact === true ? "Intact (hash matches)" : r.intact === false ? "ALTERED: hash mismatch" : unavailable)], ["Content", (r) => sizeOfContent(r.content)],
+    ], c, { title: (r) => `Evidence #${r.id}`, empty: "  No evidence." })),
+    (d.evidence ?? []).length && !item ? "  Full content of one item: add --evidence <id>." : null,
+    wanted !== undefined && wanted !== true && !item ? `  No evidence #${wanted} in this investigation.` : null,
+    item ? detail(item.content, c, { title: `Evidence #${item.id} content (SHA-256 ${item.sha256 ?? "?"})` }) : null,
+    section("Enforcement actions", grid(d.enforcement ?? [], [
+      ["ID", (r) => r.id], ["Action", (r) => r.action], ["Subject", (r) => (r.subject ? `${r.subject.type ?? "?"}${r.subject.id ? ` #${r.subject.id}` : ""}` : NONE)], ["Status", (r) => r.status], ["Reason", (r) => dash(r.reason)],
+      ["Proposed", (r) => `${dateTime(r.proposedAt)}${r.proposedBy ? ` by ${r.proposedBy}` : ""}`], ["Approved", (r) => (r.approvedAt ? `${dateTime(r.approvedAt)}${r.approvedBy ? ` by ${r.approvedBy}` : ""}` : NONE)],
+      ["Applied", (r) => dateTime(r.appliedAt)], ["Reversed", (r) => (r.reversedAt ? `${dateTime(r.reversedAt)}${r.reversedReason ? ` (${r.reversedReason})` : ""}` : NONE)],
+      ["Appeals", (r) => ((r.appeals ?? []).length ? r.appeals.map((a) => `#${a.id} ${a.status}`).join(", ") : "None")],
+    ], c, { title: (r) => `Enforcement #${r.id}`, empty: "  No enforcement actions." })),
+    ...(d.enforcement ?? []).filter((e) => (e.appeals ?? []).length).map((e) => section(`Appeals against enforcement #${e.id}`, grid(e.appeals, [
+      ["ID", (r) => r.id], ["Status", (r) => r.status], ["Statement", (r) => dash(r.statement)], ["Submitted", (r) => dateTime(r.submittedAt)], ["Decided", (r) => (r.decidedAt ? `${dateTime(r.decidedAt)}${r.decidedBy ? ` by ${r.decidedBy}` : ""}` : NONE)], ["Decision reason", (r) => dash(r.decisionReason)],
+    ], c, { title: (r) => `Appeal #${r.id}` }))),
+    section("History", grid(d.history ?? [], [["When (UTC)", (r) => dateTime(r.created_at)], ["Action", (r) => r.action], ["By", (r) => dash(r.actor_label ?? r.actor_role)], ["Reason", (r) => dash(r.reason)]], c, { title: (r) => r.action, empty: "  No history." })),
+  );
+};
+
+// Monitoring, offline workspace, backup, diagnostics
+COMMANDS["monitor:overview"].show = (d, c) => section("Monitoring overview", record([
+  ["Rules by stage", counts(d.rulesByStage, "No rules yet (they are created by the first monitor:evaluate)")],
+  ["Open alerts (open or acknowledged)", fmt(d.openAlerts)], ["Investigations by status", counts(d.investigations, "None")],
+  ["Enforcement awaiting decision or application", fmt(d.pendingEnforcement)], ["Open appeals", fmt(d.openAppeals)],
+  ["Last evaluated", d.lastEvaluatedAt ? dateTime(d.lastEvaluatedAt) : "Never"],
+], c, ITEM_STATUS));
+COMMANDS["offline:status"].show = (d, c) => join(
+  section("Offline workspace", record([
+    ["Environment", dash(d.environment)], ["Database", dash(d.database)], ["Database connection", "Read-only (verified)"], ["Sync role", d.syncRole ?? "None"],
+    ["Working session", d.session ? `#${d.session.id} open since ${dateTime(d.session.startedAt)}${d.session.operator ? ` (${d.session.operator})` : ""}` : "None open"],
+    ["Mirrored Production businesses", fmt(d.production?.mirroredBusinesses)], ["Last Production import", d.production?.lastImport ? fmt(d.production.lastImport) : "Never"],
+    ["Local draft businesses", fmt(d.local?.draftBusinesses)], ["Outbox", counts(d.local?.outbox, "Empty")],
+    ["Last submission", d.local?.lastSubmission ? fmt(d.local.lastSubmission) : "None"],
+    ["Latest verified backup", d.latestVerifiedBackup ? `#${d.latestVerifiedBackup.id} ${d.latestVerifiedBackup.file_name ?? ""} (${dateTime(d.latestVerifiedBackup.created_at)})` : "None"],
+    ["Migrations", d.migrations ? `${d.migrations.status}: ${d.migrations.applied} of ${d.migrations.expected} applied, ${d.migrations.pending} pending` : unavailable],
+  ], c, ITEM_STATUS)),
+  section("Needs attention", bullets(d.attention)),
+);
+COMMANDS["backup:restore:preview"].show = (d, c) => join(
+  section("Restore preview (nothing has changed)", record([
+    ["Backup", d.backup ? `#${d.backup.id} ${d.backup.file ?? ""} (${d.backup.status ?? "?"}, ${dateTime(d.backup.createdAt)})` : NONE],
+    ["Backup taken from", d.source ? `${d.source.environment}/${d.source.database} · ${d.source.migrations} migration(s) · ${dateTime(d.source.createdAt)}` : "Not available (no metadata file)"],
+    ["Would replace", d.target ? `${d.target.environment}/${d.target.database} on ${d.target.host}:${d.target.port} · ${d.target.currentMigrations} migration(s) · ${bytes(d.target.currentSizeBytes)}` : NONE],
+    ["PostgreSQL", d.postgresCompatibility ? `backup from PostgreSQL ${d.postgresCompatibility.backupServerMajor}, pg_restore ${d.postgresCompatibility.pgRestoreMajor ?? "not found"}` : unavailable],
+    ["Migrations", dash(d.migrationCompatibility?.explain)], ["What happens", dash(d.impact)], ["Recovery", dash(d.recovery)],
+    ["Restore allowed", d.canRestore === true ? "Yes" : d.canRestore === false ? "NO" : unavailable],
+  ], c, ITEM_STATUS)),
+  section("Blockers", bullets(d.blockers, "  None.")),
+);
+COMMANDS["system:diagnostics"].show = (d, c) => join(
+  section("System", record([
+    ["Environment", dash(d.environment)], ["Configuration source", dash(d.configurationSource)],
+    ["Database", d.database ? `${d.database.type} ${d.database.name} on ${d.database.host}:${d.database.port}` : unavailable],
+    ["PostgreSQL version", dash(d.database?.serverVersion)], ["Database latency", d.database?.latencyMs !== undefined ? `${d.database.latencyMs} ms` : unavailable],
+    ["Read-only connection", state(d.database?.readOnlyConnection, "Yes", "No")],
+    ["Node.js", dash(d.process?.node)], ["Platform", dash(d.process?.platform)], ["Memory", d.process?.rssMB !== undefined ? `${d.process.rssMB} MB (heap ${d.process.heapUsedMB} MB)` : unavailable],
+    ["Storage folder", dash(d.storageRoot)], ["Ignored offline settings", (d.offlineIgnoredSettings ?? []).join(", ") || "None"],
+  ], c, ITEM_STATUS)),
+  section("Migrations", record([
+    ["Applied / in code", d.migrations ? `${d.migrations.applied} / ${d.migrations.code}` : unavailable],
+    ["Pending", (d.migrations?.pending ?? []).join(", ") || "None"], ["Changed after applying", (d.migrations?.changed ?? []).join(", ") || "None"], ["Unknown to this code", (d.migrations?.unknown ?? []).join(", ") || "None"],
+  ], c, ITEM_STATUS)),
+  section("Health checks", grid(d.checks ?? [], [["Check", (r) => r.check], ["Result", (r) => (r.ok ? "OK" : "PROBLEM")], ["Detail", (r) => dash(r.detail)]], c, { title: (r) => r.check, empty: "  No checks ran." })),
+  section("IsokoHub servers seen", grid(d.runningServers ?? [], [["PID", (r) => r.pid], ["Environment", (r) => r.environment], ["Database", (r) => r.database], ["Port", (r) => r.port], ["Since", (r) => dateTime(r.since)], ["Running now", (r) => (r.alive ? "Yes" : "No (stale record)")]], c, { title: (r) => `PID ${r.pid}`, empty: "  None recorded." })),
+  section("Synchronization keys", listBody(d.syncKeys ?? [], c, { empty: "  None." })),
+  section("Needs attention", bullets((d.checks ?? []).filter((x) => !x.ok).map((x) => `${x.check}: ${x.detail ?? "problem"}`))),
+);
+COMMANDS["storage:usage"].show = (d, c) => join(
+  section("Storage", record([
+    ["Environment", dash(d.environment)], ["Storage folder", dash(d.storageRoot)], ["Total used", bytes(d.totalBytes)],
+    ["Disk free", d.disk ? `${bytes(d.disk.freeBytes)} of ${bytes(d.disk.totalBytes)}` : unavailable],
+  ], c, ITEM_STATUS)),
+  section("Areas", grid(d.areas ?? [], [["Area", (r) => r.area], ["Files", (r) => r.files], ["Used", (r) => bytes(r.bytes)], ["Quota", (r) => (r.quota ? bytes(r.quota.limitBytes) : "None")], ["% used", (r) => dash(r.percentOfQuota)], ["State", (r) => r.state], ["Retention", (r) => (r.quota?.retentionDays ? `${r.quota.retentionDays} days` : NONE)], ["Added last 7 days", (r) => bytes(r.growth?.last7Days)]], c, { title: (r) => r.area, empty: "  No storage areas." })),
+);
 
 // ── The 12 areas of the interactive menu (every command belongs to exactly one) ──
 export const MENU = [
@@ -634,7 +871,7 @@ export const menuOf = (name) => MENU.find((m) => m.match(name)) ?? null;
 const FLAG_HELP = {
   id: "the record's numeric id", reason: "why (kept in the audit log)", q: "search text", page: "page number", "page-size": "rows per page", status: "a status filter", layout: "table | cards",
   area: "PUBLIC_UPLOADS | PRIVATE_DOCUMENTS | SYNC_PACKAGES | BACKUPS | RUNTIME", "limit-mb": "the limit in MB", "warn-percent": "warning level, % of the quota", "retention-days": "keep files this many days",
-  rule: "a monitoring rule key", stage: "OBSERVATION | SHADOW | REVIEW | ACTIVE | RETIRED", ref: "INV-YYYY-NNNN", outcome: "CONFIRMED | NOT_CONFIRMED | FALSE_POSITIVE | INCONCLUSIVE", decision: "UNDER_REVIEW | UPHELD | OVERTURNED", batch: "a quarantine batch id", "confirm-database": "the target database name, typed in full",
+  evidence: "an evidence item id, to show its full content", rule: "a monitoring rule key", stage: "OBSERVATION | SHADOW | REVIEW | ACTIVE | RETIRED", ref: "INV-YYYY-NNNN", outcome: "CONFIRMED | NOT_CONFIRMED | FALSE_POSITIVE | INCONCLUSIVE", decision: "UNDER_REVIEW | UPHELD | OVERTURNED", batch: "a quarantine batch id", "confirm-database": "the target database name, typed in full",
 };
 const EXAMPLE_VALUE = { id: "12", area: "PUBLIC_UPLOADS", stage: "SHADOW", outcome: "CONFIRMED", decision: "UPHELD", ref: "INV-2026-0001", "limit-mb": "2048", rule: "reviews.burst", action: "acknowledge" };
 
@@ -782,6 +1019,44 @@ async function authorizeReveal(data, { name, io, deps, status }) {
   status("✓ Reveal authorized by the platform owner and recorded in the audit log.\n");
 }
 
+// ── Rendering of results ──
+// Every result is human-readable unless --json is given: a command's own layout (show) where it
+// has one, otherwise the shared generic renderer (render.js detail()). Nothing falls back to JSON.
+const RESULT_TITLES = {
+  customer: "Customer", vendor: "Business", admin: "Administrator", owner: "Platform owner", platform: "Platform", user: "Account",
+  recruitment: "Recruitment", support: "Support case", review: "Review", category: "Category", settings: "Platform settings",
+  staff: "Team member", sync: "Synchronization", storage: "Storage", backup: "Backup", monitor: "Monitoring",
+  investigation: "Investigation", enforcement: "Enforcement action", appeal: "Appeal", offline: "Offline workspace", system: "System",
+};
+function render(cmd, data, ctx, title) {
+  if (cmd.show) return cmd.show(data, ctx);
+  return detail(data, ctx, { title: cmd.title ?? title ?? RESULT_TITLES[cmd.name.split(":")[0]] ?? "Result" });
+}
+
+// What a finished change acted on, from the flags given (personal data masked).
+const TARGET_FLAGS = [
+  ["id", "Record ID"], ["business-id", "Business ID"], ["ref", "Investigation"], ["manifest", "Package"], ["batch", "Quarantine batch"],
+  ["area", "Storage area"], ["rule", "Monitoring rule"], ["key", "Setting"], ["enforcement", "Enforcement action"], ["purpose", "Key purpose"],
+  ["environment", "Key environment"], ["type", "Package type"], ["path", "Package folder"], ["receipt", "Receipt folder"], ["to", "To"],
+  ["application", "Application"], ["from", "From account"], ["action", "Action"], ["decision", "Decision"], ["outcome", "Outcome"], ["stage", "Stage"],
+];
+export function writeSummary(cmd, ctx, operator) {
+  const o = ctx.opts;
+  const targets = TARGET_FLAGS
+    // --key of sync:key:install is the peer's public key: never echoed.
+    .filter(([f]) => typeof o[f] === "string" && !(f === "key" && cmd.name.startsWith("sync:")))
+    .map(([f, label]) => [label, o[f].includes("@") ? maskEmail(o[f]) : o[f]]);
+  if (o.id === undefined && typeof o._?.[0] === "string") targets.unshift(["Record ID", o._[0]]);
+  return section("Result", record([
+    ["Outcome", "Completed and saved"],
+    ["Command", cmd.name],
+    ["Environment", ctx.environment ?? "Not identified"],
+    ["Database", ctx.host ?? NONE],
+    ...targets,
+    ["Operator", `${operator} (recorded with your reason in the audit log)`],
+  ], ctx, { headers: ["Item", "Detail"] }));
+}
+
 /**
  * Runs one command. `io` = { print, error, isTTY, ask(q), askHidden(q) }. `deps` = { svc, preflight,
  * assertOwnerReady, ownerTerminalActor, hostLabel, verifyReadOnly, runExternal }. Returns an exit code.
@@ -822,13 +1097,15 @@ export async function run(argv, io, deps) {
     else io.print(message);
   };
   try {
+    // An invalid --layout is refused before anything runs (never after a change was saved).
+    if (!opts.json) layoutOf({ opts });
     // 1. Target and 2. preflight, before anything else.
     status(`Database: ${deps.hostLabel()}`);
     const needsOwnerAuthorization = kind === GRANT || !!cmd.ownerAuthorization;
     await deps.preflight({ needKeys: !!cmd.needKeys || needsOwnerAuthorization });
     const reader = terminalActor("read-only", { host: deps.hostLabel() });
     // Previews of write commands always mask: their target is shown before any check.
-    const ctx = { opts, io, svc: deps.svc, reader, show: false, command: name, width: io.columns };
+    const ctx = { opts, io, svc: deps.svc, reader, show: false, command: name, width: io.columns, environment: deps.environment, host: deps.hostLabel() };
 
     if (kind === READ) {
       // 3. Read-only connection, proven before running.
@@ -838,7 +1115,8 @@ export async function run(argv, io, deps) {
       // 3b. Reveal: the owner's code and an audit record BEFORE anything unmasked is printed.
       if (reveal) await authorizeReveal(data, { name, io, deps, status, opts });
       const safe = masked(data, reveal, !!opts.json);
-      io.print(opts.json || !cmd.show ? JSON.stringify(safe, null, 2) : cmd.show(safe, ctx));
+      ctx.reveal = reveal;
+      io.print(opts.json ? JSON.stringify(safe, null, 2) : render(cmd, safe, ctx));
       return 0;
     }
 
@@ -867,11 +1145,14 @@ export async function run(argv, io, deps) {
     const data = await cmd.run(ctx);
     status("\n✓ Done.");
     const safe = cmd.oneTimeSecret ? data : masked(data, false, !!opts.json);
-    io.print(opts.json || !cmd.show ? JSON.stringify(safe, null, 2) : cmd.show(safe, ctx));
+    if (opts.json) io.print(JSON.stringify(safe, null, 2));
+    // One-time secrets (recovery codes, a 2FA-reset PIN): their own display, exactly as before.
+    else if (cmd.oneTimeSecret || cmd.secretDisplay) io.print(cmd.show(safe, ctx));
+    else { const body = render(cmd, safe, ctx, "What changed"); io.print(`${writeSummary(cmd, ctx, operator)}\n${body.startsWith("\n") ? body : `\n${body}`}`); }
     return 0;
   } catch (caught) {
     const err = syncRefusal(caught) ?? caught;
-    const msg = err instanceof CliError || err?.name === "Refused" || err?.constructor?.name === "Refused" ? err.message : err?.statusCode || err?.status ? err.message : `Unexpected error (${err?.code || err?.name || "error"}). Nothing more was changed.`;
+    const msg = err instanceof CliError || err?.cliError || err?.name === "Refused" || err?.constructor?.name === "Refused" ? err.message : err?.statusCode || err?.status ? err.message : `Unexpected error (${err?.code || err?.name || "error"}). Nothing more was changed.`;
     io.error(`✗ ${msg}`);
     return 1;
   }

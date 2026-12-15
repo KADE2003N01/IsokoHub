@@ -27,6 +27,16 @@ export const PRIVATE_KEYS = {
   recipient: "email",
   pendingEmail: "email",
   pending_email: "email",
+  // Administrator sign-in and work addresses (admin:show) are personal data too.
+  signinEmail: "email",
+  signin_email: "email",
+  signInEmail: "email",
+  pendingSigninEmail: "email",
+  pending_signin_email: "email",
+  workEmail: "email",
+  work_email: "email",
+  pending_work_email: "email",
+  new_email: "email",
   phone: "phone",
   payment_phone: "phone",
   alternativePhone: "phone",
@@ -55,6 +65,14 @@ export function maskIp(value) {
   if (/^\d+\.\d+\.\d+\.\d+$/.test(s)) return s.split(".").slice(0, 2).concat("*", "*").join(".");
   return `${s.split(":").slice(0, 2).join(":")}:***`;
 }
+
+/**
+ * Email addresses inside any text (an audit actor label is the actor's email, "approved by"
+ * labels can be too). Masked by default wherever they appear; revealScope counts them.
+ */
+const EMAIL_IN_TEXT = /[^\s@<>"'(),;:*]+@[^\s@<>"'(),;:*]+\.[A-Za-z]{2,}/g;
+export const hasEmbeddedEmail = (s) => typeof s === "string" && new RegExp(EMAIL_IN_TEXT.source).test(s);
+export const maskEmbeddedEmails = (s) => (typeof s === "string" ? s.replace(EMAIL_IN_TEXT, (e) => maskEmail(e)) : s);
 
 /** The masked form of one private value, by its key. */
 export function maskValue(key, value) {
@@ -89,6 +107,9 @@ export function revealScope(data) {
     for (const [k, v] of Object.entries(node)) {
       if (PRIVATE_KEYS[k] && typeof v === "string" && v) {
         categories.add(PRIVATE_KEYS[k]);
+        if (id !== undefined && id !== null) records.add(String(id));
+      } else if (hasEmbeddedEmail(v)) {
+        categories.add("email");
         if (id !== undefined && id !== null) records.add(String(id));
       } else if (v && typeof v === "object") {
         walk(v, id);
