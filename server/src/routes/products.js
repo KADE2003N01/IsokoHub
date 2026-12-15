@@ -17,7 +17,7 @@ const router = Router();
 const SOLD_DAYS = 30;
 const MAX_TAKE = 48;
 
-const VENDOR_CARD = { id: true, shop_name: true, cuisine: true, location: true, is_open: true, opens_at: true, closes_at: true, rating_avg: true, rating_count: true, image_url: true };
+const VENDOR_CARD = { id: true, shop_name: true, cuisine: true, location: true, is_open: true, opens_at: true, closes_at: true, fixed_hours: true, pickup_slots: true, pickup_arranged: true, delivery_arranged: true, lead_days: true, rating_avg: true, rating_count: true, image_url: true };
 const ITEM_PUBLIC = { id: true, vendor_id: true, name: true, description: true, price: true, category: true, image_url: true, is_available: true, kind: true, created_at: true };
 
 const vendorCard = (v) => v && { ...v, business_code: businessCode(v.id), sector: sectorOfType(v.cuisine) };

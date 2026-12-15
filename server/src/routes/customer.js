@@ -10,6 +10,7 @@ import { storeImage, deleteImageKitFile } from "../services/imageKit.js";
 import { uniqueOrderCode, toInt, hhmm, evaluatePromo, recomputeRating, slotLoad } from "../utils/helpers.js";
 import { VISIBLE_VENDOR } from "../utils/marketplace.js";
 import * as settings from "../platform/settings.js";
+import * as schedule from "../orders/schedule.js";
 
 const router = Router();
 router.use(authenticate, requireRole("CUSTOMER"));
@@ -21,6 +22,7 @@ const ORDER_INCLUDE = {
   vendor: { select: { id: true, shop_name: true, location: true, phone: true, image_url: true, cover_url: true } },
   items: { include: { menu_item: { select: { id: true, name: true, image_url: true } } } },
   review: { include: { photos: true } },
+  schedule_events: schedule.SCHEDULE_EVENTS_INCLUDE,
 };
 
 async function vendorOwner(vendorId) {
@@ -50,8 +52,8 @@ router.post("/orders", async (req, res, next) => {
   try {
     const { vendor_id, pickup_time, note, items, promo_code, payment_method = "CASH", payment_phone, checkout_seconds } = req.body;
 
-    if (!vendor_id || !pickup_time || !Array.isArray(items) || items.length === 0) {
-      throw new AppError("vendor_id, pickup_time and at least one item are required", 400);
+    if (!vendor_id || !Array.isArray(items) || items.length === 0) {
+      throw new AppError("vendor_id and at least one item are required", 400);
     }
     if (!["MOMO", "AIRTEL", "CASH"].includes(payment_method)) throw new AppError("Unknown payment method", 400);
     if (payment_method !== "CASH" && !PHONE_RE.test(String(payment_phone || "").replace(/\s/g, ""))) {
@@ -66,15 +68,22 @@ router.post("/orders", async (req, res, next) => {
     if (!vendor) throw new AppError("Shop not found", 404);
     if (!vendor.is_open) throw new AppError(`${vendor.shop_name} isn't taking orders right now`, 400);
 
-    const pickup = new Date(pickup_time);
-    const earliest = Date.now() + (vendor.prep_minutes - 2) * 60_000;
-    if (Number.isNaN(pickup.getTime()) || pickup.getTime() < earliest) {
-      throw new AppError(`Pickup must be at least ${vendor.prep_minutes} minutes from now`, 400);
-    }
-    if (pickup.getTime() > Date.now() + 24 * 3600_000) throw new AppError("Pickup must be within the next 24 hours", 400);
-    const mins = pickup.getHours() * 60 + pickup.getMinutes();
-    if (mins < hhmm(vendor.opens_at) || mins > hhmm(vendor.closes_at)) {
-      throw new AppError(`Pickup must be between ${vendor.opens_at} and ${vendor.closes_at}`, 400);
+    // How the customer receives the order. Older clients send no `fulfilment`: a pickup slot.
+    const plan = schedule.checkoutSchedule(vendor, req.body);
+    let pickup = null;
+    if (plan.fulfilment === "PICKUP_SLOT") {
+      if (!pickup_time) throw new AppError("Choose a pickup time", 400);
+      pickup = new Date(pickup_time);
+      const earliest = Date.now() + (vendor.prep_minutes - 2) * 60_000;
+      if (Number.isNaN(pickup.getTime()) || pickup.getTime() < earliest) {
+        throw new AppError(`Pickup must be at least ${vendor.prep_minutes} minutes from now`, 400);
+      }
+      if (pickup.getTime() > Date.now() + 24 * 3600_000) throw new AppError("Pickup must be within the next 24 hours", 400);
+      // Shops without fixed opening hours take slot orders whenever they are switched on.
+      const mins = pickup.getHours() * 60 + pickup.getMinutes();
+      if (vendor.fixed_hours && (mins < hhmm(vendor.opens_at) || mins > hhmm(vendor.closes_at))) {
+        throw new AppError(`Pickup must be between ${vendor.opens_at} and ${vendor.closes_at}`, 400);
+      }
     }
 
     // merge duplicate lines
@@ -109,7 +118,7 @@ router.post("/orders", async (req, res, next) => {
     // Explicit limits: the default 5 s interactive-transaction timeout is too short when the
     // database is far away (several round trips), which surfaced as a 500 (Prisma P2028).
     const order = await prisma.$transaction(async (tx) => {
-      if ((await slotLoad(vendor.id, pickup, tx)) >= vendor.slot_capacity) {
+      if (pickup && (await slotLoad(vendor.id, pickup, tx)) >= vendor.slot_capacity) {
         throw new AppError("That pickup time just filled up. Please pick another slot.", 409);
       }
       if (promo) {
@@ -124,12 +133,13 @@ router.post("/orders", async (req, res, next) => {
         });
         if (claimed.count !== 1) throw new AppError(`${promo.code} has just been fully used`, 409);
       }
-      return tx.order.create({
+      const created = await tx.order.create({
         data: {
           code: await uniqueOrderCode(tx),
           customer_id: req.user.id,
           vendor_id: vendor.id,
           pickup_time: pickup,
+          ...plan,
           subtotal,
           discount,
           total_amount: subtotal - discount,
@@ -140,11 +150,17 @@ router.post("/orders", async (req, res, next) => {
           checkout_seconds: Number.isInteger(checkout_seconds) && checkout_seconds > 0 && checkout_seconds < 7200 ? checkout_seconds : null,
           items: { create: lines },
         },
-        include: ORDER_INCLUDE,
       });
+      // The customer's original request opens the arrangement's history.
+      if (plan.schedule_status) await tx.orderScheduleEvent.create({ data: schedule.requestedEvent(created, req.user) });
+      return tx.order.findUnique({ where: { id: created.id }, include: ORDER_INCLUDE });
     }, { isolationLevel: "Serializable", maxWait: 10_000, timeout: 20_000 });
 
     notify([vendor.user_id], "order.created", orderEvent(order));
+    if (plan.schedule_status) {
+      const owner = await prisma.user.findUnique({ where: { id: vendor.user_id }, select: { id: true, email: true, name: true } });
+      schedule.noticeNewRequest(order, owner);
+    }
     res.status(201).json(order);
   } catch (err) {
     if (err?.code === "P2034") return next(new AppError("Lots of orders are coming in at once. Please try again.", 409));
@@ -202,6 +218,19 @@ router.post("/orders/:id/ease", async (req, res, next) => {
     if (!(rating >= 1 && rating <= 5)) throw new AppError("Rating must be between 1 and 5", 400);
     await prisma.order.update({ where: { id: order.id }, data: { ease_rating: rating } });
     res.json({ ease_rating: rating });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ── Collection/delivery arrangement (arranged orders) ──────
+// accept | decline: answer the shop's proposal. request: ask for a (new) date and time.
+router.post("/orders/:id/schedule/:action", async (req, res, next) => {
+  try {
+    const order = await ownOrder(req);
+    if (!["accept", "decline", "request"].includes(req.params.action)) throw new AppError("Unknown scheduling action", 400);
+    await schedule.act(order, req.params.action, req.body || {}, { user: req.user, role: "CUSTOMER", vendorUserId: await vendorOwner(order.vendor_id) }, req);
+    res.json(await prisma.order.findUnique({ where: { id: order.id }, include: ORDER_INCLUDE }));
   } catch (err) {
     next(err);
   }
@@ -288,7 +317,7 @@ router.get("/favorites", async (req, res, next) => {
         vendor: {
           select: {
             id: true, shop_name: true, cuisine: true, location: true, is_open: true, cover_url: true,
-            image_url: true, rating_avg: true, rating_count: true, prep_minutes: true, opens_at: true, closes_at: true,
+            image_url: true, rating_avg: true, rating_count: true, prep_minutes: true, opens_at: true, closes_at: true, fixed_hours: true, pickup_slots: true, pickup_arranged: true, delivery_arranged: true, lead_days: true,
           },
         },
       },

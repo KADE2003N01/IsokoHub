@@ -84,7 +84,7 @@ const APPLY = {
     const pidClash = await tx.vendor.findFirst({ where: { production_id: r.production_id, ...(existing ? { id: { not: existing.id } } : {}) }, select: { id: true } });
     if (pidClash) throw new ImportFailure("PRODUCTION_ID_COLLISION", `Production business #${r.production_id} is already mirrored by a different local row.`);
     // Production-owned columns only. The overlay (local suspension, notes) is never touched.
-    const data = { production_id: r.production_id, shop_name: r.shop_name, description: r.description, cuisine: r.cuisine, location: r.location, phone: r.phone, is_open: r.is_open, image_url: r.image_url, cover_url: r.cover_url, opens_at: r.opens_at, closes_at: r.closes_at, prep_minutes: r.prep_minutes, slot_capacity: r.slot_capacity, rating_avg: r.rating_avg, rating_count: r.rating_count, approval_status: r.approval_status, approval_basis: r.approval_basis, submitted_at: d(r.submitted_at), reviewed_at: d(r.reviewed_at), identity_verified_at: d(r.identity_verified_at), ownership_verified_at: d(r.ownership_verified_at), suspended_at: d(r.suspended_at), suspended_reason: r.suspended_reason, is_local_only: false, sync_source: "PRODUCTION" };
+    const data = { production_id: r.production_id, shop_name: r.shop_name, description: r.description, cuisine: r.cuisine, location: r.location, phone: r.phone, is_open: r.is_open, image_url: r.image_url, cover_url: r.cover_url, opens_at: r.opens_at, closes_at: r.closes_at, prep_minutes: r.prep_minutes, slot_capacity: r.slot_capacity, fixed_hours: r.fixed_hours, pickup_slots: r.pickup_slots, pickup_arranged: r.pickup_arranged, delivery_arranged: r.delivery_arranged, lead_days: r.lead_days ?? null, rating_avg: r.rating_avg, rating_count: r.rating_count, approval_status: r.approval_status, approval_basis: r.approval_basis, submitted_at: d(r.submitted_at), reviewed_at: d(r.reviewed_at), identity_verified_at: d(r.identity_verified_at), ownership_verified_at: d(r.ownership_verified_at), suspended_at: d(r.suspended_at), suspended_reason: r.suspended_reason, is_local_only: false, sync_source: "PRODUCTION" };
     if (existing) return tx.vendor.update({ where: { id: existing.id }, data });
     return tx.vendor.create({ data: { ...data, sync_ref: r.sync_ref, user_id: ownerId, created_at: d(r.created_at) } });
   },
@@ -119,12 +119,18 @@ const APPLY = {
     const existing = await tx.order.findUnique({ where: { production_id: r.production_id }, select: { id: true } });
     const clash = await tx.order.findFirst({ where: { code: r.code, ...(existing ? { id: { not: existing.id } } : {}) }, select: { id: true } });
     if (clash) throw new ImportFailure("ORDER_CODE_COLLISION", `Order code ${r.code} is already used by a different local order.`);
-    const data = { code: r.code, customer_id: customer, vendor_id: vid, status: r.status, pickup_time: d(r.pickup_time), subtotal: r.subtotal, discount: r.discount, total_amount: r.total_amount, promo_code: r.promo_code, payment_method: r.payment_method, payment_status: r.payment_status, note: r.note, cancel_reason: r.cancel_reason, cancelled_by: r.cancelled_by, accepted_at: d(r.accepted_at), ready_at: d(r.ready_at), completed_at: d(r.completed_at), sync_source: "PRODUCTION" };
+    const data = { code: r.code, customer_id: customer, vendor_id: vid, status: r.status, pickup_time: d(r.pickup_time), subtotal: r.subtotal, discount: r.discount, total_amount: r.total_amount, promo_code: r.promo_code, payment_method: r.payment_method, payment_status: r.payment_status, note: r.note, cancel_reason: r.cancel_reason, cancelled_by: r.cancelled_by, accepted_at: d(r.accepted_at), ready_at: d(r.ready_at), completed_at: d(r.completed_at), fulfilment: r.fulfilment, schedule_status: r.schedule_status, requested_for: d(r.requested_for), proposal_for: d(r.proposal_for), proposal_by: r.proposal_by, appointment_for: d(r.appointment_for), production_from: d(r.production_from), production_to: d(r.production_to), ready_by: d(r.ready_by), schedule_note: r.schedule_note, schedule_version: r.schedule_version, sync_source: "PRODUCTION" };
     const row = existing
       ? await tx.order.update({ where: { id: existing.id }, data })
       : await tx.order.create({ data: { ...data, production_id: r.production_id, created_at: d(r.created_at) } });
     await tx.orderItem.deleteMany({ where: { order_id: row.id } });
     if (items.length) await tx.orderItem.createMany({ data: items.map((i) => ({ ...i, order_id: row.id })) });
+    // Scheduling history: Production's copy is authoritative and complete (append-only there),
+    // so the local copy is replaced as a whole, keeping every original timestamp and actor.
+    await tx.orderScheduleEvent.deleteMany({ where: { order_id: row.id } });
+    if (r.schedule_events.length) {
+      await tx.orderScheduleEvent.createMany({ data: r.schedule_events.map((e) => ({ order_id: row.id, kind: e.kind, status_after: e.status_after, for_at: d(e.for_at), production_from: d(e.production_from), production_to: d(e.production_to), ready_by: d(e.ready_by), reason: e.reason, actor_role: e.actor_role, actor_label: e.actor_label, environment: e.environment, notice_status: e.notice_status, created_at: d(e.created_at) })) });
+    }
     return row;
   },
   async Review(tx, r) {

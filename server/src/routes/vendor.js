@@ -13,6 +13,7 @@ import * as audit from "../platform/audit.js";
 import * as staff from "../business/staff.js";
 import { businessCode } from "../utils/marketplace.js";
 import { attributed, userActor } from "../sync/actorContext.js";
+import * as schedule from "../orders/schedule.js";
 
 const router = Router();
 router.use(authenticate, businessContext);
@@ -46,6 +47,21 @@ function profileData(body, { partial = false } = {}) {
     if (!(c >= 1 && c <= 50)) throw new AppError("Orders per pickup slot must be between 1 and 50", 400);
     data.slot_capacity = c;
   }
+  // Scheduling choices (all optional; omitted = unchanged, or the defaults for a new shop:
+  // fixed hours, pickup slots only).
+  const flag = (v) => v === true || v === "true" || v === "1" || v === 1;
+  for (const key of ["fixed_hours", "pickup_slots", "pickup_arranged", "delivery_arranged"]) {
+    if (body[key] !== undefined) data[key] = flag(body[key]);
+  }
+  // Usual production time for arranged orders, in days ("" / null clears it).
+  if (body.lead_days !== undefined) {
+    if (body.lead_days === null || body.lead_days === "") data.lead_days = null;
+    else {
+      const d = Number(body.lead_days);
+      if (!Number.isInteger(d) || d < 0 || d > 365) throw new AppError("Usual production time must be a whole number of days from 0 to 365", 400);
+      data.lead_days = d;
+    }
+  }
   return data;
 }
 
@@ -67,7 +83,9 @@ router.post("/profile", ownerOnly, async (req, res, next) => {
       throw new AppError("IsokoHub isn't accepting new businesses right now. Please try again later.", 503, "VENDOR_REGISTRATION_CLOSED");
     }
     // New shops start PENDING (hidden, no orders) until IsokoHub approves them.
-    const vendor = await attributed(prisma, userActor(req.user), (db) => db.vendor.create({ data: { user_id: req.user.id, ...profileData(req.body), approval_status: "PENDING", submitted_at: new Date() } }));
+    const data = profileData(req.body);
+    checkMethods(data);
+    const vendor = await attributed(prisma, userActor(req.user), (db) => db.vendor.create({ data: { user_id: req.user.id, ...data, approval_status: "PENDING", submitted_at: new Date() } }));
     res.status(201).json({ vendor: { ...vendor, business_code: businessCode(vendor.id) } });
   } catch (err) {
     next(err);
@@ -113,8 +131,10 @@ router.post("/application/resubmit", ownerOnly, async (req, res, next) => {
 
 router.put("/profile", allow("profile.manage"), async (req, res, next) => {
   try {
-    currentVendor(req);
-    const vendor = await attributed(prisma, userActor(req.user), (db) => db.vendor.update({ where: { id: currentVendor(req).id }, data: profileData(req.body, { partial: true }) }));
+    const current = currentVendor(req);
+    const data = profileData(req.body, { partial: true });
+    checkMethods(data, { pickup_slots: current.pickup_slots, pickup_arranged: current.pickup_arranged, delivery_arranged: current.delivery_arranged });
+    const vendor = await attributed(prisma, userActor(req.user), (db) => db.vendor.update({ where: { id: current.id }, data }));
     res.json({ vendor: { ...vendor, business_code: businessCode(vendor.id) } });
   } catch (err) {
     next(err);
@@ -174,6 +194,30 @@ function itemKind(raw) {
   throw new AppError("Listing type must be product, service or not stated", 400, "VALIDATION");
 }
 
+// ── Shop showcase: listings shown in the slideshow at the top of the shop page ──
+const SHOWCASE_MAX = 8;
+
+/** The showcase_position change for a create/edit form. "1" = show, "0" = don't, absent = unchanged. */
+async function showcasePatch(vendorId, body, existing, hasImage) {
+  const raw = body.showcase;
+  if (raw !== "1" && raw !== "0") return {};
+  if (raw === "0" || !hasImage) {
+    if (raw === "1") throw new AppError("Add a photo first: the slideshow at the top of your shop shows photos.", 400, "SHOWCASE_NEEDS_PHOTO");
+    return { showcase_position: null };
+  }
+  if (existing?.showcase_position) return {};
+  const shown = await prisma.menuItem.findMany({
+    where: { vendor_id: vendorId, showcase_position: { not: null }, is_archived: false },
+    select: { showcase_position: true },
+  });
+  if (shown.length >= SHOWCASE_MAX) throw new AppError(`Your shop slideshow already has ${SHOWCASE_MAX} items. Take one out in Shop settings first.`, 409, "SHOWCASE_FULL");
+  // Goes last; if the last place is taken (gaps left by removals), the first free place.
+  const taken = new Set(shown.map((r) => r.showcase_position));
+  const last = Math.max(0, ...taken);
+  const position = last < SHOWCASE_MAX ? last + 1 : [...Array(SHOWCASE_MAX).keys()].map((i) => i + 1).find((n) => !taken.has(n));
+  return { showcase_position: position };
+}
+
 async function ownItem(req, vendor) {
   const item = await prisma.menuItem.findUnique({ where: { id: toInt(req.params.id) } });
   if (!item || item.vendor_id !== vendor.id || item.is_archived) throw new AppError("Menu item not found", 404);
@@ -219,6 +263,7 @@ router.post("/menu", allow("menu.manage"), upload.single("image"), async (req, r
       Object.assign(data, { image_url: stored.url, image_file_id: stored.fileId, image_storage_provider: stored.provider });
     }
     else if (req.body.image_url && /^https?:\/\//.test(req.body.image_url)) data.image_url = req.body.image_url;
+    Object.assign(data, await showcasePatch(vendor.id, req.body, null, !!data.image_url));
     const item = await attributed(prisma, userActor(req.user), (db) => db.menuItem.create({ data: { ...data, vendor_id: vendor.id } }));
     res.status(201).json({ item: { ...item, sold_30d: 0, revenue_30d: 0 } });
   } catch (err) {
@@ -236,6 +281,9 @@ router.put("/menu/:id", allow("menu.manage"), upload.single("image"), async (req
       const stored = await storeImage(req.file, `products/${vendor.id}`);
       Object.assign(data, { image_url: stored.url, image_file_id: stored.fileId, image_storage_provider: stored.provider });
     } else if (req.body.remove_image === "1") Object.assign(data, { image_url: null, image_file_id: null, image_storage_provider: null });
+    const hasImage = data.image_url !== undefined ? !!data.image_url : !!existing.image_url;
+    // A listing without a photo can't stay in the slideshow.
+    Object.assign(data, hasImage ? await showcasePatch(vendor.id, req.body, existing, true) : await showcasePatch(vendor.id, { showcase: req.body.showcase === "1" ? "1" : "0" }, existing, false));
     const item = await attributed(prisma, userActor(req.user), (db) => db.menuItem.update({ where: { id: existing.id }, data }));
     if (req.file && existing.image_file_id) await deleteImageKitFile(existing.image_file_id);
     if (!req.file && req.body.remove_image === "1" && existing.image_file_id) await deleteImageKitFile(existing.image_file_id);
@@ -261,8 +309,34 @@ router.delete("/menu/:id", allow("menu.manage"), async (req, res, next) => {
   try {
     const vendor = currentVendor(req);
     const existing = await ownItem(req, vendor);
-    await attributed(prisma, userActor(req.user), (db) => db.menuItem.update({ where: { id: existing.id }, data: { is_archived: true, is_available: false } }));
+    await attributed(prisma, userActor(req.user), (db) => db.menuItem.update({ where: { id: existing.id }, data: { is_archived: true, is_available: false, showcase_position: null } }));
     res.json({ message: "Item removed from menu" });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// The whole slideshow at once, in order: { item_ids: [3, 9, 4] }. Items left out are taken out of it.
+router.put("/showcase", allow("menu.manage"), async (req, res, next) => {
+  try {
+    const vendor = currentVendor(req);
+    const raw = req.body?.item_ids;
+    if (!Array.isArray(raw)) throw new AppError("item_ids must be a list", 400, "VALIDATION");
+    const ids = raw.map(toInt);
+    if (ids.some((id) => !id) || new Set(ids).size !== ids.length) throw new AppError("Each item can appear once", 400, "VALIDATION");
+    if (ids.length > SHOWCASE_MAX) throw new AppError(`The slideshow holds at most ${SHOWCASE_MAX} items`, 400, "SHOWCASE_FULL");
+    const items = await prisma.menuItem.findMany({ where: { id: { in: ids }, vendor_id: vendor.id, is_archived: false }, select: { id: true, image_url: true, removed_at: true } });
+    if (items.length !== ids.length) throw new AppError("Menu item not found", 404);
+    if (items.some((i) => i.removed_at)) throw new AppError("A listing IsokoHub removed from the marketplace can't be shown in your slideshow", 409, "LISTING_REMOVED");
+    if (items.some((i) => !i.image_url)) throw new AppError("Only listings with a photo can be shown in the slideshow", 400, "SHOWCASE_NEEDS_PHOTO");
+    // All or nothing: take out the items left off, then number the rest in the chosen order.
+    const writes = (db) => [
+      db.menuItem.updateMany({ where: { vendor_id: vendor.id, showcase_position: { not: null }, id: { notIn: ids } }, data: { showcase_position: null } }),
+      ...ids.map((id, i) => db.menuItem.update({ where: { id }, data: { showcase_position: i + 1 } })),
+    ];
+    // Offline, attributed() already runs inside a transaction; on Production it doesn't.
+    await attributed(prisma, userActor(req.user), async (db) => (db === prisma ? prisma.$transaction(writes(prisma)) : Promise.all(writes(db))));
+    res.json({ item_ids: ids });
   } catch (err) {
     next(err);
   }
@@ -280,7 +354,14 @@ const VENDOR_ORDER_INCLUDE = {
   customer: { select: { name: true, phone: true } },
   items: { include: { menu_item: { select: { name: true, image_url: true } } } },
   review: { select: { rating: true } },
+  schedule_events: schedule.SCHEDULE_EVENTS_INCLUDE,
 };
+
+// The shop must keep at least one way to receive orders (also a DB CHECK, which would 500).
+function checkMethods(next, current = {}) {
+  const v = { pickup_slots: true, pickup_arranged: false, delivery_arranged: false, ...current, ...next };
+  if (!v.pickup_slots && !v.pickup_arranged && !v.delivery_arranged) throw new AppError("Keep at least one way for customers to receive their orders", 400);
+}
 
 // Privacy (brief §2.5.2): vendors only need a customer's number while an order is in progress.
 function redactFinished(o) {
@@ -303,7 +384,8 @@ router.get("/orders", allow("orders.view", "orders.manage"), async (req, res, ne
     const take = Math.min(parseInt(req.query.take) || 200, 500);
     const orders = await prisma.order.findMany({
       where,
-      orderBy: req.query.board === "1" ? { pickup_time: "asc" } : { created_at: "desc" },
+      // Board: slot orders by pickup time; arranged orders (no slot) after them, oldest first.
+      orderBy: req.query.board === "1" ? [{ pickup_time: { sort: "asc", nulls: "last" } }, { created_at: "asc" }] : { created_at: "desc" },
       take,
       include: VENDOR_ORDER_INCLUDE,
     });
@@ -330,6 +412,10 @@ router.patch("/orders/:id/status", allow("orders.manage"), async (req, res, next
     if (status === "ACCEPTED") data.accepted_at = now;
     if (status === "READY") data.ready_at = now;
     if (status === "COMPLETED") {
+      // An arranged order is handed over only at an agreed appointment.
+      if (schedule.ARRANGED.includes(order.fulfilment) && order.schedule_status !== "CONFIRMED") {
+        throw new AppError("Confirm the collection/delivery time with the customer before completing this order", 400);
+      }
       data.completed_at = now;
       if (order.payment_method === "CASH") data.payment_status = "PAID";
     }
@@ -348,6 +434,24 @@ router.patch("/orders/:id/status", allow("orders.manage"), async (req, res, next
     if (changed.count !== 1) throw new AppError("This order just changed. The board has been refreshed.", 409);
     const updated = await prisma.order.findUnique({ where: { id: order.id }, include: VENDOR_ORDER_INCLUDE });
     notify([...new Set([order.customer_id, vendor.user_id, req.user.id])], "order.updated", orderEvent(updated));
+    if (status === "READY") schedule.noticeReady(updated);
+    res.json(redactFinished(updated));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Collection/delivery arrangement of an arranged order:
+//   estimate { production_from?, production_to?, ready_by?, reason? }   confirm { reason? }
+//   propose { for_at, reason }   cancel { reason }      (each also quotes { version })
+router.post("/orders/:id/schedule/:action", allow("orders.manage"), async (req, res, next) => {
+  try {
+    const vendor = currentVendor(req);
+    if (!["estimate", "confirm", "propose", "cancel"].includes(req.params.action)) throw new AppError("Unknown scheduling action", 400);
+    const order = await prisma.order.findUnique({ where: { id: toInt(req.params.id) } });
+    if (!order || order.vendor_id !== vendor.id) throw new AppError("Order not found", 404);
+    await schedule.act(order, req.params.action, req.body || {}, { user: req.user, role: "VENDOR", vendorUserId: vendor.user_id }, req);
+    const updated = await prisma.order.findUnique({ where: { id: order.id }, include: VENDOR_ORDER_INCLUDE });
     res.json(redactFinished(updated));
   } catch (err) {
     next(err);
@@ -369,6 +473,22 @@ router.get("/badges", allow("orders.view", "orders.manage"), async (req, res, ne
 });
 
 // ── Analytics ─────────────────────────────────────────────
+/** Arranged-order indicators. Only facts on record: no availability or completion time is invented. */
+async function schedulingStats(vendorId, since) {
+  const now = new Date();
+  const active = { vendor_id: vendorId, fulfilment: { not: "PICKUP_SLOT" }, status: { in: ["SUBMITTED", "ACCEPTED", "PREPARING", "READY"] } };
+  const [requested, awaiting_customer, confirmed_upcoming, overdue_ready, rescheduled, completed] = await Promise.all([
+    prisma.order.count({ where: { ...active, schedule_status: { in: ["REQUESTED", "REVIEWING", "CANCELLED"] } } }),
+    prisma.order.count({ where: { ...active, schedule_status: "PROPOSED" } }),
+    prisma.order.count({ where: { ...active, schedule_status: "CONFIRMED", appointment_for: { gte: now } } }),
+    // Expected ready date passed and the order is not marked ready yet.
+    prisma.order.count({ where: { ...active, status: { in: ["SUBMITTED", "ACCEPTED", "PREPARING"] }, ready_by: { lt: now } } }),
+    prisma.order.count({ where: { vendor_id: vendorId, schedule_events: { some: { kind: "CHANGED", created_at: { gte: since } } } } }),
+    prisma.order.count({ where: { vendor_id: vendorId, fulfilment: { not: "PICKUP_SLOT" }, status: "COMPLETED", completed_at: { gte: since } } }),
+  ]);
+  return { requested, awaiting_customer, confirmed_upcoming, overdue_ready, rescheduled_30d: rescheduled, completed_30d: completed };
+}
+
 function dayKey(d) {
   const x = new Date(d);
   return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
@@ -386,6 +506,7 @@ router.get("/stats", allow("stats.view"), async (req, res, next) => {
         where: { vendor_id: vendor.id, created_at: { gte: since } },
         select: {
           status: true, total_amount: true, created_at: true, accepted_at: true, ready_at: true, customer_id: true, pickup_time: true,
+          fulfilment: true, appointment_for: true,
           items: { select: { quantity: true, subtotal: true, menu_item: { select: { id: true, name: true, image_url: true } } } },
         },
       }),
@@ -431,12 +552,17 @@ router.get("/stats", allow("stats.view"), async (req, res, next) => {
     const top_items = [...itemMap.values()].sort((a, b) => b.qty - a.qty).slice(0, 5);
 
     // prep time & busy hours
-    const prepped = valid.filter((o) => o.accepted_at && o.ready_at);
+    // Slot orders only: arranged orders can take days and would distort a "minutes" average.
+    const prepped = valid.filter((o) => o.fulfilment === "PICKUP_SLOT" && o.accepted_at && o.ready_at);
     const avg_prep_minutes = prepped.length
       ? Math.round(prepped.reduce((s, o) => s + (o.ready_at - o.accepted_at), 0) / prepped.length / 60000)
       : null;
     const hours = Array.from({ length: 24 }, () => 0);
-    for (const o of valid) hours[new Date(o.pickup_time).getHours()] += 1;
+    for (const o of valid) {
+      const at = o.pickup_time || o.appointment_for; // unconfirmed arranged orders have no time yet
+      if (at) hours[new Date(at).getHours()] += 1;
+    }
+    const scheduling = await schedulingStats(vendor.id, since);
 
     const custCounts = new Map();
     for (const o of valid) custCounts.set(o.customer_id, (custCounts.get(o.customer_id) || 0) + 1);
@@ -458,6 +584,7 @@ router.get("/stats", allow("stats.view"), async (req, res, next) => {
       top_items,
       avg_prep_minutes,
       busy_hours: hours,
+      scheduling,
       rating: { average: vendor.rating_avg, count: vendor.rating_count, unreplied },
     });
   } catch (err) {

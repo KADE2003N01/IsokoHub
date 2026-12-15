@@ -98,7 +98,21 @@ test("Production → Offline → Production synchronization, end to end", { skip
     const imp = run("O", "O:prepare-and-import", { path: full.path });
     assert.equal(imp.result.status, "SUCCEEDED", JSON.stringify(imp.result.tally));
     assert.equal(imp.againAlreadyImported, true, "re-importing the same package is a no-op");
-    const m = run("O", "O:inspect-mirror", { vendorUserRef: fx.vendorUserRef, vendorSyncRef: fx.vendorSyncRef, orderCode: fx.orderCode, doomedSyncRef: fx.doomedCategory.syncRef });
+    const m = run("O", "O:inspect-mirror", { vendorUserRef: fx.vendorUserRef, vendorSyncRef: fx.vendorSyncRef, orderCode: fx.orderCode, arrangedCode: fx.arrangedCode, doomedSyncRef: fx.doomedCategory.syncRef });
+    // Scheduling (migration w): the agreed appointment and its full history arrive intact;
+    // actor identity (role + label), environment and timestamps are kept; the address is not.
+    assert.deepEqual(m.vendorScheduling, { fixedHours: false, delivery: true });
+    assert.equal(m.arranged.fulfilment, "DELIVERY_ARRANGED");
+    assert.equal(m.arranged.status, "CONFIRMED");
+    assert.equal(m.arranged.appointmentFor, fx.appointmentFor);
+    assert.equal(m.arranged.pickupTime, null);
+    assert.equal(m.arranged.readyBy, true);
+    assert.equal(m.arranged.version, 2);
+    assert.equal(m.arranged.deliveryAddress, null, "a delivery address is never synchronized");
+    assert.deepEqual(m.arranged.events.map((e) => e.kind), ["REQUESTED", "PROPOSED", "ACCEPTED"]);
+    assert.ok(m.arranged.events.every((e) => e.environment === "PRODUCTION" && e.actorRole && e.actorLabel?.startsWith("user ") && e.actorId === null), "actors by role + label (no local ids)");
+    assert.equal(m.arranged.events[1].reason, "Paint drying");
+    assert.equal(m.arranged.events[1].notice, "SENT");
     assert.deepEqual(m.vendorUser, { syncSource: "PRODUCTION_MIRROR", hasPassword: false, hasTotp: false, hasPhone: false });
     assert.deepEqual(m.vendor, { syncSource: "PRODUCTION", isLocalOnly: false, productionId: fx.vendorId, approval: "APPROVED" });
     assert.equal(m.order.syncSource, "PRODUCTION");
@@ -113,7 +127,7 @@ test("Production → Offline → Production synchronization, end to end", { skip
 
   await t.test("mirrors and orders are read-only offline (database-enforced)", () => {
     const g = run("O", "O:guard", { vendorSyncRef: fx.vendorSyncRef, orderCode: fx.orderCode });
-    for (const k of ["mirrorVendorUpdate", "mirrorMenuDelete", "orderUpdate"]) {
+    for (const k of ["mirrorVendorUpdate", "mirrorMenuDelete", "orderUpdate", "scheduleInsert"]) {
       assert.match(g[k]?.message || "", /ISOKOHUB_MIRROR_READ_ONLY/, k);
       assert.equal(g[k].mapped, "OFFLINE_MIRROR_READ_ONLY", `${k}: API and terminal show a clear 409`);
     }

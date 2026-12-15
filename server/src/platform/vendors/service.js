@@ -118,7 +118,7 @@ async function load(id) {
     where: { id },
     select: {
       ...LIST_SELECT,
-      description: true, opens_at: true, closes_at: true, prep_minutes: true, image_url: true, cover_url: true,
+      description: true, opens_at: true, closes_at: true, fixed_hours: true, pickup_slots: true, pickup_arranged: true, delivery_arranged: true, lead_days: true, prep_minutes: true, image_url: true, cover_url: true,
       reviewed_by: { select: { id: true, name: true, role: true } },
       members: { orderBy: { id: "asc" }, select: { id: true, email: true, title: true, status: true, permissions: true, accepted_at: true, suspended_at: true, removed_at: true, created_at: true, user: { select: { id: true, name: true } } } },
     },
@@ -150,7 +150,8 @@ export async function get(actor, rawId) {
       ...row(v),
       description: v.description,
       phone: v.phone,
-      hours: { opens: v.opens_at, closes: v.closes_at, prepMinutes: v.prep_minutes },
+      hours: { fixed: v.fixed_hours, opens: v.fixed_hours ? v.opens_at : null, closes: v.fixed_hours ? v.closes_at : null, prepMinutes: v.prep_minutes },
+      fulfilment: { pickupSlots: v.pickup_slots, pickupArranged: v.pickup_arranged, deliveryArranged: v.delivery_arranged, leadDays: v.lead_days },
       images: { logo: v.image_url, cover: v.cover_url },
       reviewedAt: v.reviewed_at,
       reviewedBy: v.reviewed_by,

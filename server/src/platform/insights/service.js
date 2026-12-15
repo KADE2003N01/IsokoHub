@@ -117,7 +117,7 @@ export async function orders(actor, query = {}) {
   if (query.vendorId && /^\d+$/.test(query.vendorId)) where.vendor_id = Number(query.vendorId);
   if (query.q) where.code = { contains: String(query.q).trim(), mode: "insensitive" };
   const [items, total] = await Promise.all([
-    prisma.order.findMany({ where, orderBy: { created_at: "desc" }, take: p.take, skip: p.skip, select: { id: true, code: true, status: true, total_amount: true, discount: true, payment_method: true, payment_status: true, pickup_time: true, created_at: true, cancel_reason: true, cancelled_by: true, vendor: { select: { id: true, shop_name: true } }, customer: { select: { id: true, name: true } }, _count: { select: { items: true } } } }),
+    prisma.order.findMany({ where, orderBy: { created_at: "desc" }, take: p.take, skip: p.skip, select: { id: true, code: true, status: true, total_amount: true, discount: true, payment_method: true, payment_status: true, pickup_time: true, fulfilment: true, schedule_status: true, appointment_for: true, requested_for: true, created_at: true, cancel_reason: true, cancelled_by: true, vendor: { select: { id: true, shop_name: true } }, customer: { select: { id: true, name: true } }, _count: { select: { items: true } } } }),
     prisma.order.count({ where }),
   ]);
   return pageResult(items, total, p);
@@ -126,10 +126,11 @@ export async function orders(actor, query = {}) {
 export async function order(actor, rawId) {
   authorize(actor, { permission: "orders.view" });
   const id = parseId(rawId, "Order");
-  const o = await prisma.order.findUnique({ where: { id }, include: { items: { include: { menu_item: { select: { name: true } } } }, vendor: { select: { id: true, shop_name: true } }, customer: { select: { id: true, name: true } }, support_cases: { select: { id: true, reference: true, status: true } } } });
+  const o = await prisma.order.findUnique({ where: { id }, include: { items: { include: { menu_item: { select: { name: true } } } }, vendor: { select: { id: true, shop_name: true } }, customer: { select: { id: true, name: true } }, support_cases: { select: { id: true, reference: true, status: true } }, schedule_events: { orderBy: { id: "asc" }, select: { id: true, kind: true, status_after: true, for_at: true, production_from: true, production_to: true, ready_by: true, reason: true, actor_role: true, environment: true, notice_status: true, created_at: true } } } });
   if (!o) throw NOT_FOUND("Order");
-  const { payment_phone, ...safe } = o; // the mobile-money number isn't needed for monitoring
-  return { order: { ...safe, payment_phone_on_file: !!payment_phone } };
+  // Neither the mobile-money number nor a delivery address is needed for monitoring.
+  const { payment_phone, delivery_address, ...safe } = o;
+  return { order: { ...safe, payment_phone_on_file: !!payment_phone, delivery_address_on_file: !!delivery_address } };
 }
 
 export async function payments(actor) {

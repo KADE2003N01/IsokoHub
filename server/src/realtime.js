@@ -91,6 +91,8 @@ export function orderEvent(order) {
     payment_status: order.payment_status,
     vendor_id: order.vendor_id,
     pickup_time: order.pickup_time,
+    fulfilment: order.fulfilment,
+    schedule_status: order.schedule_status ?? null,
     at: new Date().toISOString(),
   };
 }

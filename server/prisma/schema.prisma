@@ -43,7 +43,7 @@ model User {
   /// Bumped on password change/reset; session tokens carrying an older value stop working.
   token_version             Int                      @default(0)
   /// Controls fresh two-factor prompts for sensitive portal actions; login 2FA remains required.
-  action_2fa_required        Boolean                  @default(true)
+  action_2fa_required       Boolean                  @default(true)
   created_at                DateTime                 @default(now())
   /// Set when the platform suspends the account (with a reason). Null = not suspended.
   suspended_at              DateTime?
@@ -149,6 +149,16 @@ model Vendor {
   closes_at              String               @default("20:00")
   prep_minutes           Int                  @default(15)
   slot_capacity          Int                  @default(8)
+  /// false = no fixed opening hours: the shop takes orders whenever it is switched on
+  /// (opens_at/closes_at are kept but not applied).
+  fixed_hours            Boolean              @default(true)
+  /// How customers receive orders; at least one is on (CHECK constraint).
+  pickup_slots           Boolean              @default(true)
+  pickup_arranged        Boolean              @default(false)
+  delivery_arranged      Boolean              @default(false)
+  /// Usual number of days the shop needs to make an arranged order (null = not set).
+  /// The earliest day customers can request; each order still gets its own dates.
+  lead_days              Int?
   rating_avg             Float                @default(0)
   rating_count           Int                  @default(0)
   created_at             DateTime             @default(now())
@@ -217,11 +227,14 @@ model MenuItem {
   /// the business can't re-publish it. Kept (not deleted) so past orders and audit stay intact.
   removed_at             DateTime?
   removed_reason         String?
-  sync_ref               String               @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  is_local_only          Boolean              @default(false)
+  /// Place in the slideshow at the top of the shop page (1 = first, at most 8). Null = not shown
+  /// there (migration v). Chosen by the business; presentation only, not synchronized.
+  showcase_position      Int?
+  sync_ref               String           @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  is_local_only          Boolean          @default(false)
   sync_source            String?
-  production_id          Int?                 @unique
-  updated_at             DateTime             @default(now())
+  production_id          Int?             @unique
+  updated_at             DateTime         @default(now())
   order_items            OrderItem[]
   collection_items       CollectionItem[]
 
@@ -265,8 +278,8 @@ model Collection {
   archived_at            DateTime?
   created_at             DateTime         @default(now())
   updated_at             DateTime         @updatedAt
-  sync_ref               String               @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  is_local_only          Boolean              @default(false)
+  sync_ref               String           @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  is_local_only          Boolean          @default(false)
   sync_source            String?
   items                  CollectionItem[]
 
@@ -286,6 +299,56 @@ model CollectionItem {
   @@unique([collection_id, menu_item_id])
   @@index([collection_id, position])
   @@index([menu_item_id])
+}
+
+enum FulfilmentMethod {
+  PICKUP_SLOT
+  PICKUP_ARRANGED
+  DELIVERY_ARRANGED
+}
+
+/// Requested -> (vendor reviewing) -> proposed <-> requested ... -> confirmed; cancelled = the
+/// arrangement (not the order) was called off and a new one is needed.
+enum ScheduleStatus {
+  REQUESTED
+  REVIEWING
+  PROPOSED
+  CONFIRMED
+  CANCELLED
+}
+
+enum ScheduleEventKind {
+  REQUESTED
+  ESTIMATED
+  CONFIRMED
+  PROPOSED
+  CHANGED
+  ACCEPTED
+  DECLINED
+  CANCELLED
+}
+
+/// Append-only history of an order's collection/delivery arrangement (who, what, when, where).
+model OrderScheduleEvent {
+  id              Int               @id @default(autoincrement())
+  order_id        Int
+  order           Order             @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  kind            ScheduleEventKind
+  status_after    ScheduleStatus
+  for_at          DateTime?
+  production_from DateTime?
+  production_to   DateTime?
+  ready_by        DateTime?
+  reason          String?
+  actor_id        Int?
+  actor_role      Role?
+  actor_label     String?
+  environment     String
+  /// Notification outcome for the other party: SENT, CAPTURED (offline/dev console), FAILED, NONE.
+  notice_status   String?
+  created_at      DateTime          @default(now())
+
+  @@index([order_id, id])
 }
 
 enum OrderStatus {
@@ -310,20 +373,39 @@ enum PaymentStatus {
 }
 
 model Order {
-  id               Int           @id @default(autoincrement())
-  code             String        @unique
+  id               Int                  @id @default(autoincrement())
+  code             String               @unique
   customer_id      Int
-  customer         User          @relation(fields: [customer_id], references: [id])
+  customer         User                 @relation(fields: [customer_id], references: [id])
   vendor_id        Int
-  vendor           Vendor        @relation(fields: [vendor_id], references: [id])
-  status           OrderStatus   @default(SUBMITTED)
-  pickup_time      DateTime
+  vendor           Vendor               @relation(fields: [vendor_id], references: [id])
+  status           OrderStatus          @default(SUBMITTED)
+  /// The 10-minute pickup slot. Only for PICKUP_SLOT orders; NULL for arranged orders.
+  pickup_time      DateTime?
+  fulfilment       FulfilmentMethod     @default(PICKUP_SLOT)
+  /// Arranged orders only (NULL for pickup-slot orders). See OrderScheduleEvent for history.
+  schedule_status  ScheduleStatus?
+  /// The customer's original requested date/time. Never changed after the order is placed.
+  requested_for    DateTime?
+  /// The open proposal waiting for the other party, and who made it (CUSTOMER or VENDOR).
+  proposal_for     DateTime?
+  proposal_by      Role?
+  /// The agreed appointment (set only once both parties have agreed).
+  appointment_for  DateTime?
+  /// The vendor's estimates: production period and expected ready date.
+  production_from  DateTime?
+  production_to    DateTime?
+  ready_by         DateTime?
+  schedule_note    String?
+  delivery_address String?
+  /// Bumped on every scheduling change; writes must name the version they saw (409 otherwise).
+  schedule_version Int                  @default(0)
   subtotal         Int
-  discount         Int           @default(0)
+  discount         Int                  @default(0)
   total_amount     Int
   promo_code       String?
-  payment_method   PaymentMethod @default(CASH)
-  payment_status   PaymentStatus @default(PENDING)
+  payment_method   PaymentMethod        @default(CASH)
+  payment_status   PaymentStatus        @default(PENDING)
   payment_phone    String?
   note             String?
   cancel_reason    String?
@@ -333,13 +415,14 @@ model Order {
   accepted_at      DateTime?
   ready_at         DateTime?
   completed_at     DateTime?
-  created_at       DateTime      @default(now())
-  updated_at       DateTime      @updatedAt
-  production_id    Int?          @unique
+  created_at       DateTime             @default(now())
+  updated_at       DateTime             @updatedAt
+  production_id    Int?                 @unique
   sync_source      String?
   items            OrderItem[]
   review           Review?
   support_cases    SupportCase[]
+  schedule_events  OrderScheduleEvent[]
 
   @@index([vendor_id, status])
   @@index([customer_id])
@@ -395,20 +478,20 @@ model ReviewPhoto {
 }
 
 model Promo {
-  id          Int       @id @default(autoincrement())
-  vendor_id   Int
-  vendor      Vendor    @relation(fields: [vendor_id], references: [id], onDelete: Cascade)
-  code        String
-  percent_off Int
-  min_order   Int       @default(0)
-  max_uses    Int?
-  used_count  Int       @default(0)
-  expires_at  DateTime?
-  is_active   Boolean   @default(true)
-  created_at  DateTime  @default(now())
-  production_id Int?    @unique
-  sync_source String?
-  updated_at  DateTime  @default(now())
+  id            Int       @id @default(autoincrement())
+  vendor_id     Int
+  vendor        Vendor    @relation(fields: [vendor_id], references: [id], onDelete: Cascade)
+  code          String
+  percent_off   Int
+  min_order     Int       @default(0)
+  max_uses      Int?
+  used_count    Int       @default(0)
+  expires_at    DateTime?
+  is_active     Boolean   @default(true)
+  created_at    DateTime  @default(now())
+  production_id Int?      @unique
+  sync_source   String?
+  updated_at    DateTime  @default(now())
 
   @@unique([vendor_id, code])
   @@index([updated_at, id])
@@ -438,36 +521,36 @@ enum PlatformAdminStatus {
 /// Extra data for a PLATFORM_ADMIN account: what they may do and who appointed them.
 /// The owner has every permission implicitly and has no row here.
 model PlatformAdmin {
-  user_id                        Int                   @id
-  user                           User                  @relation("PlatformAdminUser", fields: [user_id], references: [id], onDelete: Cascade)
+  user_id                          Int                   @id
+  user                             User                  @relation("PlatformAdminUser", fields: [user_id], references: [id], onDelete: Cascade)
   /// Fixed permission strings from src/platform/permissions.js.
-  permissions                    String[]              @default([])
-  status                         PlatformAdminStatus   @default(ACTIVE)
-  appointed_by_id                Int?
-  appointed_by                   User?                 @relation("PlatformAdminAppointedBy", fields: [appointed_by_id], references: [id], onDelete: SetNull)
-  created_at                     DateTime              @default(now())
-  updated_at                     DateTime              @updatedAt
+  permissions                      String[]              @default([])
+  status                           PlatformAdminStatus   @default(ACTIVE)
+  appointed_by_id                  Int?
+  appointed_by                     User?                 @relation("PlatformAdminAppointedBy", fields: [appointed_by_id], references: [id], onDelete: SetNull)
+  created_at                       DateTime              @default(now())
+  updated_at                       DateTime              @updatedAt
   // Migration 7: appointment, link to the person's marketplace account, onboarding.
-  appointment_source             AppointmentSource     @default(LEGACY_CLI)
-  appointment_reason             String?
+  appointment_source               AppointmentSource     @default(LEGACY_CLI)
+  appointment_reason               String?
   /// The person's own customer/vendor account (left untouched). At most one non-revoked
   /// administrator per marketplace account (partial unique index in migration 7).
-  linked_user_id                 Int?
-  linked_user                    User?                 @relation("PlatformAdminLinkedUser", fields: [linked_user_id], references: [id], onDelete: SetNull)
-  application_id                 Int?                  @unique
-  application                    Application?          @relation(fields: [application_id], references: [id], onDelete: SetNull)
-  invitation_accepted_at         DateTime?
-  recovery_codes_acknowledged_at DateTime?
-  activated_at                   DateTime?
-  activated_by_id                Int?
-  activated_by                   User?                 @relation("PlatformAdminActivatedBy", fields: [activated_by_id], references: [id], onDelete: SetNull)
+  linked_user_id                   Int?
+  linked_user                      User?                 @relation("PlatformAdminLinkedUser", fields: [linked_user_id], references: [id], onDelete: SetNull)
+  application_id                   Int?                  @unique
+  application                      Application?          @relation(fields: [application_id], references: [id], onDelete: SetNull)
+  invitation_accepted_at           DateTime?
+  recovery_codes_acknowledged_at   DateTime?
+  activated_at                     DateTime?
+  activated_by_id                  Int?
+  activated_by                     User?                 @relation("PlatformAdminActivatedBy", fields: [activated_by_id], references: [id], onDelete: SetNull)
   /// Separate Admin Portal login alias. Marketplace email ownership and account data stay untouched.
-  signin_email                    String?               @unique
-  pending_signin_email            String?               @unique
+  signin_email                     String?               @unique
+  pending_signin_email             String?               @unique
   pending_signin_email_verified_at DateTime?
-  signin_email_approved_at        DateTime?
+  signin_email_approved_at         DateTime?
   signin_email_approved_by_id      Int?
-  responsibilities               AdminResponsibility[]
+  responsibilities                 AdminResponsibility[]
 }
 
 enum AppointmentSource {
@@ -1043,16 +1126,16 @@ model CaseEvent {
 
 /// Managed marketplace categories. MenuItem.category stays free text; vendors pick from these.
 model Category {
-  id          Int      @id @default(autoincrement())
-  name        String   @unique
-  slug        String   @unique
-  description String?
-  is_active   Boolean  @default(true)
-  sort_order  Int      @default(0)
-  created_at  DateTime @default(now())
-  updated_at  DateTime @updatedAt
-  sync_ref      String  @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  is_local_only Boolean @default(false)
+  id            Int      @id @default(autoincrement())
+  name          String   @unique
+  slug          String   @unique
+  description   String?
+  is_active     Boolean  @default(true)
+  sort_order    Int      @default(0)
+  created_at    DateTime @default(now())
+  updated_at    DateTime @updatedAt
+  sync_ref      String   @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  is_local_only Boolean  @default(false)
   sync_source   String?
 
   @@index([updated_at, id])

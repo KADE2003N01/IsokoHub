@@ -77,8 +77,9 @@ export async function pickupSlots(vendor, now = new Date()) {
   const step = SLOT_MINUTES * 60000;
   const earliest = new Date(now.getTime() + vendor.prep_minutes * 60000);
   let t = new Date(Math.ceil(earliest.getTime() / step) * step);
-  const close = hhmm(vendor.closes_at);
-  const open = hhmm(vendor.opens_at);
+  // No fixed opening hours: slots run until the end of the day.
+  const close = vendor.fixed_hours === false ? 24 * 60 - 1 : hhmm(vendor.closes_at);
+  const open = vendor.fixed_hours === false ? 0 : hhmm(vendor.opens_at);
   const times = [];
   while (times.length < 24 && t.getDate() === now.getDate()) {
     const m = t.getHours() * 60 + t.getMinutes();

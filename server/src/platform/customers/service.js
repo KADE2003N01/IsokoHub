@@ -113,7 +113,7 @@ export async function orders(actor, rawId, query = {}) {
   const p = paging(query);
   const where = { customer_id: id };
   const [items, total] = await Promise.all([
-    prisma.order.findMany({ where, orderBy: { created_at: "desc" }, take: p.take, skip: p.skip, select: { id: true, code: true, status: true, subtotal: true, discount: true, total_amount: true, payment_method: true, payment_status: true, pickup_time: true, created_at: true, cancel_reason: true, vendor: { select: { id: true, shop_name: true } }, _count: { select: { items: true } } } }),
+    prisma.order.findMany({ where, orderBy: { created_at: "desc" }, take: p.take, skip: p.skip, select: { id: true, code: true, status: true, subtotal: true, discount: true, total_amount: true, payment_method: true, payment_status: true, pickup_time: true, fulfilment: true, schedule_status: true, appointment_for: true, requested_for: true, created_at: true, cancel_reason: true, vendor: { select: { id: true, shop_name: true } }, _count: { select: { items: true } } } }),
     prisma.order.count({ where }),
   ]);
   return pageResult(items, total, p);

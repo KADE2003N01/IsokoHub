@@ -25,6 +25,12 @@ const VENDOR_PUBLIC = {
   opens_at: true,
   closes_at: true,
   prep_minutes: true,
+  // Scheduling: no fixed hours = "taking orders" whenever switched on; how orders are received.
+  fixed_hours: true,
+  pickup_slots: true,
+  pickup_arranged: true,
+  delivery_arranged: true,
+  lead_days: true,
   rating_avg: true,
   rating_count: true,
   // When the business joined IsokoHub (for "new businesses"); not a verification date.
@@ -125,7 +131,7 @@ router.get("/vendors/:id/slots", async (req, res, next) => {
   try {
     const vendor = await prisma.vendor.findFirst({ where: { id: toInt(req.params.id), ...VISIBLE_VENDOR } });
     if (!vendor) throw new AppError("Shop not found", 404);
-    res.json({ slots: vendor.is_open ? await pickupSlots(vendor) : [], slot_minutes: 10 });
+    res.json({ slots: vendor.is_open && vendor.pickup_slots ? await pickupSlots(vendor) : [], slot_minutes: 10 });
   } catch (err) {
     next(err);
   }

@@ -112,6 +112,8 @@ function signInMethods(hasPassword, hasGoogle) {
 // ── Vendors ──
 /** "Open now" only when it can be worked out: the shop's own switch AND its hours (local time). */
 function openNow(v, now = new Date()) {
+  // No fixed opening hours: open whenever the shop's own switch is on (never "closed" for lack of hours).
+  if (v.fixed_hours === false) return !!v.is_open;
   const open = hhmm(v.opens_at);
   const close = hhmm(v.closes_at);
   if (!Number.isFinite(open) || !Number.isFinite(close)) return null;
@@ -125,7 +127,7 @@ export async function enrichVendors(actor, page) {
   const list = ids(page.items);
   const rows = list.length
     ? await prisma.$queryRaw`
-      SELECT v.id, v.phone AS shop_phone, v.opens_at, v.closes_at, v.is_open, v.prep_minutes, v.slot_capacity,
+      SELECT v.id, v.phone AS shop_phone, v.opens_at, v.closes_at, v.fixed_hours, v.pickup_slots, v.pickup_arranged, v.delivery_arranged, v.is_open, v.prep_minutes, v.slot_capacity,
              v.reviewed_at, v.rejection_reason, v.suspended_at, v.suspended_reason,
              u.phone AS owner_phone, rb.name AS reviewed_by,
              (SELECT coalesce(sum(o.total_amount), 0)::float8 FROM "Order" o WHERE o.vendor_id = v.id AND o.status = 'COMPLETED') AS revenue,
@@ -149,7 +151,8 @@ export async function enrichVendors(actor, page) {
         cuisineIfFood: food ? b.cuisine : null,
         shopPhone: x.shop_phone ?? null,
         owner: { ...b.owner, phone: x.owner_phone ?? null },
-        hours: x.opens_at && x.closes_at ? `${x.opens_at}–${x.closes_at}` : null,
+        hours: x.fixed_hours === false ? "No fixed hours (by arrangement)" : x.opens_at && x.closes_at ? `${x.opens_at}–${x.closes_at}` : null,
+        fulfilment: x.id ? [x.pickup_slots && "Pickup slots", x.pickup_arranged && "Pickup by arrangement", x.delivery_arranged && "Delivery by arrangement"].filter(Boolean) : null,
         acceptingOrders: x.is_open ?? null,
         // A hidden business (not approved, or suspended) is never open to customers.
         openNow: x.opens_at ? !!b.visible && openNow(x) : null,

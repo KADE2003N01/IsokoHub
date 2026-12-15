@@ -47,11 +47,24 @@ const STEPS = {
     const imageName = `${Date.now()}-${"a1b2c3d4e5f6"}.png`;
     fs.mkdirSync(process.env.ISOKOHUB_UPLOAD_DIR, { recursive: true });
     fs.writeFileSync(path.join(process.env.ISOKOHUB_UPLOAD_DIR, imageName), png);
-    const vendor = await prisma.vendor.create({ data: { user_id: vendorUser.id, shop_name: "Mirror Shop", location: "Huye", phone: "0780000001", approval_status: "APPROVED", image_url: `/uploads/${imageName}` } });
+    const vendor = await prisma.vendor.create({ data: { user_id: vendorUser.id, shop_name: "Mirror Shop", location: "Huye", phone: "0780000001", approval_status: "APPROVED", image_url: `/uploads/${imageName}`, fixed_hours: false, delivery_arranged: true } });
     const m1 = await prisma.menuItem.create({ data: { vendor_id: vendor.id, name: "Rice bowl", price: 1500 } });
     const m2 = await prisma.menuItem.create({ data: { vendor_id: vendor.id, name: "Beans", price: 800 } });
     const order = await prisma.order.create({ data: { code: `E2E-${run}`, customer_id: customer.id, vendor_id: vendor.id, pickup_time: new Date(), subtotal: 1500, total_amount: 1500, items: { create: [{ menu_item_id: m1.id, quantity: 1, unit_price: 1500, subtotal: 1500 }] } } });
-    return { imageUrl: `/uploads/${imageName}`, imageSha: crypto.createHash("sha256").update(png).digest("hex"), vendorUserRef: vendorUser.user_ref, customerRef: customer.user_ref, vendorSyncRef: vendor.sync_ref, vendorId: vendor.id, m1: { id: m1.id, syncRef: m1.sync_ref }, m2: { id: m2.id, syncRef: m2.sync_ref }, categorySyncRef: category.sync_ref, doomedCategory: { id: doomed.id, syncRef: doomed.sync_ref }, orderCode: order.code };
+    // An arranged delivery order with a negotiated appointment (migration w).
+    const day = (n) => new Date(Date.now() + n * 864e5);
+    const arranged = await prisma.order.create({ data: {
+      code: `E2E-A-${run}`, customer_id: customer.id, vendor_id: vendor.id, subtotal: 800, total_amount: 800, fulfilment: "DELIVERY_ARRANGED",
+      schedule_status: "CONFIRMED", requested_for: day(3), appointment_for: day(5), production_from: day(1), production_to: day(4), ready_by: day(4),
+      delivery_address: "Private address must never sync", schedule_note: "Gate code at the shop", schedule_version: 2,
+      items: { create: [{ menu_item_id: m2.id, quantity: 1, unit_price: 800, subtotal: 800 }] },
+      schedule_events: { create: [
+        { kind: "REQUESTED", status_after: "REQUESTED", for_at: day(3), actor_id: customer.id, actor_role: "CUSTOMER", actor_label: `user ${customer.user_ref}`, environment: "PRODUCTION" },
+        { kind: "PROPOSED", status_after: "PROPOSED", for_at: day(5), reason: "Paint drying", actor_id: vendorUser.id, actor_role: "VENDOR", actor_label: `user ${vendorUser.user_ref}`, environment: "PRODUCTION", notice_status: "SENT" },
+        { kind: "ACCEPTED", status_after: "CONFIRMED", for_at: day(5), actor_id: customer.id, actor_role: "CUSTOMER", actor_label: `user ${customer.user_ref}`, environment: "PRODUCTION" },
+      ] },
+    } });
+    return { arrangedCode: arranged.code, appointmentFor: arranged.appointment_for.toISOString(), imageUrl: `/uploads/${imageName}`, imageSha: crypto.createHash("sha256").update(png).digest("hex"), vendorUserRef: vendorUser.user_ref, customerRef: customer.user_ref, vendorSyncRef: vendor.sync_ref, vendorId: vendor.id, m1: { id: m1.id, syncRef: m1.sync_ref }, m2: { id: m2.id, syncRef: m2.sync_ref }, categorySyncRef: category.sync_ref, doomedCategory: { id: doomed.id, syncRef: doomed.sync_ref }, orderCode: order.code };
   },
   async "keygen"() {
     const actor = await owner();
@@ -88,6 +101,13 @@ const STEPS = {
       vendorUser: vendorUser && { syncSource: vendorUser.sync_source, hasPassword: vendorUser.password_hash != null, hasTotp: vendorUser.totp_secret_enc != null, hasPhone: vendorUser.phone != null },
       vendor: vendor && { syncSource: vendor.sync_source, isLocalOnly: vendor.is_local_only, productionId: vendor.production_id, approval: vendor.approval_status },
       order: order && { productionId: order.production_id, syncSource: order.sync_source },
+      arranged: await (async () => {
+        if (!args.arrangedCode) return null;
+        const o = await prisma.order.findFirst({ where: { code: args.arrangedCode }, include: { schedule_events: { orderBy: { id: "asc" } } } });
+        return o && { fulfilment: o.fulfilment, status: o.schedule_status, appointmentFor: o.appointment_for?.toISOString(), pickupTime: o.pickup_time, deliveryAddress: o.delivery_address, readyBy: !!o.ready_by, version: o.schedule_version,
+          events: o.schedule_events.map((e) => ({ kind: e.kind, actorRole: e.actor_role, actorLabel: e.actor_label, environment: e.environment, reason: e.reason, notice: e.notice_status, actorId: e.actor_id })) };
+      })(),
+      vendorScheduling: vendor && { fixedHours: vendor.fixed_hours, delivery: vendor.delivery_arranged },
       menuItems: await prisma.menuItem.count({ where: { vendor_id: vendor?.id ?? -1 } }),
       doomedCategoryPresent: Boolean(await prisma.category.findUnique({ where: { sync_ref: args.doomedSyncRef } })),
       outboxEntries: await prisma.syncOutbox.count(),
@@ -106,6 +126,7 @@ const STEPS = {
       mirrorVendorUpdate: await expectError(() => prisma.vendor.update({ where: { id: vendor.id }, data: { shop_name: "Edited offline" } })),
       mirrorMenuDelete: await expectError(() => prisma.menuItem.deleteMany({ where: { vendor_id: vendor.id } })),
       orderUpdate: await expectError(() => prisma.order.update({ where: { id: order.id }, data: { status: "CANCELLED" } })),
+      scheduleInsert: await expectError(() => prisma.orderScheduleEvent.create({ data: { order_id: order.id, kind: "PROPOSED", status_after: "PROPOSED", environment: "OFFLINE" } })),
       unchanged: (await prisma.vendor.findUnique({ where: { id: vendor.id } })).shop_name,
     };
   },
