@@ -24,6 +24,7 @@ import { writePackage, verifyPackage, peekManifest, fileEligible, PackageVerific
 import { newManifestId } from "./extract.js";
 import { finishRun, startRun, processInstanceId } from "./runs.js";
 import { assertCapacity } from "../operations/storage.js";
+import { routineReason } from "../platform/reasons.js";
 
 const MAX_RETRIES = 5;
 const pkgShape = (p) => p && ({ manifestId: p.manifest_id, type: p.package_type, direction: p.direction, environment: p.environment_id, status: p.status, entityCount: p.entity_count, payloadHash: p.payload_hash, signedBy: p.signing_key_fingerprint, submittedBy: p.origin_actor_label, assembledAt: p.assembled_at, exportedAt: p.exported_at, transferredAt: p.transferred_at, receivedAt: p.received_at, validatedAt: p.validated_at, acceptedAt: p.accepted_at, rejectedAt: p.rejected_at, abandonedAt: p.abandoned_at, importedAt: p.imported_at, confirmedAt: p.confirmed_at, rejectionReason: p.rejection_reason, path: p.package_path, sealed: p.sealed });
@@ -193,7 +194,7 @@ export async function confirm(actor, { receiptPath, reason: rawReason } = {}, re
 export async function requeue(actor, { id: rawId, reason: rawReason } = {}, req = null) {
   authorize(actor, { ownerOnly: true, kind: "grant" });
   requireSyncRole("OFFLINE");
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   const id = Number(rawId);
   const row = Number.isSafeInteger(id) ? await prisma.syncOutbox.findUnique({ where: { id } }) : null;
   if (!row) throw NOT_FOUND("Outbox entry");

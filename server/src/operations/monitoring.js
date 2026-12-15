@@ -16,6 +16,7 @@ import * as audit from "../platform/audit.js";
 import { authorize, auditActor, auditDetails, parseReason, CONFLICT, NOT_FOUND } from "../platform/actors.js";
 import { AppError } from "../utils/errors.js";
 import { canonicalBytes } from "../sync/canonical.js";
+import { routineReason } from "../platform/reasons.js";
 
 const STAGES = ["OBSERVATION", "SHADOW", "REVIEW", "ACTIVE", "RETIRED"];
 const ownerRead = (actor) => authorize(actor, { ownerOnly: true, kind: "read" });
@@ -230,7 +231,7 @@ async function snapshot(db, type, id) {
 
 export async function openInvestigation(actor, { title, subjectType, subjectId, alertIds = [], assignedTo, reason: rawReason }, req = null) {
   ownerChange(actor);
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   if (!title || String(title).trim().length < 5) throw new AppError("Give a title (at least 5 characters).", 400, "VALIDATION");
   if (!SUBJECTS.has(subjectType)) throw new AppError(`Subject type must be one of ${[...SUBJECTS].join(", ")}.`, 400, "VALIDATION");
   const ids = [...new Set((alertIds || []).map(Number).filter(Number.isSafeInteger))];
@@ -259,7 +260,7 @@ const open = (inv) => { if (inv.status === "CLOSED") throw CONFLICT("This invest
 
 export async function addNote(actor, { investigation, note, reason: rawReason }, req = null) {
   ownerChange(actor);
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   const inv = await invOr404(investigation); open(inv);
   if (!note || String(note).trim().length < 3) throw new AppError("Write the note.", 400, "VALIDATION");
   return prisma.$transaction(async (tx) => {
@@ -273,7 +274,7 @@ export async function addNote(actor, { investigation, note, reason: rawReason },
 /** Preserves the audit trail of the subject (bounded) as evidence. */
 export async function collectAuditEvidence(actor, { investigation, reason: rawReason }, req = null) {
   ownerChange(actor);
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   const inv = await invOr404(investigation); open(inv);
   if (!inv.subject_id) throw CONFLICT("This investigation has no subject record.");
   const rows = await prisma.auditLog.findMany({ where: { OR: [{ target_type: inv.subject_type, target_id: inv.subject_id }, ...(inv.subject_type === "User" ? [{ actor_id: Number(inv.subject_id) || -1 }] : [])] }, orderBy: { id: "desc" }, take: 500, select: { id: true, action: true, actor_role: true, actor_label: true, target_type: true, target_id: true, reason: true, environment: true, created_at: true } });
@@ -286,7 +287,7 @@ export async function collectAuditEvidence(actor, { investigation, reason: rawRe
 
 export async function assign(actor, { investigation, assignedTo, reason: rawReason }, req = null) {
   ownerChange(actor);
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   const inv = await invOr404(investigation); open(inv);
   return prisma.$transaction(async (tx) => {
     await tx.investigation.update({ where: { id: inv.id }, data: { assigned_to_label: assignedTo ? String(assignedTo).slice(0, 120) : null } });
@@ -298,7 +299,7 @@ export async function assign(actor, { investigation, assignedTo, reason: rawReas
 const OUTCOMES = new Set(["CONFIRMED", "NOT_CONFIRMED", "FALSE_POSITIVE", "INCONCLUSIVE"]);
 export async function recordFindings(actor, { investigation, finding, outcome, reason: rawReason }, req = null) {
   ownerChange(actor);
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   const inv = await invOr404(investigation); open(inv);
   const o = String(outcome || "").toUpperCase();
   if (!OUTCOMES.has(o)) throw new AppError(`Outcome must be one of ${[...OUTCOMES].join(", ")}.`, 400, "VALIDATION");
@@ -314,13 +315,15 @@ export async function recordFindings(actor, { investigation, finding, outcome, r
 
 export async function close(actor, { investigation, resolution, reason: rawReason }, req = null) {
   ownerChange(actor);
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   const inv = await invOr404(investigation); open(inv);
   if (inv.status !== "FINDINGS_RECORDED") throw CONFLICT("Record the findings before closing.");
+  const resolutionText = String(resolution || reason || "").trim();
+  if (!resolutionText) throw new AppError("Write the resolution (or a reason) before closing.", 400, "VALIDATION");
   const pending = await prisma.enforcementAction.count({ where: { investigation_id: inv.id, status: { in: ["PROPOSED", "APPROVED"] } } });
   if (pending) throw CONFLICT(`${pending} enforcement action(s) are still waiting for a decision.`);
   return prisma.$transaction(async (tx) => {
-    await tx.investigation.update({ where: { id: inv.id }, data: { status: "CLOSED", resolution: String(resolution || reason).slice(0, 2000), closed_at: new Date(), closed_by_label: actor.label } });
+    await tx.investigation.update({ where: { id: inv.id }, data: { status: "CLOSED", resolution: resolutionText.slice(0, 2000), closed_at: new Date(), closed_by_label: actor.label } });
     await audit.record({ actor: auditActor(actor), action: "investigation.closed", target: { type: "Investigation", id: inv.id }, reason, details: auditDetails(actor, { outcome: inv.outcome }), req }, tx);
     return { reference: inv.reference, status: "CLOSED" };
   });
@@ -328,7 +331,7 @@ export async function close(actor, { investigation, resolution, reason: rawReaso
 
 export async function reopen(actor, { investigation, reason: rawReason }, req = null) {
   ownerChange(actor);
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   const inv = await invOr404(investigation);
   if (inv.status !== "CLOSED") throw CONFLICT("Only a closed investigation can be reopened.");
   return prisma.$transaction(async (tx) => {

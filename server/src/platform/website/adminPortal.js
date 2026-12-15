@@ -2,6 +2,7 @@
 import prisma from "../../utils/prisma.js";
 import * as audit from "../audit.js";
 import { authorize, auditActor, auditDetails, parseReason } from "../actors.js";
+import { routineReason } from "../reasons.js";
 
 const KEY = "site.admin-portal";
 const PERMISSION = "website.manage";
@@ -42,7 +43,7 @@ export async function get(actor) {
 
 export async function update(actor, input, req = null) {
   authorize(actor, { permission: PERMISSION, kind: "change" });
-  const reason = parseReason(input?.reason);
+  const reason = await routineReason(input?.reason);
   const before = await read();
   const after = clean(input);
   const by = auditActor(actor).id;

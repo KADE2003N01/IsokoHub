@@ -16,6 +16,7 @@ import { AppError } from "../../utils/errors.js";
 import * as audit from "../audit.js";
 import { authorize, auditActor, auditDetails, parseReason } from "../actors.js";
 import { storeImage, deleteImageKitFile } from "../../services/imageKit.js";
+import { routineReason } from "../reasons.js";
 
 const CONTENT_KEY = "site.content";
 const MEDIA_KEY = "site.media";
@@ -307,7 +308,7 @@ export async function deleteMedia(actor, rawId, input = {}, req = null) {
         err.extra = { usedIn };
         throw err;
       }
-      reason = parseReason(input.reason);
+      reason = await routineReason(input.reason);
       const next = {};
       const changes = [];
       for (const [spot, list] of Object.entries(spots)) {
@@ -351,7 +352,7 @@ export async function publishPage(actor, rawPage, input, req = null) {
   assertCanManage(actor);
   const page = PAGES.find((p) => p.key === rawPage);
   if (!page) throw new AppError("Unknown page.", 404, "NOT_FOUND");
-  const reason = parseReason(input?.reason);
+  const reason = await routineReason(input?.reason);
   const incoming = input?.spots && typeof input.spots === "object" ? input.spots : {};
   for (const spot of Object.keys(incoming)) if (SPOT_PAGE.get(spot) !== page.key) throw bad("A block was placed in a spot that isn't on this page.");
   await prisma.$transaction(async (tx) => {

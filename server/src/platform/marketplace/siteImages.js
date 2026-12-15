@@ -15,6 +15,7 @@ import { AppError } from "../../utils/errors.js";
 import * as audit from "../audit.js";
 import { authorize, auditActor, auditDetails, parseReason } from "../actors.js";
 import { storeImage, deleteImageKitFile } from "../../services/imageKit.js";
+import { routineReason } from "../reasons.js";
 
 const KEY = "site.images";
 const PERMISSION = "website.manage";
@@ -125,7 +126,7 @@ export async function replace(actor, rawSlot, file, rawReason, req = null) {
     authorize(actor, { permission: PERMISSION, kind: "change" });
     const slot = slotOf(rawSlot);
     if (!file) throw new AppError("Choose an image (JPG, PNG or WebP, up to 4 MB).", 400, "VALIDATION");
-    const reason = parseReason(rawReason);
+    const reason = await routineReason(rawReason);
     stored = await storeImage(file, "banners");
     const previous = await write(actor, slot, stored, reason, req);
     committed = true;
@@ -143,7 +144,7 @@ export async function replace(actor, rawSlot, file, rawReason, req = null) {
 export async function reset(actor, rawSlot, rawReason, req = null) {
   authorize(actor, { permission: PERMISSION, kind: "change" });
   const slot = slotOf(rawSlot);
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   const previous = await write(actor, slot, null, reason, req);
   if (previous?.fileId) await deleteImageKitFile(previous.fileId);
   return list(actor);

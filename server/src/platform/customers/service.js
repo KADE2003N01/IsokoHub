@@ -14,6 +14,7 @@ import { authorize, can, auditActor, auditDetails, parseId, parseReason, paging,
 import { auditFor } from "../auditQuery.js";
 import { userRefClauses } from "../userRef.js";
 import { DELETED_REASON } from "../accounts/deleteService.js";
+import { routineReason } from "../reasons.js";
 
 const KIND = "Customer";
 
@@ -160,7 +161,7 @@ export async function reinstate(actor, rawId, rawReason, req = null) {
 export async function endSessions(actor, rawId, rawReason, req = null) {
   authorize(actor, { permission: "customers.sessions", kind: "remove" });
   const id = parseId(rawId, KIND);
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   await prisma.$transaction(async (tx) => {
     const u = await lock(tx, id);
     await tx.user.update({ where: { id }, data: { token_version: { increment: 1 } } });
@@ -176,7 +177,7 @@ export async function endSessions(actor, rawId, rawReason, req = null) {
 export async function sendPasswordReset(actor, rawId, rawReason, req = null, { permission = "customers.password_reset", role = "CUSTOMER", action = "customer.password_reset_sent", kind = "remove", auth = null } = {}) {
   authorize(actor, auth || { permission, kind });
   const id = parseId(rawId, "Account");
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   const u = await prisma.user.findFirst({ where: { id, role } });
   if (!u) throw NOT_FOUND("Account");
   if (u.suspended_at) throw CONFLICT("This account is suspended. Reinstate it before sending a password reset.");

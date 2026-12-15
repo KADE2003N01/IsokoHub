@@ -54,6 +54,7 @@ const failedLoginPerEmail = rateLimit({
 });
 
 // ── Email + password ──────────────────────────────────────────────────────
+router.get("/signup-options", handle(() => auth.signupOptions()));
 router.post("/register", signInLimit, handle((req) => auth.register(req.body), 201));
 router.post("/register/candidate", signInLimit, handle((req) => auth.registerCandidate(req.body), 201));
 router.post("/login", signInLimit, failedLoginPerEmail, handle((req) => auth.login(req.body, req)));

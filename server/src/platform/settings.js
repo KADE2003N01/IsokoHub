@@ -10,8 +10,11 @@ export const SETTINGS = {
   "marketplace.ordering_enabled": { type: "boolean", default: true, group: "Operations", label: "Customers can place new orders", description: "Turn off to pause ordering across the marketplace (existing orders continue)." },
   "vendors.registration_open": { type: "boolean", default: true, group: "Operations", label: "New businesses can register", description: "When off, new vendor accounts can't create a shop (existing shops are unaffected)." },
   "vendors.require_approval": { type: "boolean", default: true, group: "Operations", label: "New businesses need approval", description: "New shops stay hidden until approved. Can't be turned off in this version.", locked: true },
+  "accounts.email_verification_required": { type: "boolean", default: true, group: "Sign-up", label: "New accounts must confirm their email", description: "ON: new accounts of the types ticked below enter a 6-digit emailed code before they can sign in. OFF: nobody is asked; everyone is signed in straight after sign-up and can confirm their email later from their account settings." },
+  "accounts.email_verification_roles": { type: "roles", default: ["CUSTOMER", "VENDOR", "CANDIDATE"], options: [{ value: "CUSTOMER", label: "Customer" }, { value: "VENDOR", label: "Shop / Seller" }, { value: "CANDIDATE", label: "Candidate" }], group: "Sign-up", label: "Account types that must confirm their email", description: "Only ticked account types follow the rule above (while it is ON). Unticked types are signed in straight away and can confirm later." },
   "support.contact_email": { type: "email", default: "", group: "Platform", label: "Support contact email", description: "Shown to customers and vendors in support pages." },
   "platform.notice": { type: "text", default: "", group: "Platform", label: "Platform-wide notice", description: "Short message shown at the top of the marketplace (empty = none).", max: 280 },
+  "audit.routine_reason_optional": { type: "boolean", default: true, group: "Security", label: "Written reason optional for routine actions", description: "ON: routine Admin Portal actions (ending sessions, notes, assignments, categories, site images, page content, investigations housekeeping, storage quotas, backups…) may be saved without typing a reason; they are still recorded in the audit log. Security-sensitive actions, suspensions, approvals, deletions and permission changes always ask for a reason. OFF: every action asks for a reason." },
   "security.platform_session_hours": { type: "readonly", group: "Security", label: "Admin Portal session length (hours)", description: "Set by PLATFORM_SESSION_HOURS in the server environment; shown for reference.", envKey: "PLATFORM_SESSION_HOURS" },
   "security.unlock_hours": { type: "number", default: 6, min: 1, max: 8, group: "Security", label: "Unlock time for repeated actions (hours)", description: "After a two-factor check, that kind of action (e.g. assigning responsibilities) stays unlocked this long. Other kinds still ask. Never longer than the sign-in session." },
   "security.step_up_minutes": { type: "readonly", group: "Security", label: "Always-ask actions: code accepted for (minutes)", description: "Deleting an account, revoking an administrator, resetting two-factor, changing your password and adding or removing a security key always ask for a fresh code.", fixed: 2 },
@@ -44,6 +47,11 @@ function validate(key, raw) {
     if (typeof raw !== "boolean") throw new AppError("Choose on or off.", 400, "VALIDATION");
     return raw;
   }
+  if (def.type === "roles") {
+    const allowed = def.options.map((o) => o.value);
+    if (!Array.isArray(raw) || raw.some((r) => !allowed.includes(r))) throw new AppError("Choose account types from the list.", 400, "VALIDATION");
+    return allowed.filter((r) => raw.includes(r)); // unique, in the listed order
+  }
   const v = typeof raw === "string" ? raw.trim() : "";
   if (def.type === "email" && v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) throw new AppError("Enter a valid email address (or leave it empty).", 400, "VALIDATION");
   if (v.length > (def.max || 200)) throw new AppError(`At most ${def.max || 200} characters.`, 400, "VALIDATION");
@@ -68,7 +76,10 @@ export async function list() {
 export async function update(actor, key, rawValue, rawReason, req = null) {
   authorize(actor, { ownerOnly: true, kind: "grant" });
   const value = validate(key, rawValue);
-  const reason = parseReason(rawReason);
+  // Security settings always need a reason; other settings are routine (owner's switch above).
+  const reasonText = typeof rawReason === "string" ? rawReason.trim() : "";
+  const routine = SETTINGS[key].group !== "Security" && (await get("audit.routine_reason_optional")) !== false;
+  const reason = routine && reasonText.length <= 500 ? reasonText || null : parseReason(rawReason);
   await prisma.$transaction(async (tx) => {
     const before = await tx.platformSetting.findUnique({ where: { key } });
     await tx.platformSetting.upsert({ where: { key }, create: { key, value, updated_by_id: auditActor(actor).id }, update: { value, updated_by_id: auditActor(actor).id } });

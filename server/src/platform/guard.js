@@ -22,17 +22,22 @@ export async function requirePlatform(req, res, next) {
     const payload = readPlatformSession(header.startsWith("Bearer ") ? header.slice(7) : null);
     if (!payload) throw INVALID();
 
-    const user = await prisma.user.findUnique({
-      where: { id: payload.id },
-      include: WITH_ADMIN, // effective permissions are recomputed on every request
-    });
+    // Both lookups are read fresh on every request (nothing is cached, so a suspension, revocation,
+    // permission change or two-factor pause applies to the very next request). They are independent,
+    // so they run at the same time: one database round trip of waiting instead of two.
+    const [user, temporaryTwoFactorSuspension] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: payload.id },
+        include: WITH_ADMIN, // effective permissions are recomputed on every request
+      }),
+      temporaryTwoFactor.isSuspended(payload.id),
+    ]);
     if (!user || user.token_version !== payload.tv) throw INVALID();
     const problem = accessProblem(user);
     if (problem === "NOT_PLATFORM" || problem === "NOT_VERIFIED") throw INVALID();
     if (problem) throw new AppError("Admin Portal access for this account is suspended or revoked.", 403, "PLATFORM_ACCESS_DISABLED");
     if (!user.totp_enabled_at) throw INVALID(); // no 2FA, no portal
 
-    const temporaryTwoFactorSuspension = await temporaryTwoFactor.isSuspended(user.id);
     if (!temporaryTwoFactorSuspension && payload.mfa <= 0) throw INVALID();
     if (temporaryTwoFactorSuspension && !["GET", "HEAD", "OPTIONS"].includes(req.method) && req.path !== "/auth/logout") {
       throw new AppError("Sensitive platform operations are unavailable during a temporary two-factor suspension.", 403, "PLATFORM_2FA_SUSPENDED");

@@ -36,9 +36,12 @@ export async function overview(actor) {
     if (outbox.PENDING) needs.push(`${outbox.PENDING} local change(s) wait to be packaged: sync:submit:assemble.`);
     if (outbox.FAILED) needs.push(`${outbox.FAILED} change(s) failed ${5} times: review them with sync:outbox --status FAILED.`);
     // A handed-over package is never silently abandoned: it stays visible until its receipt is confirmed.
-    const waiting = await prisma.syncPackage.findMany({ where: { status: "TRANSFERRED", transferred_at: { lt: new Date(Date.now() - 3 * 86400000) } }, select: { manifest_id: true, transferred_at: true } });
+    // Independent reads: fetched together (one round trip of waiting instead of two).
+    const [waiting, received] = await Promise.all([
+      prisma.syncPackage.findMany({ where: { status: "TRANSFERRED", transferred_at: { lt: new Date(Date.now() - 3 * 86400000) } }, select: { manifest_id: true, transferred_at: true } }),
+      prisma.syncPackage.count({ where: { status: "VALIDATED", direction: "OFFLINE_TO_PRODUCTION" } }),
+    ]);
     for (const w of waiting) needs.push(`Package ${w.manifest_id} was handed to Production on ${w.transferred_at.toISOString().slice(0, 10)} and has no confirmed receipt yet. Ask Production to apply it (sync:package:apply) and bring back the receipt.`);
-    const received = await prisma.syncPackage.count({ where: { status: "VALIDATED", direction: "OFFLINE_TO_PRODUCTION" } });
     if (role === "PRODUCTION" && received) needs.push(`${received} received submission(s) wait to be reviewed and applied (sync:package:review).`);
     const errs = Object.values(openErrors).reduce((a, b) => a + b, 0);
     if (errs) needs.push(`${errs} unresolved import issue(s): sync:errors.`);

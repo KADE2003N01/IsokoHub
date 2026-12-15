@@ -36,6 +36,7 @@ import { auditFor } from "../auditQuery.js";
 import { sendPasswordReset } from "../customers/service.js";
 import { userRefClauses } from "../userRef.js";
 import { isApplicantEmailReuse, WORK_EMAIL_IS_ACCOUNT_EMAIL } from "../recruitment/appointmentDecision.js";
+import { routineReason } from "../reasons.js";
 
 const NOT_FOUND = () => new AppError("Administrator not found.", 404, "ADMIN_NOT_FOUND");
 const CONFLICT = (msg) => new AppError(msg, 409, "ADMIN_STATE_CONFLICT");
@@ -379,7 +380,7 @@ export const revoke = (actor, id, reason, req) =>
 export async function endSessions(actor, rawId, rawReason, req) {
   ownerOnly(actor, "remove");
   const id = parseId(rawId);
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   await prisma.$transaction(async (tx) => {
     const t = await lockTarget(tx, actor, id);
     await tx.user.update({ where: { id }, data: { token_version: { increment: 1 } } });
@@ -404,7 +405,7 @@ async function sendAdminSecurityNotice(id, kind, reason) {
         forced2fa
           ? "The Platform Owner has required two-factor confirmation for your sensitive Admin Portal actions. Two-factor sign-in remains required."
           : "The Platform Owner ended your Admin Portal sessions. Sign in again with your account ID or approved email, password and authenticator code.",
-        `Reason recorded: ${reason}`,
+        ...(reason ? [`Reason recorded: ${reason}`] : []),
         "If you did not expect this security change, contact the Platform Owner using a trusted channel.",
       ],
       link: email.appUrl("/admin/login"),
@@ -814,7 +815,7 @@ function resultInvitation(invitation, delivery) {
 export async function resendInvitation(actor, rawId, rawReason, req, { revealInvitationToken = false } = {}) {
   ownerOnly(actor, "grant");
   const id = parseId(rawId);
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   const { user, inv } = await prisma.$transaction(async (tx) => {
     const t = await lockTarget(tx, actor, id);
     if (t.status !== "PENDING_ONBOARDING") throw CONFLICT("Only an administrator who is still onboarding can get a new invitation.");

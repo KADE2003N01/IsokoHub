@@ -5,6 +5,7 @@ import * as email from "../services/email/emailService.js";
 import { AppError } from "../utils/errors.js";
 import { authorize, auditActor, auditDetails, parseId, parseReason, NOT_FOUND, CONFLICT } from "./actors.js";
 import { cleanBusinessPermissions, BUSINESS_PERMISSIONS } from "../business/permissions.js";
+import { routineReason } from "./reasons.js";
 
 const hash = (token) => crypto.createHash("sha256").update(String(token)).digest("hex");
 const scope = (actor, kind = "read") => authorize(actor, { ownerOnly: true, kind });
@@ -35,7 +36,7 @@ export async function get(actor, rawVendorId, rawId) {
 export async function invite(actor, rawVendorId, input = {}, rawReason) {
   scope(actor, "grant");
   const vendorId = parseId(rawVendorId, "Business");
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   const emailAddress = String(input.email || "").trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailAddress)) throw new AppError("Give a valid staff email address.", 400, "VALIDATION");
   let permissions;
@@ -111,7 +112,7 @@ export async function endSessions(actor, rawVendorId, rawId, rawReason) {
   scope(actor, "remove");
   const vendorId = parseId(rawVendorId, "Business");
   const id = parseId(rawId, "Team member");
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   await prisma.$transaction(async (tx) => {
     const member = await tx.businessMember.findFirst({ where: { id, vendor_id: vendorId, status: "ACTIVE", user_id: { not: null } }, select: { id: true, user_id: true, email: true } });
     if (!member) throw NOT_FOUND("Active team member in this business");

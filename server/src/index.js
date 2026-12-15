@@ -17,7 +17,7 @@ import { errorHandler } from "./middleware/errorHandler.js";
 import { sanitizeBody } from "./middleware/sanitize.js";
 import { UPLOAD_DIR } from "./middleware/upload.js";
 import { streamRouter } from "./realtime.js";
-import prisma from "./utils/prisma.js";
+import prisma, { queryStats } from "./utils/prisma.js";
 import { startExpiryWorker } from "./platform/auth/temporaryTwoFactor.js";
 import { getRuntimeIdentity, migrationStatus, registerRuntime, verifyDatabase, writeRuntimeRecord } from "./utils/runtimeStatus.js";
 
@@ -47,6 +47,8 @@ const apiLimiter = rateLimit({
 });
 
 app.get("/api/v1/health", (req, res) => res.json({ status: "ok" }));
+// Development-only performance counters (QUERY_STATS=1; never in production). See utils/prisma.js.
+if (queryStats.enabled) app.get("/api/v1/__query-stats", (req, res) => res.json({ statements: queryStats.statements, dbMs: Math.round(queryStats.dbMs) }));
 // Confirms the API can reach the database (no connection details are returned).
 app.get("/api/v1/health/db", async (req, res) => {
   try {

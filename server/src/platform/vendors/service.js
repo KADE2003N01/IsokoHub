@@ -20,6 +20,7 @@ import { sectorOfType } from "../../utils/sectors.js";
 import { userRefClauses } from "../userRef.js";
 import { setActor } from "../../sync/actorContext.js";
 import { isOfflineRole } from "../../sync/environment.js";
+import { routineReason } from "../reasons.js";
 
 const KIND = "Business";
 
@@ -303,7 +304,7 @@ async function reinstateLocally(tx, actor, v, id, reason, req) {
 export async function setLocalNote(actor, rawId, rawNote, rawReason, req = null) {
   authorize(actor, { permission: "businesses.suspend", kind: "remove" });
   const id = parseId(rawId, KIND);
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   if (!isOfflineRole()) throw new AppError("Local notes exist only in the offline workspace.", 409, "SYNC_WRONG_ENVIRONMENT");
   const note = typeof rawNote === "string" ? rawNote.trim().slice(0, 2000) : "";
   await prisma.$transaction(async (tx) => {
@@ -363,7 +364,7 @@ export const reinstateAccount = (actor, id, reason, req) => setAccountSuspension
 export async function endSessions(actor, rawId, rawReason, req = null) {
   authorize(actor, { permission: "businesses.sessions", kind: "remove" });
   const id = parseId(rawId, KIND);
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   const { user_id: userId, shop_name: shop } = await ownerOf(id);
   await prisma.$transaction(async (tx) => {
     await setActor(tx, actor);

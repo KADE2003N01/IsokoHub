@@ -10,6 +10,7 @@ import * as audit from "../audit.js";
 import { AppError } from "../../utils/errors.js";
 import { authorize, auditActor, auditDetails, parseId, parseReason, cleanText, paging, pageResult, NOT_FOUND, CONFLICT } from "../actors.js";
 import { userRefClauses } from "../userRef.js";
+import { routineReason } from "../reasons.js";
 
 export const CATEGORIES = {
   question: "General question",
@@ -162,17 +163,18 @@ export const reply = (actor, rawId, input = {}, req = null) =>
     await audit.record({ actor: auditActor(actor), action: "support.replied", target: { type: "SupportCase", id: c.id }, reason, details: auditDetails(actor, { reference: c.reference }), req }, tx);
   });
 
-export const addNote = (actor, rawId, input = {}, req = null) =>
-  withCase(actor, rawId, async (tx, c) => {
+export const addNote = async (actor, rawId, input = {}, req = null) => {
+  const reason = await routineReason(input.reason); // routine: may be empty (owner setting)
+  return withCase(actor, rawId, async (tx, c) => {
     const body = cleanText(input.note, { field: "Note", min: 2, max: 5000 });
     await tx.caseNote.create({ data: { case_id: c.id, author_id: auditActor(actor).id, body } });
-    const reason = parseReason(input.reason);
     await audit.record({ actor: auditActor(actor), action: "support.note_added", target: { type: "SupportCase", id: c.id }, reason, details: auditDetails(actor, { reference: c.reference }), req }, tx);
   });
+};
 
-export const assign = (actor, rawId, input = {}, req = null) =>
-  withCase(actor, rawId, async (tx, c) => {
-    const reason = parseReason(input.reason);
+export const assign = async (actor, rawId, input = {}, req = null) => {
+  const reason = await routineReason(input.reason); // routine: may be empty (owner setting)
+  return withCase(actor, rawId, async (tx, c) => {
     let assignee = null;
     if (input.adminId != null && input.adminId !== "") {
       const id = parseId(String(input.adminId), "Administrator");
@@ -184,6 +186,7 @@ export const assign = (actor, rawId, input = {}, req = null) =>
     await tx.caseEvent.create({ data: { case_id: c.id, action: "assigned", actor_label: staffLabel(actor), details: { to: assignee?.name ?? null } } });
     await audit.record({ actor: auditActor(actor), action: "support.assigned", target: { type: "SupportCase", id: c.id }, reason, details: auditDetails(actor, { reference: c.reference, assignee_id: assignee?.id ?? null }), req }, tx);
   });
+};
 
 export async function setStatus(actor, rawId, input = {}, req = null) {
   const to = String(input.status || "").toUpperCase();
@@ -193,8 +196,8 @@ export async function setStatus(actor, rawId, input = {}, req = null) {
   if (to === "RESOLVED") return resolve(actor, rawId, input, req);
   if (to === "CLOSED") return close(actor, rawId, input, req);
   if (to === "OPEN") return reopen(actor, rawId, input, req);
+  const reason = await routineReason(input.reason); // IN_PROGRESS: routine (escalate/resolve/close/reopen keep their own rules)
   return withCase(actor, rawId, async (tx, c) => {
-    const reason = parseReason(input.reason);
     if (!["OPEN", "ESCALATED"].includes(c.status)) throw CONFLICT(`This case can't transition from ${c.status} to IN_PROGRESS.`);
     await tx.supportCase.update({ where: { id: c.id }, data: { status: to, updated_at: new Date() } });
     await tx.caseEvent.create({ data: { case_id: c.id, action: "status", actor_label: staffLabel(actor), details: { from: c.status, to, reason } } });

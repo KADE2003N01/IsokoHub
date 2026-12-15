@@ -18,6 +18,7 @@ import { UPLOAD_DIR } from "../middleware/upload.js";
 import { PRIVATE_DIR } from "../middleware/privateUpload.js";
 import { RUNTIME_DIR } from "../utils/runtimeStatus.js";
 import { storageRoot, syncDir } from "../sync/environment.js";
+import { routineReason } from "../platform/reasons.js";
 
 export const AREAS = ["PUBLIC_UPLOADS", "PRIVATE_DOCUMENTS", "SYNC_PACKAGES", "BACKUPS", "RUNTIME"];
 const LABEL = { PUBLIC_UPLOADS: "Public marketplace images", PRIVATE_DOCUMENTS: "Private recruitment documents", SYNC_PACKAGES: "Synchronization packages", BACKUPS: "Database backups", RUNTIME: "Runtime files" };
@@ -213,7 +214,7 @@ export async function files(actor, { area, status, q, page = 1, pageSize = 25 } 
 // ── Quotas ──
 export async function setQuota(actor, { area, limitBytes, warnPercent = 80, retentionDays = null, reason: rawReason }, req = null) {
   ownerChange(actor);
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   const a = areaArg(area);
   const limit = Number(limitBytes);
   if (!Number.isSafeInteger(limit) || limit < 1048576) throw new AppError("The quota must be at least 1 MB (give bytes).", 400, "VALIDATION");
@@ -233,7 +234,7 @@ export async function setQuota(actor, { area, limitBytes, warnPercent = 80, rete
 
 export async function removeQuota(actor, { area, reason: rawReason }, req = null) {
   ownerChange(actor);
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   const a = areaArg(area);
   return prisma.$transaction(async (tx) => {
     const before = await tx.storageQuota.findUnique({ where: { area: a } });
@@ -311,7 +312,7 @@ function batchOr404(batch) {
 
 export async function restoreQuarantine(actor, { batch, reason: rawReason }, req = null) {
   ownerChange(actor);
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   const { dir, info } = batchOr404(batch);
   const root = areaDir(info.area);
   const conflicts = info.files.filter((f) => fs.existsSync(path.join(root, ...f.file.split("/"))));

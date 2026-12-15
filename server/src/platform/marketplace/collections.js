@@ -16,6 +16,7 @@ import { AppError } from "../../utils/errors.js";
 import { isVendorVisible, businessCode } from "../../utils/marketplace.js";
 import { authorize, auditActor, auditDetails, parseId, parseReason, cleanText, paging, pageResult, NOT_FOUND, CONFLICT } from "../actors.js";
 import { setActor } from "../../sync/actorContext.js";
+import { routineReason } from "../reasons.js";
 
 const KIND = "Collection";
 const MAX_ITEMS = 60;
@@ -230,7 +231,7 @@ export async function reorder(actor, rawId, input = {}, req = null) {
 export async function remove(actor, rawId, input = {}, req = null) {
   owner(actor, "remove");
   const id = parseId(rawId, KIND);
-  const reason = parseReason(input.reason);
+  const reason = await routineReason(input.reason);
   let coverFileId = null;
   await prisma.$transaction(async (tx) => {
     await setActor(tx, actor);

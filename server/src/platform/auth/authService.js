@@ -25,6 +25,7 @@ import * as authTokens from "../../services/authTokens.js";
 import { createMfaTicket, createPlatformSession, readMfaTicket } from "./session.js";
 import * as unlocks from "./unlocks.js";
 import { effectivePermissions, ADMIN_WITH_PERMISSIONS } from "../permissions.js";
+import { routineReasonsOptional } from "../reasons.js";
 
 export const PLATFORM_ROLES = ["PLATFORM_OWNER", "PLATFORM_ADMIN"];
 const DUMMY_HASH = bcrypt.hashSync("platform-timing-equaliser", 12);
@@ -349,7 +350,13 @@ export async function acknowledgeRecoveryCodes(input, req) {
 
 // ── Signed in ──
 export async function me(platform) {
-  const left = await prisma.recoveryCode.count({ where: { user_id: platform.id, used_at: null } });
+  // Independent reads: fetched together (one round trip of waiting instead of four).
+  const [left, securityKeys, unlockList, routineReasonOptional] = await Promise.all([
+    prisma.recoveryCode.count({ where: { user_id: platform.id, used_at: null } }),
+    prisma.webAuthnCredential.count({ where: { user_id: platform.id, revoked_at: null } }),
+    unlocks.summary(platform.unlocks, platform.sessionExp),
+    routineReasonsOptional(),
+  ]);
   const u = platform.user;
   return {
     user: { id: u.id, userRef: u.user_ref, name: u.name, email: u.email, role: u.role, avatarUrl: u.avatar_url || null },
@@ -358,10 +365,12 @@ export async function me(platform) {
     responsibilities: (u.platform_admin?.responsibilities || []).map((r) => r.responsibility.name),
     twoFactorEnabledAt: u.totp_enabled_at,
     recoveryCodesLeft: left,
-    securityKeys: await prisma.webAuthnCredential.count({ where: { user_id: u.id, revoked_at: null } }),
+    securityKeys,
     actionTwoFactorRequired: u.action_2fa_required,
+    // Owner setting: routine actions may be saved without a written reason (platform/reasons.js).
+    routineReasonOptional,
     verifiedAt: new Date(platform.mfaAt * 1000).toISOString(),
-    unlocks: await unlocks.summary(platform.unlocks, platform.sessionExp),
+    unlocks: unlockList,
     destination: destinationOf(u),
   };
 }

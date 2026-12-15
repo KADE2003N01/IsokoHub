@@ -72,9 +72,9 @@ async function moneyStats() {
 }
 
 async function supportStats() {
-  const rows = await prisma.supportCase.groupBy({ by: ["status"], _count: true });
+  const [rows, disputes] = await Promise.all([prisma.supportCase.groupBy({ by: ["status"], _count: true }), prisma.supportCase.count({ where: { category: "dispute", status: { in: ["OPEN", "IN_PROGRESS", "ESCALATED"] } } })]);
   const s = Object.fromEntries(rows.map((r) => [r.status, r._count]));
-  return { open: (s.OPEN || 0) + (s.IN_PROGRESS || 0), escalated: s.ESCALATED || 0, resolved: (s.RESOLVED || 0) + (s.CLOSED || 0), disputes: await prisma.supportCase.count({ where: { category: "dispute", status: { in: ["OPEN", "IN_PROGRESS", "ESCALATED"] } } }) };
+  return { open: (s.OPEN || 0) + (s.IN_PROGRESS || 0), escalated: s.ESCALATED || 0, resolved: (s.RESOLVED || 0) + (s.CLOSED || 0), disputes };
 }
 
 async function recruitmentStats() {

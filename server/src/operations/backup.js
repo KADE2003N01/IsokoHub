@@ -19,6 +19,7 @@ import { authorize, auditActor, auditDetails, parseReason, CONFLICT, NOT_FOUND }
 import { AppError } from "../utils/errors.js";
 import { RUNTIME_DIR } from "../utils/runtimeStatus.js";
 import { backupsDir, assertCapacity, invalidateUsage } from "./storage.js";
+import { routineReason } from "../platform/reasons.js";
 
 const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "::1"]);
@@ -90,7 +91,7 @@ const shape = (r) => r && ({ id: r.id, file: r.file_name, kind: r.kind, environm
 // ── Create ──
 export async function create(actor, { reason: rawReason, kind = "MANUAL" } = {}, req = null) {
   ownerChange(actor);
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   const target = localTarget();
   const ident = await databaseIdentity();
   const [{ size }] = await prisma.$queryRawUnsafe(`SELECT pg_database_size(current_database())::bigint AS size`);

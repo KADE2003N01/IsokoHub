@@ -23,6 +23,7 @@ import * as admins from "../admins/adminService.js";
 import { auditFor } from "../auditQuery.js";
 import { applicationSearchWhere } from "./applicationSearch.js";
 import { shapeAppointmentDecision, decisionSnapshot, onboardingInput } from "./appointmentDecision.js";
+import { routineReason } from "../reasons.js";
 
 export const EMPLOYMENT_TYPES = ["EMPLOYEE", "CONTRACTOR", "VOLUNTEER"];
 const FINAL = ["APPOINTED", "REJECTED", "WITHDRAWN", "DECLINED"];
@@ -719,7 +720,7 @@ export async function document(actor, rawAppId, rawDocId, req = null) {
 export async function archiveVacancy(actor, rawId, input = {}, req = null) {
   owner(actor);
   const id = parseId(rawId, "Vacancy");
-  const reason = parseReason(input.reason);
+  const reason = await routineReason(input.reason);
   await prisma.$transaction(async (tx) => {
     const { count } = await tx.vacancy.updateMany({ where: { id, archived_at: null, status: { in: ["DRAFT", "CLOSED"] } }, data: { archived_at: new Date() } });
     if (count !== 1) throw CONFLICT("Only a draft or closed vacancy can be archived. Close it first.");
@@ -731,7 +732,7 @@ export async function archiveVacancy(actor, rawId, input = {}, req = null) {
 export async function unarchiveVacancy(actor, rawId, input = {}, req = null) {
   owner(actor);
   const id = parseId(rawId, "Vacancy");
-  const reason = parseReason(input.reason);
+  const reason = await routineReason(input.reason);
   await prisma.$transaction(async (tx) => {
     const { count } = await tx.vacancy.updateMany({ where: { id, archived_at: { not: null } }, data: { archived_at: null } });
     if (count !== 1) throw CONFLICT("This vacancy isn't archived.");
@@ -747,7 +748,7 @@ export async function unarchiveVacancy(actor, rawId, input = {}, req = null) {
 export async function announceVacancy(actor, rawId, input = {}, req = null) {
   owner(actor);
   const id = parseId(rawId, "Vacancy");
-  const reason = parseReason(input.reason);
+  const reason = await routineReason(input.reason);
   await prisma.$transaction(async (tx) => {
     const { count } = await tx.vacancy.updateMany({ where: { id, status: "PUBLISHED", visibility: "PUBLIC", archived_at: null }, data: { announced_at: new Date() } });
     if (count !== 1) throw CONFLICT("Only a published public vacancy can be announced.");
@@ -809,7 +810,7 @@ export async function removeAttachment(actor, rawId, rawAttachmentId, input = {}
   owner(actor);
   const id = parseId(rawId, "Vacancy");
   const aid = parseId(rawAttachmentId, "Document");
-  const reason = parseReason(input.reason);
+  const reason = await routineReason(input.reason);
   await prisma.$transaction(async (tx) => {
     const { count } = await tx.vacancyAttachment.updateMany({ where: { id: aid, vacancy_id: id, removed_at: null }, data: { removed_at: new Date(), is_public: false } });
     if (count !== 1) throw NOT_FOUND("Document");

@@ -8,6 +8,29 @@ import { cleanEmail, cleanName, cleanPhone, cleanRole, checkNewPassword, require
 import * as tokens from "./authTokens.js";
 import * as email from "./email/emailService.js";
 import * as audit from "../platform/audit.js";
+import * as settings from "../platform/settings.js";
+
+// Owner settings (Admin Portal -> Settings -> Sign-up): an ON/OFF switch plus the account
+// types it applies to. An account must confirm its email only when the switch is ON and
+// its type is ticked.
+const VERIFIABLE_ROLES = ["CUSTOMER", "VENDOR", "CANDIDATE"];
+
+async function verificationRoles() {
+  if ((await settings.get("accounts.email_verification_required")) === false) return [];
+  const roles = await settings.get("accounts.email_verification_roles");
+  return Array.isArray(roles) ? roles : VERIFIABLE_ROLES;
+}
+
+/** Must an account of this role confirm its email before signing in? */
+export async function emailVerificationRequired(role) {
+  return (await verificationRoles()).includes(role);
+}
+
+/** Public: what the sign-up page needs to know, per account type. */
+export async function signupOptions() {
+  const roles = await verificationRoles();
+  return { emailVerificationRequired: Object.fromEntries(VERIFIABLE_ROLES.map((r) => [r, roles.includes(r)])) };
+}
 
 const BCRYPT_ROUNDS = 12;
 // Compared against when the email is unknown, so "no such user" takes as long as "wrong password".
@@ -64,6 +87,10 @@ async function registerAccount(input, role) {
     throw err;
   });
 
+  // Email confirmation switched off by the owner: sign in now; the person can confirm
+  // their email later from their account settings.
+  if (!(await emailVerificationRequired(user.role))) return { status: "SIGNED_IN", email: user.email, ...session(user) };
+
   // The account exists even if the email fails; the person can ask for a new code.
   const emailVia = await sendNewVerificationCode(user);
   return { status: "VERIFICATION_REQUIRED", email: user.email, emailVia };
@@ -96,7 +123,7 @@ export async function login(input, req = null) {
   }
   if (user.suspended_at) throw SUSPENDED();
 
-  if (!user.email_verified_at) {
+  if (!user.email_verified_at && (await emailVerificationRequired(user.role))) {
     // The password was right, so it's safe to say why. A code that is still valid is
     // kept: logging in again must not silently replace it (the person asks for a new
     // one with "Send a new code"). Only when no usable code is left is a new one sent.

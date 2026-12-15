@@ -25,6 +25,7 @@ import { verifyPackage, peekManifest, PackageVerificationError } from "./package
 import { finishRun, startRun } from "./runs.js";
 import { markSyncImport } from "./actorContext.js";
 import { materializeImages, localizeRecords } from "./images.js";
+import { routineReason } from "../platform/reasons.js";
 
 class Deferral extends Error { constructor(message) { super(message); this.kind = "DEFERRED"; } }
 class ImportFailure extends Error { constructor(code, message) { super(message); this.code = code; this.kind = "IMPORT_FAILED"; } }
@@ -393,12 +394,13 @@ export async function importPackage(actor, { path: dir, reason: rawReason } = {}
 export async function resolveError(actor, { id: rawId, resolution, reason: rawReason } = {}, req = null) {
   authorize(actor, { ownerOnly: true, kind: "grant" });
   requireSyncRole("OFFLINE");
-  const reason = parseReason(rawReason);
+  const reason = await routineReason(rawReason);
   const id = Number(rawId);
   const row = Number.isSafeInteger(id) ? await prisma.syncImportError.findUnique({ where: { id } }) : null;
   if (!row) throw new AppError("Import error not found.", 404, "NOT_FOUND");
   if (row.resolved_at) throw CONFLICT("This import error is already resolved.");
-  const text = String(resolution || reason).trim().slice(0, 500);
+  const text = String(resolution || reason || "").trim().slice(0, 500);
+  if (!text) throw new AppError("Describe how the error was resolved (or give a reason).", 400, "VALIDATION");
   return prisma.$transaction(async (tx) => {
     const updated = await tx.syncImportError.update({ where: { id }, data: { resolved_at: new Date(), resolution: text } });
     await audit.record({ actor: auditActor(actor), action: "sync.import_error.resolved", target: { type: "SyncImportError", id }, reason, details: auditDetails(actor, { kind: row.kind, entity_type: row.entity_type }), req }, tx);

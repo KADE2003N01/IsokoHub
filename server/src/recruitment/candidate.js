@@ -13,6 +13,7 @@ import { cleanText, parseId, NOT_FOUND, CONFLICT } from "../platform/actors.js";
 import { privatePath } from "../middleware/privateUpload.js";
 import * as email from "../services/email/emailService.js";
 import * as admins from "../platform/admins/adminService.js";
+import { emailVerificationRequired } from "../services/authService.js";
 import { applicationSnapshot, mapApplicationUploads, validateApplicationStatement } from "./applicationValidation.js";
 
 const tokenHash = (t) => crypto.createHash("sha256").update(String(t || "")).digest("hex");
@@ -171,7 +172,8 @@ export async function apply(user, rawVacancyId, input = {}, req = null, files = 
   assertCandidateUser(user);
   const id = parseId(rawVacancyId, "Vacancy");
   const u = await prisma.user.findUnique({ where: { id: user.id }, select: { id: true, name: true, email: true, role: true, email_verified_at: true } });
-  if (!u.email_verified_at) throw new AppError("Confirm your email address before applying.", 403, "EMAIL_NOT_VERIFIED");
+  // Only while the owner requires email confirmation (Admin Portal -> Settings -> Sign-up).
+  if (!u.email_verified_at && (await emailVerificationRequired("CANDIDATE"))) throw new AppError("Confirm your email address before applying.", 403, "EMAIL_NOT_VERIFIED");
   const v = await prisma.vacancy.findFirst({
     where: { id, ...openNow() },
     include: { document_requirements: { orderBy: { position: "asc" }, select: { id: true, label: true, position: true } } },

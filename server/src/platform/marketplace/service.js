@@ -8,6 +8,7 @@ import { businessCode, parseBusinessCode } from "../../utils/marketplace.js";
 import { AppError } from "../../utils/errors.js";
 import { authorize, auditActor, auditDetails, parseId, parseReason, cleanText, paging, pageResult, NOT_FOUND, CONFLICT } from "../actors.js";
 import { setActor } from "../../sync/actorContext.js";
+import { routineReason } from "../reasons.js";
 
 export async function listings(actor, query = {}) {
   authorize(actor, { permission: "marketplace.view" });
@@ -59,7 +60,7 @@ export async function categories(actor) {
 
 export async function createCategory(actor, input = {}, req = null) {
   authorize(actor, { permission: "marketplace.manage", kind: "grant" });
-  const reason = parseReason(input.reason);
+  const reason = await routineReason(input.reason);
   const name = cleanText(input.name, { field: "Name", max: 60 });
   const slug = slugify(name);
   if (!slug) throw new AppError("Use letters or numbers in the name.", 400, "VALIDATION");
@@ -81,7 +82,7 @@ export async function createCategory(actor, input = {}, req = null) {
 export async function updateCategory(actor, rawId, input = {}, req = null) {
   authorize(actor, { permission: "marketplace.manage", kind: "grant" });
   const id = parseId(rawId, "Category");
-  const reason = parseReason(input.reason);
+  const reason = await routineReason(input.reason);
   const before = await prisma.category.findUnique({ where: { id } });
   if (!before) throw NOT_FOUND("Category");
   const data = {};
