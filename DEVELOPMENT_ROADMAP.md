@@ -1,4 +1,4 @@
-# CampusBite — Development Roadmap
+# IsokoHub — Development Roadmap
 
 > Feature-by-feature build plan · Each phase completes a usable slice of the system
 
@@ -23,12 +23,12 @@ Each phase below is one buildable feature. We complete the **scaffold first**, t
 
 ### Tasks
 
-- [ ] Initialize monorepo structure: `campusbite/client/` and `campusbite/server/`
+- [ ] Initialize monorepo structure: `isokohub/client/` and `isokohub/server/`
 - [ ] **Client setup:**
   - [ ] `npm create vue@latest` with Vue Router + Pinia
   - [ ] Install and configure Tailwind CSS
   - [ ] Create `App.vue` with `<RouterView />`
-  - [ ] Create a placeholder `HomeView.vue` that says "CampusBite"
+  - [ ] Create a placeholder `HomeView.vue` that says "IsokoHub"
   - [ ] Verify: `npm run dev` loads the page
 - [ ] **Server setup:**
   - [ ] `npm init`, install Express, Prisma, cors, dotenv, bcryptjs, jsonwebtoken
@@ -37,7 +37,7 @@ Each phase below is one buildable feature. We complete the **scaffold first**, t
   - [ ] Configure `.env` with `DATABASE_URL`
   - [ ] Verify: `node src/index.js` → `GET /api/v1/health` returns `{ status: "ok" }`
 - [ ] **Database:**
-  - [ ] Create PostgreSQL database `campusbite_dev`
+  - [ ] Create PostgreSQL database `isokohub`
   - [ ] Run `npx prisma db push` to confirm connection
 - [ ] Add `.gitignore` (node_modules, .env, dist)
 - [ ] First commit
@@ -66,7 +66,7 @@ model User {
 }
 
 enum Role {
-  STUDENT
+  CUSTOMER
   VENDOR
 }
 ```

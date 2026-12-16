@@ -4,6 +4,7 @@ dist/
 *.log
 .DS_Store
 uploads/
+server/storage/
 
 # Local tooling
 .claude/
@@ -12,3 +13,29 @@ uploads/
 docs/*.pptx
 docs/*.pptm
 docs/*.pdf
+
+# Environment files (only the templates are tracked)
+.env.*
+!.env.example
+**/.env.*
+!**/.env.example
+!**/.env.offline.example
+server/.db-target
+server/.runtime/
+
+# Database storage, dumps and backups: the database lives outside this repo
+*.dump
+*.backup
+*.bak
+*.sql.gz
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+pgdata/
+postgres-data/
+backups/
+dumps/
+# Raw SQL dumps (Prisma migration SQL under prisma/migrations stays tracked)
+*.sql
+!server/prisma/migrations/**/*.sql

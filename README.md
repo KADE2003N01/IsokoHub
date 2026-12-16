@@ -1,10 +1,10 @@
-# CampusBite
+# IsokoHub
 
-Food pre-ordering for the UR-CST campus. Students browse stalls, compare dishes, pay with MoMo/Airtel (simulated) or cash, and pick up when the order is ready. Vendors run their stall from a separate workspace: live order board, menu, reviews, promo codes and sales numbers.
+A multi-vendor marketplace connecting customers with local shops and businesses. Customers browse shops, compare items, pay with MoMo/Airtel (simulated) or cash, and pick up when the order is ready. Vendors run their shop from a separate workspace: live order board, items, reviews, promo codes and sales numbers.
 
 **Stack:** Vue 3 · Pinia · Tailwind CSS v4 · Vite — Express 5 · Prisma 6 · PostgreSQL
 
-> Academic prototype by Group 5, Year 3 Computer Science, University of Rwanda (UR-CST). Food photos come from [Unsplash](https://unsplash.com) under the Unsplash License. The original demo seed's shops, people, orders and reviews are fictional, and no real payments are made. The optional UR-CST-area directory seed uses public place names and locations; those venues are not CampusBite partners and cannot take orders.
+> Food photos come from [Unsplash](https://unsplash.com) under the Unsplash License. The original demo seed's shops, people, orders and reviews are fictional, and no real payments are made. The optional UR-CST-area directory seed uses public place names and locations; those venues are not IsokoHub partners and cannot take orders.
 
 ![Vendor receiving a new order](docs/screenshots/order-flow/12-vendor-receives-new-order.png)
 
@@ -81,20 +81,53 @@ Open `server/.env` and check the values:
 
 | Variable | What it is | Example |
 |---|---|---|
-| `DATABASE_URL` | Your PostgreSQL connection string from step 3 | `postgresql://postgres:postgres@localhost:5432/campusbite_dev` |
-| `JWT_SECRET` | Any long random string, used to sign logins | run `openssl rand -hex 32` and paste the output |
+| `DATABASE_URL` / `DIRECT_URL` | Your database connection strings. Locally, both are the string from step 3. In production they are the Neon pooled (`DATABASE_URL`) and direct (`DIRECT_URL`) strings, set on Render, never in a file | see `.env.example` |
+| `JWT_SECRET` | Any long random string, used to sign logins and emailed codes | run `openssl rand -hex 32` and paste the output |
 | `PORT` | Port for the API | `3001` |
-| `TZ` | Campus time zone for opening hours and pickup slots | `Africa/Kigali` |
-| `CLIENT_URL` | Only needed if the web app calls the API from another origin | `http://localhost:5173` |
+| `TZ` | Local time zone for opening hours and pickup slots | `Africa/Kigali` |
+| `CLIENT_URL` | Address of the web app (CORS and links in emails) | `http://localhost:5173` |
+| `BREVO_*` | Optional locally. Leave empty and emails (sign-up codes, password-reset codes) are **printed in the API terminal** instead of sent | see `.env.example` |
+| `GOOGLE_*` | Optional. Leave empty to hide "Continue with Google" | see `.env.example` |
 
-Then install the dependencies and create the tables:
+The server checks these when it starts and names anything missing. Sign-up, email verification, password reset, Google sign-in and email setup are explained in [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md).
+
+Then install the dependencies:
 
 ```bash
-npm install
-npx prisma db push
+npm install                 # also generates the Prisma client
 ```
 
-`prisma db push` creates every table from `server/prisma/schema.prisma` and generates the database client. You should see *"Your database is now in sync with your Prisma schema."*
+#### Creating the tables
+
+**A fresh, empty local database** (the one you just created in step 3):
+
+```bash
+npm run db:deploy           # applies every migration in server/prisma/migrations
+npm run db:status           # should report "Database schema is up to date!"
+```
+
+`db:deploy` applies all migrations, in order, to the empty database and records each one as applied. Don't use `db:baseline` here: it is only for an existing database whose tables were created without migrations, and on an empty database it would mark `0_init` as applied without creating any tables.
+
+**An existing local database that already has tables** (for example, created earlier with `prisma db push`): don't run `db:deploy`, `db:baseline` or `prisma migrate resolve` yet. First inspect both its recorded migration history (`npm run db:status`) and its actual schema, and compare them with `server/prisma/migrations`. Checking a single table or column isn't enough. If the two don't clearly match, or the state is unclear in any way, **stop and ask for a separate review** before running any migration command. Recording migrations as applied when they aren't is hard to undo.
+
+> **Shared, staging and production databases (including Neon):** these instructions don't cover them. Don't run migrations, baselines or `migrate resolve` against them without a separate assessment of their current state, a verified backup, and explicit approval from the project owner.
+
+### Database commands
+
+| Command | What it does |
+|---|---|
+| `npm run db` | Lists all database commands |
+| `npm run db:check` | Tests DATABASE_URL and DIRECT_URL (read-only) and warns if they point at different databases |
+| `npm run db:status` | Shows which migrations are recorded as applied (read-only; exits with an error code when any are pending) |
+| `npm run db:deploy` | Applies pending migrations. Never resets data, but it does change the schema. Only on a database whose state you have checked (see above) |
+| `npm run db:baseline` | Records `0_init` as applied without changing any tables. Only after the inspection and review described above |
+| `npx prisma migrate resolve --applied <migration>` | Records one migration as applied without running it. Only when its changes are confirmed to exist already, after review |
+| `npm run db:new -- --name <change>` | After editing `schema.prisma`: writes a new migration file (not applied until `db:deploy`). It runs `prisma migrate dev`, which uses a temporary shadow database and may offer to reset the database if it finds drift. Use only against a local development database |
+| `npm run db:backup` | `pg_dump` of the configured database into `../database/backups` (outside the repo) |
+| `npm run db:seed` | **Empties every table**, then loads demo data. Local development databases only (see step 5) |
+| `GET /api/v1/health/db` | Returns `{"database":"connected"}` when the API can reach the database |
+
+The database itself lives outside this repository, on a PostgreSQL server (a local install, or a hosted Neon PostgreSQL database in production). The backend reaches it only through `DATABASE_URL`/`DIRECT_URL`. In production, set those in the Render backend service's **Environment** tab, never in a committed file.
 
 ## 5. Create the seed data
 
@@ -104,25 +137,25 @@ Still in `server/`:
 npm run db:seed
 ```
 
-> **Warning:** the seed **empties every table first** (`TRUNCATE … RESTART IDENTITY`), then fills them. Don't run it against a database with data you want to keep.
+> **Warning: destructive.** `npm run db:seed` **empties every table** (`TRUNCATE … RESTART IDENTITY CASCADE`) and then loads fictional demo data. All existing users, shops, orders and reviews in that database are permanently deleted. Run it only against a local development database, and check `DATABASE_URL` in `server/.env` first. Never run it against Neon or production, and never put it in a Render build or start command.
 
 It takes about two seconds and prints a summary like this:
 
 ```
-{ students: 40, vendors: 10, menu_items: 91, orders: 1810, reviews: 705, review_photos: 254, promos: 8 }
+{ customers: 40, vendors: 10, menu_items: 91, orders: 1810, reviews: 705, review_photos: 254, promos: 8 }
 ```
 
 **What it creates.** The seed is deterministic: the same input gives the same shops, menus and history every time.
 
 - **10 shops** with cover photos, opening hours, prep times and pickup-slot limits. Kigali Bowl is paused, so you can see a closed shop.
 - **91 dishes** with prices in RWF. Most have photos, and one per shop may be sold out.
-- **40 students** and 10 vendor owners. All passwords are `password123`.
+- **40 customers** and 10 vendor owners. All passwords are `password123`.
 - **~1,800 orders** spread over the last 30 days. Today's orders include a live queue for every open shop.
 - **~700 reviews**, about 40% written in Kinyarwanda. Around 250 have photos, and many have owner replies.
 - **8 promo codes**, e.g. `KARIBU10` (Mama Marie's) and `SMASH2026` (Burger Lab). One is switched off.
 - Saved shops, plus checkout-time and ease-of-ordering samples for the evaluation page.
 
-**Re-seeding.** Run `npm run db:seed` again at any time to reset to a clean demo state. This is useful after testing. If you change `schema.prisma`, run `npx prisma db push` first.
+**Re-seeding.** Run `npm run db:seed` again to reset **your local database** to a clean demo state. This deletes everything in that database. It is useful after testing. If you change `schema.prisma`, run `npm run db:new -- --name <change>` and `npm run db:deploy` first.
 
 **Nearby directory entries.** To add unclaimed UR-CST-area place listings without truncating any tables or adding fabricated orders, reviews, menus, or prices, run:
 
@@ -169,19 +202,33 @@ cd client && API_URL=http://localhost:3002 CLIENT_PORT=5174 npx vite
 
 ### Demo accounts
 
-All passwords: `password123`. The login page also has **Student** and **Vendor** buttons that fill these in.
+All passwords: `password123`.
 
 | Role | Email | What's there |
 |---|---|---|
-| Student | `eric@campusbite.test` | A live order being prepared, a past order waiting for a review, saved shops |
+| Customer | `eric@campusbite.test` | A live order being prepared, a past order waiting for a review, saved shops |
 | Vendor | `marie@campusbite.test` | Mama Marie's Kitchen: a busy live board, 30 days of sales, unanswered reviews, promo codes |
 | Vendor | `olivier@campusbite.test` | Burger Lab, open until 22:00. Good for testing in the evening. |
 | Other vendors | `jean@` `aline@` `patrick@` `diane@` `claude@` `sandrine@` `emmanuel@` `fiona@` (all `…@campusbite.test`) | One shop each |
-| Other students | `grace@` `david@` `clarisse@` `kevin@` … (40 in total) | Order history and reviews |
+| Other customers | `grace@` `david@` `clarisse@` `kevin@` … (40 in total) | Order history and reviews |
 
 Shops only take orders during opening hours (Kigali time). Burger Lab and Pizza Corner stay open latest (22:00).
 
+### 7.0 Automated auth test
+
+From `server/` (the API doesn't need to be running; the test starts its own):
+
+```bash
+npm run test:auth
+```
+
+> **Local or development database only.** The test connects to whatever `DATABASE_URL` in `server/.env` points to, and creates and deletes accounts and auth tokens there. Never run it with Neon or production credentials.
+
+91 checks of sign-up (including simultaneous duplicate sign-ups), email codes, sign-in messages and the per-email failed sign-in limit, password reset by code, sessions, Google sign-in handling and email failures. It uses throwaway accounts, deletes them afterwards, and never sends real email.
+
 ### 7.1 Automated API smoke test (about 5 seconds)
+
+> **Local or development database only.** The smoke test places, pays for, cancels and reviews real orders through the API, so they are saved in whatever database the API is connected to. Don't run it against Neon or production.
 
 With the API running and the seed loaded, from `server/`:
 
@@ -193,19 +240,19 @@ To point it at another port: `API_URL=http://localhost:3002 npm run test:smoke`.
 
 It runs 33 checks through the real API:
 - browse and search
-- log in as a student and as the shop's owner
+- log in as a customer and as the shop's owner
 - place a MoMo order (dishes, quantities, pickup slot)
-- pay, then move the order Submitted → Accepted → Preparing → Ready → Completed, and check the student sees every step
-- check the live event stream: the vendor is pushed the new order and the student is pushed "Ready for pickup" instantly
+- pay, then move the order Submitted → Accepted → Preparing → Ready → Completed, and check the customer sees every step
+- check the live event stream: the vendor is pushed the new order and the customer is pushed "Ready for pickup" instantly
 - post a review with a photo
 - cancel a paid order and check it's refunded
 - guard rails: invalid phone, unknown promo code, wrong role, no login, phone numbers hidden on finished orders
 
 The test creates real orders, so re-seed afterwards if you want clean data. If no shop is open at that hour, it exits with a message.
 
-### 7.2 Manual walkthrough: student
+### 7.2 Manual walkthrough: customer
 
-Use two browser windows, or one normal and one private window, so the student and the vendor are logged in at the same time.
+Use two browser windows, or one normal and one private window, so the customer and the vendor are logged in at the same time.
 
 1. Open http://localhost:5173 without logging in. Browse shops, filter by cuisine or **Open now**, and open **Compare dishes** to search e.g. *chapati*.
 2. Log in as `kevin@campusbite.test`.
@@ -227,15 +274,15 @@ Also try:
 
 ### 7.3 Manual walkthrough: vendor
 
-1. In the second window, log in as `olivier@campusbite.test`. Vendors land in their own workspace, not the student pages.
-2. Go to **Orders → Live board**. The top right says *Live: new orders appear instantly*. When the student places the order, the card appears straight away with a blue **New order** toast and a highlight, and a chime plays if *Sound for new orders* is on.
-3. Click **Accept** → **Start preparing** → **Mark ready** → **Mark completed**. The student's window updates within a fraction of a second.
-4. Try **Cancel** on another order. You must choose a reason, which the student sees.
-5. **Menu:** add a dish with a photo, edit a price, switch a dish to *sold out*. Students then can't order it.
+1. In the second window, log in as `olivier@campusbite.test`. Vendors land in their own workspace, not the customer pages.
+2. Go to **Orders → Live board**. The top right says *Live: new orders appear instantly*. When the customer places the order, the card appears straight away with a blue **New order** toast and a highlight, and a chime plays if *Sound for new orders* is on.
+3. Click **Accept** → **Start preparing** → **Mark ready** → **Mark completed**. The customer's window updates within a fraction of a second.
+4. Try **Cancel** on another order. You must choose a reason, which the customer sees.
+5. **Menu:** add a dish with a photo, edit a price, switch a dish to *sold out*. Customers then can't order it.
 6. **Reviews:** filter by *Needs reply* and reply to one (many are in Kinyarwanda).
 7. **Promotions:** create a code. Creating `SMASH2026` again shows a red error toast.
 8. **Shop settings:** change opening hours, prep time, orders per pickup slot, and the cover photo.
-9. Use the **Accepting orders** switch to pause the shop, then check that the shop page tells students it isn't taking orders.
+9. Use the **Accepting orders** switch to pause the shop, then check that the shop page tells customers it isn't taking orders.
 10. **Overview:** today's sales vs yesterday, the 14-day chart, top sellers, busy hours.
 
 ### 7.4 Things worth checking
@@ -243,20 +290,20 @@ Also try:
 - **Slot limits:** in Shop settings set *Orders per 10-minute pickup slot* to `1`, then place two orders for the same time. The second is refused with *"That pickup time just filled up."*
 - **Phone size:** open your browser's device toolbar at 375px wide. Every page works without sideways scrolling.
 - **Evaluation numbers:** **How it works** (`/about`) shows live time-to-order, ease rating and completion rate.
-- **Roles:** while logged in as a student, open `/vendor`. You're sent back to the storefront.
+- **Roles:** while logged in as a customer, open `/vendor`. You're sent back to the storefront.
 
 ### 7.5 Live updates
 
 Order changes are pushed to the browser the moment they happen, using **Server-Sent Events**:
 
 1. Every logged-in browser keeps one connection to `GET /api/v1/stream`. The login token goes in the `Authorization` header, never in the URL.
-2. When an order is created, paid, cancelled or changes status, the API sends an `order.created` or `order.updated` event to the student and the shop owner involved, and nobody else.
+2. When an order is created, paid, cancelled or changes status, the API sends an `order.created` or `order.updated` event to the customer and the shop owner involved, and nobody else.
 3. Screens refresh as soon as an event arrives. Measured in testing:
    - a new order reached the vendor board in about 0.1 s
-   - "Ready for pickup" reached the student in under 0.1 s
+   - "Ready for pickup" reached the customer in under 0.1 s
 4. If the connection drops, the browser reconnects automatically with back-off. It refetches anything it missed, and screens fall back to checking every 10–60 seconds until the connection is back.
 
-**To see it:** open the student and vendor windows side by side and click **Mark ready**.
+**To see it:** open the customer and vendor windows side by side and click **Mark ready**.
 
 Each person can have up to 5 live connections, such as tabs, at once. Opening a sixth closes their own oldest, and that tab falls back to periodic refresh. Limits only ever affect the source that hit them: a network address over its share loses its own oldest connection, and if the whole server is full, new connections are refused and fall back to refresh. New connections are rate-limited per user, and each connection is recycled after an hour (the browser reconnects automatically). Events are held in memory, so this assumes one API process. Running several instances would need a shared channel such as Redis pub/sub or PostgreSQL `LISTEN/NOTIFY`.
 
@@ -282,7 +329,7 @@ Each person can have up to 5 live connections, such as tabs, at once. Opening a 
 
 ```
 client/                      Vue 3 app
-  src/layouts/               ShopLayout (students), VendorLayout (vendor workspace)
+  src/layouts/               ShopLayout (customers), VendorLayout (vendor workspace)
   src/views/shop/            Home, shop, search, checkout, orders, saved, account, about
   src/views/vendor/          Overview, orders board, menu, reviews, promotions, settings
   src/components/            ui/ (shared), shop/, vendor/
@@ -292,7 +339,7 @@ server/                      Express API
   prisma/seed.js             Demo data
   scripts/smoke-test.js      End-to-end API test
   src/realtime.js            Live order events (Server-Sent Events)
-  src/routes/                auth, catalog (public), student, vendor
+  src/routes/                auth, catalog (public), customer, vendor
   src/middleware/            auth, role guard, uploads, sanitising, errors
 docs/                        Project proposal and screenshots
 ```
@@ -302,9 +349,9 @@ docs/                        Project proposal and screenshots
 | Area | Endpoints |
 |---|---|
 | Live | `GET /stream` (Server-Sent Events: `order.created`, `order.updated`) |
-| Auth | `POST /auth/register`, `POST /auth/login`, `GET/PATCH /auth/me`, `POST /auth/me/password` |
+| Auth | `POST /auth/register`, `/auth/login`, `/auth/verify-email`, `/auth/verify-email/resend`, `/auth/forgot-password`, `/auth/reset-password/verify`, `/auth/reset-password`, `/auth/logout-all`; `GET/PATCH /auth/me`, `POST /auth/me/password`; `GET /auth/providers`, `/auth/google`, `/auth/google/callback` (see [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md)) |
 | Public | `GET /vendors`, `/vendors/:id`, `/vendors/:id/reviews`, `/vendors/:id/slots`, `/menu/search`, `/menu/popular`, `/menu/categories`, `/insights` |
-| Student | `POST/GET /orders`, `GET /orders/:id`, `POST /orders/:id/pay \| cancel \| review \| ease`, `POST /promos/validate`, `GET/PUT/DELETE /favorites` |
+| Customer | `POST/GET /orders`, `GET /orders/:id`, `POST /orders/:id/pay \| cancel \| review \| ease`, `POST /promos/validate`, `GET/PUT/DELETE /favorites` |
 | Vendor | `GET/POST/PUT /vendor/profile`, `POST /vendor/profile/images`, `PATCH /vendor/status`, `/vendor/menu…`, `/vendor/orders…`, `GET /vendor/stats`, `GET /vendor/badges`, `/vendor/reviews…`, `/vendor/promos…` |
 
 ## 10. How it maps to the project brief
@@ -351,6 +398,7 @@ Human-centred choices:
 ### Known limitations
 
 - Mobile money is simulated. On the order page, **I've approved it** stands in for the MTN/Airtel payment callback.
-- Logins are stored as a token in the browser's `localStorage`. A production build should use httpOnly cookies.
+- Anyone can register as a vendor, set up a shop and open it for orders without approval. See [Known security limitations](docs/AUTHENTICATION.md#7-known-security-limitations).
+- Logins are stored as a token in the browser's `localStorage` (sent as a Bearer header, so CSRF doesn't apply, but a cross-site-scripting bug could read it). Password changes and "Sign out everywhere" revoke all tokens. httpOnly cookies would be the next hardening step.
 - `npm audit` reports issues in Prisma's own command-line tooling (`@prisma/config`). The fix is a major Prisma upgrade (v7), not done yet.
 - The app is in English. Only seeded reviews and owner replies are in Kinyarwanda.
