@@ -100,7 +100,7 @@ router.post("/orders", async (req, res, next) => {
       // Archived by the business or removed by IsokoHub: not orderable.
       where: { id: { in: [...qty.keys()] }, vendor_id: vendor.id, is_archived: false, removed_at: null },
     });
-    if (menuItems.length !== qty.size) throw new AppError("Some items are no longer on this menu", 400);
+    if (menuItems.length !== qty.size) throw new AppError("Some items are no longer available from this business", 400);
     const soldOut = menuItems.filter((m) => !m.is_available);
     if (soldOut.length) throw new AppError(`Sold out: ${soldOut.map((m) => m.name).join(", ")}`, 400);
 
@@ -240,7 +240,7 @@ router.post("/orders/:id/cancel", async (req, res, next) => {
   try {
     const order = await ownOrder(req);
     if (order.status !== "SUBMITTED") {
-      throw new AppError("The kitchen has already accepted this order. Call the shop to cancel.", 400);
+      throw new AppError("The business has already accepted this order. Contact them to cancel it.", 400);
     }
     const updated = await prisma.$transaction(async (tx) => {
       // Only succeeds if nobody (vendor accept, a payment, a second click) changed the order meanwhile
@@ -273,7 +273,7 @@ router.post("/orders/:id/review", upload.array("photos", 4), async (req, res, ne
   const storedImages = [];
   try {
     const order = await ownOrder(req);
-    if (order.status !== "COMPLETED") throw new AppError("You can review an order once you've picked it up", 400);
+    if (order.status !== "COMPLETED") throw new AppError("You can review an order once it's completed", 400);
     const existing = await prisma.review.findUnique({ where: { order_id: order.id } });
     if (existing) throw new AppError("You've already reviewed this order", 409);
 
@@ -328,9 +328,20 @@ router.get("/favorites", async (req, res, next) => {
   }
 });
 
+// A shop id from the URL: non-numeric → 400; zero, negative or beyond the database's integer
+// range → 404 (such a shop can't exist; passing it to the database would fail as a 500).
+const SHOP_NOT_FOUND = () => new AppError("Shop not found", 404);
+function shopIdParam(raw) {
+  const id = toInt(raw);
+  if (!(id > 0 && id <= 2_147_483_647)) throw SHOP_NOT_FOUND();
+  return id;
+}
+
 router.put("/favorites/:vendorId", async (req, res, next) => {
   try {
-    const vendor_id = toInt(req.params.vendorId);
+    const vendor_id = shopIdParam(req.params.vendorId);
+    // Only a shop the public can see can be saved (pending, rejected or suspended: 404, as in the catalogue).
+    if (!(await prisma.vendor.findFirst({ where: { id: vendor_id, ...VISIBLE_VENDOR }, select: { id: true } }))) throw SHOP_NOT_FOUND();
     await prisma.favorite.upsert({
       where: { user_id_vendor_id: { user_id: req.user.id, vendor_id } },
       create: { user_id: req.user.id, vendor_id },
@@ -338,13 +349,16 @@ router.put("/favorites/:vendorId", async (req, res, next) => {
     });
     res.json({ is_favorite: true });
   } catch (err) {
+    // The shop disappeared between the check and the save (foreign key): same answer as missing.
+    if (err?.code === "P2003") return next(SHOP_NOT_FOUND());
     next(err);
   }
 });
 
 router.delete("/favorites/:vendorId", async (req, res, next) => {
   try {
-    await prisma.favorite.deleteMany({ where: { user_id: req.user.id, vendor_id: toInt(req.params.vendorId) } });
+    // Removing is idempotent: a shop that isn't saved (or no longer exists) answers is_favorite: false.
+    await prisma.favorite.deleteMany({ where: { user_id: req.user.id, vendor_id: shopIdParam(req.params.vendorId) } });
     res.json({ is_favorite: false });
   } catch (err) {
     next(err);

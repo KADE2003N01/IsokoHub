@@ -3,7 +3,9 @@
 // src/index.js refuses every loopback database outside offline mode (by design), so the platform
 // API tests can't start it against the local test cluster. This entry mounts the SAME routers,
 // error handler and body handling as src/index.js for the routes the platform tests call
-// (/api/v1/auth, /api/v1/platform), and nothing else. It refuses to start unless the database is
+// (/api/v1/auth, /api/v1/platform, and the marketplace routers mounted under /api/v1 in the same
+// order and with the same customer-prefix rule), and nothing else (no realtime stream, no static
+// uploads, no per-IP API limiter). It refuses to start unless the database is
 // classified TESTING, is on loopback and is a platform_test_* database.
 //
 // Used by harness.js: new Api({ entry: LOCAL_API }) . Never used by the application.
@@ -11,6 +13,13 @@ import { config } from "../../../src/config/env.js";
 import express from "express";
 import authRoutes from "../../../src/routes/auth.js";
 import platformRoutes from "../../../src/routes/platform/index.js";
+import vendorRoutes from "../../../src/routes/vendor.js";
+import careersRoutes from "../../../src/routes/careers.js";
+import supportRoutes from "../../../src/routes/support.js";
+import businessRoutes from "../../../src/routes/business.js";
+import catalogRoutes from "../../../src/routes/catalog.js";
+import productRoutes from "../../../src/routes/products.js";
+import customerRoutes from "../../../src/routes/customer.js";
 import { errorHandler } from "../../../src/middleware/errorHandler.js";
 import { sanitizeBody } from "../../../src/middleware/sanitize.js";
 import { startExpiryWorker } from "../../../src/platform/auth/temporaryTwoFactor.js";
@@ -44,6 +53,13 @@ app.use(express.json({ limit: "1mb" }));
 app.use(sanitizeBody);
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/platform", platformRoutes);
+app.use("/api/v1/vendor", vendorRoutes);
+app.use("/api/v1", careersRoutes);
+app.use("/api/v1", supportRoutes);
+app.use("/api/v1", businessRoutes);
+app.use("/api/v1", catalogRoutes);
+app.use("/api/v1", productRoutes);
+app.use("/api/v1", (req, res, next) => (/^\/(orders|favorites|promos)(\/|$)/.test(req.path) ? customerRoutes(req, res, next) : next()));
 app.use("/api", (req, res) => res.status(404).json({ error: "Not found" }));
 app.use(errorHandler);
 

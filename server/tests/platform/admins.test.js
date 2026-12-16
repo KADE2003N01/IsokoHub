@@ -1,6 +1,9 @@
 // Owner-only administrator management: suspend, restore, permanent revoke, end sessions,
 // two-factor reset with a one-time enrolment PIN. Admins can't use any of it, the owner
-// is never a target, sensitive actions need a fresh 2FA code and a reason.
+// is never a target, sensitive actions need a reason and their KIND unlocked by a two-factor
+// check (platform/auth/unlocks.js, owner decision 2026-12-11): suspend/restore/end sessions use
+// the lasting "admins.access" unlock; revoke and 2FA reset are always-ask kinds (a code for that
+// action, valid ALWAYS_SECONDS). A fresh sign-in alone unlocks nothing.
 import { test, after } from "node:test";
 import {
   Api, prisma, totp, check, remember, secretsSeen, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, fresh, platformToken, PW, cleanup,
@@ -25,6 +28,12 @@ test("owner-only administrator management", async (t) => {
   let sessionA = await signIn(api, adminA, keyA);
   const sessionP = await signIn(api, powerful, keyP);
   const post = (path, token, body = { reason: "Routine security test" }) => api.call("POST", path, { token, body });
+  // Unlocks one kind on top of `token` (the portal's step-up dialog); kinds already unlocked are kept.
+  const unlock = async (token, kind) => {
+    const u = await api.call("POST", "/platform/auth/step-up", { token, body: { code: await fresh(owner.id, ownerKey), kind } });
+    if (u.status !== 200 || !u.data?.token) throw new Error(`step-up for ${kind} failed: ${JSON.stringify(u.data)}`);
+    return u.data.token;
+  };
   const A = `/platform/admins/${adminA.id}`;
 
   // ── Who may call it ──
@@ -51,17 +60,20 @@ test("owner-only administrator management", async (t) => {
   await check(t, r.status === 200, "viewing needs no fresh 2FA", r.status);
   r = await post(`${A}/suspend`, staleOwner);
   await check(t, r.status === 403 && r.data?.code === "STEP_UP_REQUIRED", "a change with 2FA older than 10 minutes → STEP_UP_REQUIRED", r.data);
-  r = await post(`${A}/suspend`, ownerSession, {});
+  r = await post(`${A}/suspend`, ownerSession, { reason: "Routine security test" });
+  await check(t, r.status === 403 && r.data?.code === "STEP_UP_REQUIRED" && r.data.kind === "admins.access", "a fresh sign-in alone doesn't unlock suspending (per-action unlock) → STEP_UP_REQUIRED", r.data);
+  const ownerAccess = await unlock(ownerSession, "admins.access");
+  r = await post(`${A}/suspend`, ownerAccess, {});
   await check(t, r.status === 400 && r.data?.code === "REASON_REQUIRED", "no reason → 400", r.data);
-  r = await post(`${A}/suspend`, ownerSession, { reason: "  x " });
+  r = await post(`${A}/suspend`, ownerAccess, { reason: "  x " });
   await check(t, r.status === 400 && r.data?.code === "REASON_REQUIRED", "a too-short reason → 400", r.data);
 
   // ── Targets ──
   for (const [label, id] of [["the owner", owner.id], ["a customer", customer.id], ["a missing account", 99999999], ["a non-number", "abc"], ["a decimal", "1.5"]]) {
-    r = await post(`/platform/admins/${id}/suspend`, ownerSession);
+    r = await post(`/platform/admins/${id}/suspend`, ownerAccess);
     await check(t, r.status === 404 && r.data?.code === "ADMIN_NOT_FOUND", `target is ${label} → 404`, r.data);
   }
-  r = await post(`/platform/admins/${owner.id}/2fa/reset`, ownerSession);
+  r = await post(`/platform/admins/${owner.id}/2fa/reset`, await unlock(ownerAccess, "always.admins.reset_2fa"));
   await check(t, r.status === 404, "the owner's own 2FA can't be reset over HTTP", r.status);
   {
     const o = await prisma.user.findUnique({ where: { id: owner.id } });
@@ -78,13 +90,13 @@ test("owner-only administrator management", async (t) => {
   await check(t, r.status === 200 && r.data.admin.email === adminA.email, "owner views one admin", r.status);
 
   // ── Suspend / restore ──
-  r = await post(`${A}/suspend`, ownerSession, { reason: "Investigating unusual activity" });
+  r = await post(`${A}/suspend`, ownerAccess, { reason: "Investigating unusual activity" });
   await check(t, r.status === 200 && r.data.admin.status === "SUSPENDED", "suspend → SUSPENDED", r.data?.admin?.status);
   r = await api.call("GET", "/platform/auth/me", { token: sessionA });
   await check(t, r.status === 401 || r.status === 403, "the suspended admin's live session stops at once", r.status);
   r = await api.call("POST", "/platform/auth/login", { body: { email: adminA.email, password: PW } });
   await check(t, r.status === 403 && r.data?.code === "PLATFORM_ACCESS_DISABLED", "the suspended admin can't sign in", r.data);
-  r = await post(`${A}/suspend`, ownerSession);
+  r = await post(`${A}/suspend`, ownerAccess);
   await check(t, r.status === 409 && r.data?.code === "ADMIN_STATE_CONFLICT", "suspending again → 409", r.data);
   {
     const a = await prisma.auditLog.findFirst({ where: { action: "platform.admin.suspended", target_id: String(adminA.id) }, orderBy: { id: "desc" } });
@@ -95,25 +107,25 @@ test("owner-only administrator management", async (t) => {
       a,
     );
   }
-  r = await post(`${A}/restore`, ownerSession, { reason: "Investigation closed" });
+  r = await post(`${A}/restore`, ownerAccess, { reason: "Investigation closed" });
   await check(t, r.status === 200 && r.data.admin.status === "ACTIVE", "restore → ACTIVE", r.data?.admin?.status);
   r = await api.call("GET", "/platform/auth/me", { token: sessionA });
   await check(t, r.status === 401, "a session from before the suspension stays ended", r.status);
-  r = await post(`${A}/restore`, ownerSession);
+  r = await post(`${A}/restore`, ownerAccess);
   await check(t, r.status === 409, "restoring an active admin → 409", r.status);
   sessionA = await signIn(api, adminA, keyA);
   await check(t, (await api.call("GET", "/platform/auth/me", { token: sessionA })).status === 200, "the restored admin signs in again");
 
   // Two owner tabs at once: exactly one suspension applies.
   {
-    const res = await Promise.all([post(`${A}/suspend`, ownerSession), post(`${A}/suspend`, ownerSession)]);
+    const res = await Promise.all([post(`${A}/suspend`, ownerAccess), post(`${A}/suspend`, ownerAccess)]);
     await check(t, res.map((x) => x.status).sort().join() === "200,409", "two simultaneous suspensions → one 200, one 409", res.map((x) => x.status));
-    await post(`${A}/restore`, ownerSession);
+    await post(`${A}/restore`, ownerAccess);
     sessionA = await signIn(api, adminA, keyA);
   }
 
   // ── End sessions ──
-  r = await post(`${A}/sessions/end`, ownerSession, { reason: "Lost laptop" });
+  r = await post(`${A}/sessions/end`, ownerAccess, { reason: "Lost laptop" });
   await check(t, r.status === 200, "end sessions → 200", r.status);
   r = await api.call("GET", "/platform/auth/me", { token: sessionA });
   await check(t, r.status === 401, "the admin's session ended", r.status);
@@ -121,7 +133,9 @@ test("owner-only administrator management", async (t) => {
 
   // ── Two-factor reset with a one-time PIN ──
   sessionA = await signIn(api, adminA, keyA);
-  r = await post(`${A}/2fa/reset`, ownerSession, { reason: "Admin lost their phone" });
+  r = await post(`${A}/2fa/reset`, ownerAccess, { reason: "Admin lost their phone" });
+  await check(t, r.status === 403 && r.data?.code === "STEP_UP_REQUIRED" && r.data.always === true, "2FA reset is an always-ask action: the lasting unlock isn't enough", r.data);
+  r = await post(`${A}/2fa/reset`, await unlock(ownerAccess, "always.admins.reset_2fa"), { reason: "Admin lost their phone" });
   const pin = r.data?.enrollmentPin;
   remember(pin);
   await check(t, r.status === 200 && /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(pin || "") && r.data.pinValidMinutes === 30 && r.cache === "no-store", "2FA reset → a 12-character PIN, valid 30 minutes, no-store", { ...r.data, cache: r.cache });
@@ -171,12 +185,13 @@ test("owner-only administrator management", async (t) => {
 
   // ── Permanent revocation ──
   sessionA = await signIn(api, adminA, keyA);
-  r = await post(`${A}/revoke`, ownerSession, { reason: "Left the company" });
+  r = await post(`${A}/revoke`, await unlock(ownerAccess, "always.admins.revoke"), { reason: "Left the company" });
   await check(t, r.status === 200 && r.data.admin.status === "REVOKED", "revoke → REVOKED", r.data?.admin?.status);
   r = await api.call("GET", "/platform/auth/me", { token: sessionA });
   await check(t, r.status === 401 || r.status === 403, "the revoked admin's session ends at once", r.status);
+  const ownerAll = await unlock(await unlock(ownerAccess, "always.admins.revoke"), "always.admins.reset_2fa");
   for (const action of ["restore", "suspend", "revoke", "2fa/reset"]) {
-    r = await post(`${A}/${action}`, ownerSession);
+    r = await post(`${A}/${action}`, ownerAll);
     await check(t, r.status === 409 && /permanently revoked|doesn't apply/.test(r.data?.error), `revoked is final: ${action} → 409`, r.data);
   }
   {

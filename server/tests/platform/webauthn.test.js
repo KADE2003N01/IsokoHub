@@ -76,11 +76,21 @@ test("WebAuthn security keys", async (t) => {
   let O = await signIn(api, owner, ownerKey);
   const key = new SoftKey();
   const call = (m, p, token, body) => api.call(m, p, { token, body });
+  // Adding/removing a key and resetting someone's 2FA are always-ask kinds (platform/auth/unlocks.js):
+  // a code entered for that action. `unlock` is the portal's step-up dialog for one kind.
+  const unlock = async (token, u, totpKey, kind) => {
+    const x = await call("POST", "/platform/auth/step-up", token, { code: await fresh(u.id, totpKey), kind });
+    if (x.status !== 200 || !x.data?.token) throw new Error(`step-up for ${kind} failed: ${JSON.stringify(x.data)}`);
+    return x.data.token;
+  };
 
   // Registration needs fresh two-factor.
   const stale = platformToken({ typ: "platform", id: owner.id, tv: owner.token_version, mfa: Math.floor(Date.now() / 1000) - 11 * 60 });
   let r = await call("POST", "/platform/auth/security-keys/options", stale);
   await check(t, r.status === 403 && r.data?.code === "STEP_UP_REQUIRED", "registering a key needs fresh two-factor", r.data);
+  r = await call("POST", "/platform/auth/security-keys/options", O);
+  await check(t, r.status === 403 && r.data?.code === "STEP_UP_REQUIRED" && r.data.kind === "always.me.security_key_add", "a fresh sign-in alone doesn't unlock adding a key (always-ask action)", r.data);
+  O = await unlock(O, owner, ownerKey, "always.me.security_key_add");
   r = await call("POST", "/platform/auth/security-keys/options", O);
   await check(t, r.status === 200 && r.data.options?.challenge && r.data.options.rp.id === RP_ID, "registration options", r.data?.options?.rp);
   const regOpts = r.data.options;
@@ -141,6 +151,7 @@ test("WebAuthn security keys", async (t) => {
   const admin = await makeAdmin("wa-admin", { permissions: ["customers.view"] });
   const adminTotp = await enrolDirectly(admin);
   let AS = await signIn(api, admin, adminTotp);
+  AS = await unlock(AS, admin, adminTotp, "always.me.security_key_add");
   const adminKey = new SoftKey();
   r = await call("POST", "/platform/auth/security-keys/options", AS);
   r = await call("POST", "/platform/auth/security-keys", AS, { name: "Admin key", response: adminKey.attest(r.data.options) });
@@ -148,16 +159,16 @@ test("WebAuthn security keys", async (t) => {
   r = await call("POST", "/platform/auth/step-up/security-key/options", O);
   r = await call("POST", "/platform/auth/step-up/security-key", O, { response: adminKey.assert(r.data.options) });
   await check(t, r.status === 400 && r.data?.code === "WEBAUTHN_FAILED", "the owner can't step up with the admin's key", r.data);
-  r = await call("DELETE", `/platform/auth/security-keys/${keyId}`, AS);
+  r = await call("DELETE", `/platform/auth/security-keys/${keyId}`, await unlock(AS, admin, adminTotp, "always.me.security_key_remove"));
   await check(t, r.status === 404, "an admin can't remove the owner's key", r.status);
 
   // 2FA reset revokes the admin's keys.
   O = await signIn(api, owner, ownerKey);
-  r = await call("POST", `/platform/admins/${admin.id}/2fa/reset`, O, { reason: "Lost authenticator and key" });
+  r = await call("POST", `/platform/admins/${admin.id}/2fa/reset`, await unlock(O, owner, ownerKey, "always.admins.reset_2fa"), { reason: "Lost authenticator and key" });
   await check(t, r.status === 200 && (await prisma.webAuthnCredential.count({ where: { user_id: admin.id, revoked_at: null } })) === 0, "a 2FA reset revokes every security key of that admin", r.status);
 
   // Revocation of one's own key.
-  r = await call("DELETE", `/platform/auth/security-keys/${keyId}`, O);
+  r = await call("DELETE", `/platform/auth/security-keys/${keyId}`, await unlock(O, owner, ownerKey, "always.me.security_key_remove"));
   await check(t, r.status === 200 && r.data.keys.find((k) => k.id === keyId)?.revokedAt, "the owner removes their key", r.data);
   l = await login();
   r = await call("POST", "/platform/auth/security-key/options", null, { ticket: l.ticket });

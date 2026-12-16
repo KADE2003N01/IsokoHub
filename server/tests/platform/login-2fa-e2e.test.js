@@ -251,7 +251,7 @@ test("Stage 4: Owner/Admin sign-in two-factor policy, end to end", async (t) => 
     await check(t, (await me(op)).status === 401, "re-evaluation: restoring Owner ends the Owner's password-only session");
   }
 
-  // ── 7. Code lockout while a role is relaxed (observed behaviour, documented in the report) ──
+  // ── 7. Code lockout while a role is relaxed: the lock still applies (Stage A correction) ──
   {
     const tk = (await login(adminB)).data.ticket;
     for (let i = 0; i < 5; i++) await api.call("POST", "/platform/auth/2fa/verify", { body: { ticket: tk, code: "000000" } });
@@ -259,7 +259,7 @@ test("Stage 4: Owner/Admin sign-in two-factor policy, end to end", async (t) => 
     await check(t, locked.status !== 200 || !locked.data?.token, "lockout: after 5 wrong codes even a correct code is refused while enforced", locked.data);
     await relax("admin", 15);
     const r = await login(adminB);
-    console.log(`[observation] code-locked admin, Admin policy relaxed: password-only sign-in ${pwOnly(r) ? "ALLOWED" : "refused"} (status ${r.status}, ${r.data?.code ?? "no code"})`);
+    await check(t, r.status === 429 && r.data?.code === "PLATFORM_CODE_LOCKED" && !r.data.token, "lockout: a code-locked admin can't sign in password-only while the Admin policy is relaxed", r.data);
     await restore("admin");
     await prisma.platformAuthState.updateMany({ where: { user_id: adminB.id }, data: { failed_count: 0, failed_window_started_at: null, locked_until: null } });
   }

@@ -169,6 +169,19 @@ export async function login(input, req) {
   // it ends when the policy is enforced again, and sensitive actions still ask for a code.
   if (user.totp_enabled_at && !isOnboarding(user)) {
     const decision = await loginPolicy.passwordOnlyDecision(user);
+    // An account whose codes are locked (5 wrong codes) stays locked while its role's policy is
+    // relaxed: password-only sign-in must not be a way around the lock. Same message and
+    // duration as the code step; the lock ends on its own after mfaState.LOCK_MINUTES.
+    if (decision.allowed && (await mfa.isLocked(user.id))) {
+      await audit.record({
+        actor: actorOf(user),
+        action: "platform.login.refused",
+        target: { type: "User", id: user.id },
+        details: { reason: "code_lockout", policy_relaxed: true },
+        req,
+      });
+      throw mfa.LOCKED();
+    }
     if (decision.allowed) {
       await audit.record({
         actor: actorOf(user),

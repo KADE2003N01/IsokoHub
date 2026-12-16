@@ -39,7 +39,7 @@ function profileData(body, { partial = false } = {}) {
   if (data.opens_at && data.closes_at && data.opens_at >= data.closes_at) throw new AppError("Closing time must be after opening time", 400);
   if (prep_minutes !== undefined) {
     const p = parseInt(prep_minutes);
-    if (!(p >= 5 && p <= 120)) throw new AppError("Prep time must be between 5 and 120 minutes", 400);
+    if (!(p >= 5 && p <= 120)) throw new AppError("Preparation time must be between 5 and 120 minutes", 400);
     data.prep_minutes = p;
   }
   if (slot_capacity !== undefined) {
@@ -220,7 +220,7 @@ async function showcasePatch(vendorId, body, existing, hasImage) {
 
 async function ownItem(req, vendor) {
   const item = await prisma.menuItem.findUnique({ where: { id: toInt(req.params.id) } });
-  if (!item || item.vendor_id !== vendor.id || item.is_archived) throw new AppError("Menu item not found", 404);
+  if (!item || item.vendor_id !== vendor.id || item.is_archived) throw new AppError("Item not found", 404);
   return item;
 }
 
@@ -326,7 +326,7 @@ router.put("/showcase", allow("menu.manage"), async (req, res, next) => {
     if (ids.some((id) => !id) || new Set(ids).size !== ids.length) throw new AppError("Each item can appear once", 400, "VALIDATION");
     if (ids.length > SHOWCASE_MAX) throw new AppError(`The slideshow holds at most ${SHOWCASE_MAX} items`, 400, "SHOWCASE_FULL");
     const items = await prisma.menuItem.findMany({ where: { id: { in: ids }, vendor_id: vendor.id, is_archived: false }, select: { id: true, image_url: true, removed_at: true } });
-    if (items.length !== ids.length) throw new AppError("Menu item not found", 404);
+    if (items.length !== ids.length) throw new AppError("Item not found", 404);
     if (items.some((i) => i.removed_at)) throw new AppError("A listing IsokoHub removed from the marketplace can't be shown in your slideshow", 409, "LISTING_REMOVED");
     if (items.some((i) => !i.image_url)) throw new AppError("Only listings with a photo can be shown in the slideshow", 400, "SHOWCASE_NEEDS_PHOTO");
     // All or nothing: take out the items left off, then number the rest in the chosen order.

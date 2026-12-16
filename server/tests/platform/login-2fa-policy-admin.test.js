@@ -55,6 +55,9 @@ const mailsSince = (mark) => [...api.output.slice(mark).matchAll(/\[email: [^\]]
 test("changing the sign-in two-factor policies", async (t) => {
   await check(t, EXTERNAL_SERVICE_KEYS.every((k) => process.env[k] === ""), "test environment: every external-service credential is blank");
   await prepareDatabase();
+  // Audit rows are append-only and other suites may have audited the same policy keys in this
+  // database before: count only rows written during this run.
+  const [{ id: auditStart }] = await prisma.$queryRaw`SELECT COALESCE(MAX(id), 0)::int AS id FROM "AuditLog"`;
   await prisma.platformSetting.deleteMany({ where: { key: { in: [OWNER_KEY, ADMIN_KEY] } } });
   await api.start();
   await check(t, api.output.includes("external services: none"), "test API started with no external service (ImageKit, Brevo, Google)");
@@ -262,13 +265,13 @@ test("changing the sign-in two-factor policies", async (t) => {
     }
     const v = await policyRow(ADMIN_KEY);
     await check(t, v.required === true && v.cause === "expired" && v.via === "system" && v.previous?.required === false, "the worker records the automatic restoration", v);
-    const recs = await prisma.auditLog.findMany({ where: { action: "platform.login_2fa_policy.expired", target_id: ADMIN_KEY } });
+    const recs = await prisma.auditLog.findMany({ where: { action: "platform.login_2fa_policy.expired", target_id: ADMIN_KEY, id: { gt: auditStart } } });
     await check(t, recs.length === 1 && recs[0].actor_role === "SYSTEM" && recs[0].details?.password_only_sessions_end === true, "exactly one SYSTEM audit record for the expiry", recs);
     await check(t, v.notice.recipients.length === 1 + activeIds.length, "the expiry notice goes to the owner and active admins", v.notice);
     for (let i = 0; i < 20 && !(await policyRow(ADMIN_KEY)).notice.done; i++) await sleep(500);
     await check(t, (await policyRow(ADMIN_KEY)).notice.done === true, "expiry notices delivered");
     await processExpired();
-    await check(t, (await prisma.auditLog.count({ where: { action: "platform.login_2fa_policy.expired", target_id: ADMIN_KEY } })) === 1, "running the worker again records nothing more");
+    await check(t, (await prisma.auditLog.count({ where: { action: "platform.login_2fa_policy.expired", target_id: ADMIN_KEY, id: { gt: auditStart } } })) === 1, "running the worker again records nothing more");
   }
 
   // ── Concurrent changes are serialized (terminal actor with the owner's authority) ──

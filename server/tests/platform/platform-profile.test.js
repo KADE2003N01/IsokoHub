@@ -1,7 +1,7 @@
 // "My profile" for platform accounts: own details only, audited, photo checked, password needs
 // the current password AND fresh two-factor, and changing it ends every session.
 import { test, after } from "node:test";
-import { Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, platformToken, ordinaryToken, bcrypt, PW, cleanup } from "./harness.js";
+import { Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, platformToken, ordinaryToken, bcrypt, PW, cleanup, fresh } from "./harness.js";
 
 const api = new Api();
 after(() => cleanup(api));
@@ -64,11 +64,17 @@ test("platform account profile", async (t) => {
   const stale = platformToken({ typ: "platform", id: owner.id, tv: ownerAfter.token_version, mfa: Math.floor(Date.now() / 1000) - 3600 });
   r = await api.call("POST", "/platform/me/password", { token: stale, body: { currentPassword: PW, newPassword: "Brand-New-Pass-22" } });
   await check(t, r.status === 403 && r.data?.code === "STEP_UP_REQUIRED", "without fresh two-factor → step-up required", r.data);
-  r = await api.call("POST", "/platform/me/password", { token: session, body: { currentPassword: "wrong-password", newPassword: "Brand-New-Pass-22" } });
-  await check(t, r.status === 400 && r.data?.code === "WRONG_PASSWORD", "a wrong current password is refused", r.data);
-  r = await api.call("POST", "/platform/me/password", { token: session, body: { currentPassword: PW, newPassword: "short" } });
-  await check(t, r.status === 400, "a too-short new password is refused", r.data);
   r = await api.call("POST", "/platform/me/password", { token: session, body: { currentPassword: PW, newPassword: "Brand-New-Pass-22" } });
+  await check(t, r.status === 403 && r.data?.code === "STEP_UP_REQUIRED" && r.data.always === true, "a fresh sign-in alone doesn't unlock a password change (always-ask action)", r.data);
+  // The portal's step-up dialog for this one action (platform/auth/unlocks.js: always.me.password).
+  const su = await api.call("POST", "/platform/auth/step-up", { token: session, body: { code: await fresh(owner.id, ownerKey), kind: "always.me.password" } });
+  const pwSession = su.data?.token;
+  await check(t, su.status === 200 && !!pwSession, "step-up for the password change", su.data);
+  r = await api.call("POST", "/platform/me/password", { token: pwSession, body: { currentPassword: "wrong-password", newPassword: "Brand-New-Pass-22" } });
+  await check(t, r.status === 400 && r.data?.code === "WRONG_PASSWORD", "a wrong current password is refused", r.data);
+  r = await api.call("POST", "/platform/me/password", { token: pwSession, body: { currentPassword: PW, newPassword: "short" } });
+  await check(t, r.status === 400, "a too-short new password is refused", r.data);
+  r = await api.call("POST", "/platform/me/password", { token: pwSession, body: { currentPassword: PW, newPassword: "Brand-New-Pass-22" } });
   const changed = await prisma.user.findUnique({ where: { id: owner.id } });
   await check(t, r.status === 200 && r.data.signedOut === true && !r.data.token && (await bcrypt.compare("Brand-New-Pass-22", changed.password_hash)), "the password changes; no marketplace token is returned", r.data);
   r = await api.call("GET", "/platform/me/profile", { token: session });

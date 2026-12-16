@@ -5,7 +5,7 @@
 export const BUSINESS_PERMISSIONS = {
   "orders.view": "See the shop's orders",
   "orders.manage": "Accept, prepare, complete or cancel orders",
-  "menu.manage": "Add and change menu items",
+  "menu.manage": "Add and change items (products and services)",
   "promos.manage": "Create and change promo codes",
   "reviews.reply": "Reply to customer reviews",
   "stats.view": "See shop statistics",
