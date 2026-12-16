@@ -35,7 +35,7 @@ export async function myProfile(platform) {
       memberSince: u.created_at,
       hasPassword: !!u.password_hash,
     },
-    security: { twoFactorEnabledAt: u.totp_enabled_at, actionTwoFactorRequired: u.action_2fa_required, recoveryCodesLeft, securityKeys, verifiedAt: new Date(platform.mfaAt * 1000).toISOString() },
+    security: { twoFactorEnabledAt: u.totp_enabled_at, actionTwoFactorRequired: u.action_2fa_required, recoveryCodesLeft, securityKeys, verifiedAt: platform.mfaAt > 0 ? new Date(platform.mfaAt * 1000).toISOString() : null },
   };
 }
 
@@ -50,7 +50,7 @@ export async function setActionTwoFactorRequired(platform, input = {}, req = nul
     }
     return input.required;
   });
-  return { actionTwoFactorRequired: result, message: result ? "Sensitive actions will ask for a fresh two-factor code again." : "Sensitive actions will no longer ask for repeated two-factor codes. Two-factor remains required at sign-in." };
+  return { actionTwoFactorRequired: result, message: result ? "Sensitive actions will ask for a fresh two-factor code again." : "Sensitive actions will no longer ask for repeated two-factor codes. Sign-in is unchanged: it follows the platform's sign-in two-factor policy." };
 }
 
 export async function requestMySignInEmail(platform, input = {}, req = null) {

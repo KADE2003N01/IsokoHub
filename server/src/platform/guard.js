@@ -12,6 +12,7 @@ import { readPlatformSession } from "./auth/session.js";
 import { accessProblem, assertConfigured, permissionsOf, WITH_ADMIN } from "./auth/authService.js";
 import { platformActor } from "./actors.js";
 import * as temporaryTwoFactor from "./auth/temporaryTwoFactor.js";
+import * as loginPolicy from "./auth/loginPolicy.js";
 
 const INVALID = () => new AppError("Your Admin Portal session has ended. Please sign in again.", 401, "PLATFORM_SESSION_INVALID");
 
@@ -22,23 +23,30 @@ export async function requirePlatform(req, res, next) {
     const payload = readPlatformSession(header.startsWith("Bearer ") ? header.slice(7) : null);
     if (!payload) throw INVALID();
 
-    // Both lookups are read fresh on every request (nothing is cached, so a suspension, revocation,
-    // permission change or two-factor pause applies to the very next request). They are independent,
-    // so they run at the same time: one database round trip of waiting instead of two.
-    const [user, temporaryTwoFactorSuspension] = await Promise.all([
+    // Every lookup is read fresh on every request (nothing is cached, so a suspension, revocation,
+    // permission change, two-factor pause or sign-in policy change applies to the very next request).
+    // They are independent, so they run at the same time: one database round trip of waiting.
+    // The role-wide sign-in policies (loginPolicy.js) are read here too, never cached: enforcing a
+    // policy again ends that role's password-only sessions on their very next request.
+    const [user, temporaryTwoFactorSuspension, loginPolicies] = await Promise.all([
       prisma.user.findUnique({
         where: { id: payload.id },
         include: WITH_ADMIN, // effective permissions are recomputed on every request
       }),
       temporaryTwoFactor.isSuspended(payload.id),
+      loginPolicy.current(),
     ]);
     if (!user || user.token_version !== payload.tv) throw INVALID();
     const problem = accessProblem(user);
     if (problem === "NOT_PLATFORM" || problem === "NOT_VERIFIED") throw INVALID();
     if (problem) throw new AppError("Admin Portal access for this account is suspended or revoked.", 403, "PLATFORM_ACCESS_DISABLED");
-    if (!user.totp_enabled_at) throw INVALID(); // no 2FA, no portal
+    if (!user.totp_enabled_at) throw INVALID(); // no 2FA, no portal (enrolment stays mandatory under every policy)
 
-    if (!temporaryTwoFactorSuspension && payload.mfa <= 0) throw INVALID();
+    // A password-only session (mfa = 0) lives only while its role's sign-in policy is relaxed or
+    // the account has a temporary per-account suspension. Otherwise: sign in again with a code.
+    const passwordOnly = !(payload.mfa > 0);
+    const policyRelaxed = loginPolicies[user.role]?.required === false;
+    if (passwordOnly && !policyRelaxed && !temporaryTwoFactorSuspension) throw INVALID();
     if (temporaryTwoFactorSuspension && !["GET", "HEAD", "OPTIONS"].includes(req.method) && req.path !== "/auth/logout") {
       throw new AppError("Sensitive platform operations are unavailable during a temporary two-factor suspension.", 403, "PLATFORM_2FA_SUSPENDED");
     }
@@ -52,6 +60,9 @@ export async function requirePlatform(req, res, next) {
       unlocks: payload.uk && typeof payload.uk === "object" ? payload.uk : {},
       sessionExp: payload.exp,
       temporaryTwoFactorSuspension,
+      // No second factor confirmed in this session: step-up can never be skipped for it.
+      passwordOnly,
+      loginPolicies,
       user,
     };
     req.actor = platformActor(req.platform);
@@ -88,7 +99,9 @@ export function requireOwner(req, res, next) {
 
 export function requireStepUp(minutes = 10) {
   return (req, res, next) => {
-    if (req.platform?.user?.action_2fa_required === false) return next();
+    // The account's "no repeated prompts" preference never applies to a password-only session:
+    // nothing in it has proven the second factor yet (D2).
+    if (req.platform?.user?.action_2fa_required === false && req.platform?.passwordOnly === false) return next();
     const at = req.platform?.mfaAt || 0;
     if (Date.now() / 1000 - at <= minutes * 60) return next();
     next(new AppError("Enter a fresh two-factor code to continue.", 403, "STEP_UP_REQUIRED"));

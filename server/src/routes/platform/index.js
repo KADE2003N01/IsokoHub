@@ -2,6 +2,7 @@
 //   /auth/...    sign-in, two-factor, session, recovery codes   (routes/platform/auth.js)
 //   /admins/...  owner-only administrator management             (routes/platform/admins.js)
 //   /customers, /businesses, /owner, /overview, /orders, /payments, /analytics, /audit,
+//   /security/login-2fa (owner: sign-in two-factor policies, routes/platform/loginPolicy.js),
 //   /settings, /marketplace, /support, /recruitment, /website, /operations (Owner Control Room): see each file. Every route checks the
 //   session (guard.js) and every service checks role + effective permission (actors.js).
 // Every answer is Cache-Control: no-store: setup keys, QR codes, recovery codes and PINs pass here.
@@ -19,6 +20,7 @@ import collectionRoutes from "./collections.js";
 import websiteRoutes from "./website.js";
 import notificationRoutes from "./notifications.js";
 import operationsRoutes from "./operations.js";
+import loginPolicyRoutes from "./loginPolicy.js";
 
 const router = Router();
 router.use((req, res, next) => {
@@ -38,5 +40,6 @@ router.use(collectionRoutes);
 router.use(websiteRoutes);
 router.use(notificationRoutes);
 router.use(operationsRoutes);
+router.use(loginPolicyRoutes);
 
 export default router;

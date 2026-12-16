@@ -19,6 +19,7 @@ import { UPLOAD_DIR } from "./middleware/upload.js";
 import { streamRouter } from "./realtime.js";
 import prisma, { queryStats } from "./utils/prisma.js";
 import { startExpiryWorker } from "./platform/auth/temporaryTwoFactor.js";
+import { startWorker as startLoginPolicyWorker } from "./platform/auth/loginPolicyService.js";
 import { getRuntimeIdentity, migrationStatus, registerRuntime, verifyDatabase, writeRuntimeRecord } from "./utils/runtimeStatus.js";
 
 // Opening hours and pickup slots are local (Kigali) time.
@@ -143,6 +144,11 @@ const server = app.listen(port, bindHost, () => {
     return;
   }
   console.log(`Server listening on ${bindHost}:${port}`);
+  // Background bookkeeping (enforcement never waits for it: both read the database clock):
+  // ended temporary 2FA suspensions and ended sign-in policy exceptions are recorded as
+  // restored, audited, and their notices are sent or retried.
+  startExpiryWorker();
+  startLoginPolicyWorker();
   // Modes only, never keys.
   console.log(`  Email: ${config.brevo.enabled ? "Brevo HTTP API" : config.isOffline ? "offline local capture (emails are printed here, not sent)" : "dev console (emails are printed here, not sent)"}`);
   if (config.isOffline) console.log("  Image storage: local disk (offline mode; ImageKit disabled)");

@@ -357,6 +357,103 @@ def("admin:2fa:reenable", {
   run: (c) => c.svc.twoFactor.reenable(c.actor, idArg(c.opts), c.reason),
 });
 
+// ── Sign-in two-factor policies (role-wide; src/platform/auth/loginPolicyService.js) ──
+// Same service as the Admin Portal (PUT /platform/security/login-2fa): same checks and audit.
+const POLICY_DURATIONS = { "15m": 15, "30m": 30, "1h": 60, "4h": 240, indefinite: "indefinite" };
+function policyRoleArg(opts, { both = false } = {}) {
+  const r = String(opts.role ?? "").toLowerCase();
+  const allowed = both ? ["owner", "admin", "both"] : ["owner", "admin"];
+  if (!allowed.includes(r)) throw new CliError(`Give --role ${allowed.join(" | ")}. Nothing was changed.`);
+  return r === "both" ? ["owner", "admin"] : [r];
+}
+function policyDurationArg(opts) {
+  const d = String(opts.duration ?? "").toLowerCase();
+  if (!(d in POLICY_DURATIONS)) throw new CliError(`Give --duration ${Object.keys(POLICY_DURATIONS).join(" | ")}. Nothing was changed.`);
+  return POLICY_DURATIONS[d];
+}
+// Policy status as tables, like every other record the terminal shows (never JSON unless --json).
+const POLICY_CAUSE = { relaxed: "Turned off", restored: "Required again", expired: "Restored automatically" };
+const POLICY_VIA = { portal: "Admin Portal", terminal: "Terminal", system: "Automatic" };
+function policyState(p) {
+  if (!p.required) return p.indefinite ? "NOT required (no end date)" : "NOT required (temporary)";
+  return p.endedUnrecorded ? "Required (exception ended)" : "Required";
+}
+function policyText(d, ctx = {}) {
+  // One row per field, one column per role: always fits the terminal (long reasons wrap).
+  const fields = [
+    ["Code at sign-in", (p) => policyState(p)],
+    ["Auto-restore at", (p) => (p.required ? NONE : p.indefinite ? "Never: restore by hand" : dateTime(p.relaxedUntil))],
+    ["Last change", (p) => (p.lastChange ? `${POLICY_CAUSE[p.lastChange.cause] ?? humanize(p.lastChange.cause)}, ${dateTime(p.lastChange.at)}` : "None (default)")],
+    ["Changed by", (p) => p.lastChange?.by ?? NONE],
+    ["Via", (p) => (p.lastChange?.via ? POLICY_VIA[p.lastChange.via] ?? p.lastChange.via : NONE)],
+    ["Reason", (p) => p.lastChange?.reason ?? NONE],
+    ["Notices", (p) => (p.noticePending ? "Still being delivered" : p.lastChange ? "Delivered" : NONE)],
+  ];
+  const rows = fields.map(([label, f]) => ({ label, owner: f(d.policies.owner), admin: f(d.policies.admin) }));
+  const body = layoutOf(ctx) === "cards"
+    ? rows.map((r) => `  ${r.label.padEnd(16)} Owner: ${r.owner}\n  ${"".padEnd(16)} Admin: ${r.admin}`).join("\n")
+    : table(rows, [["Item", (r) => r.label], ["Platform Owner sign-in", (r) => r.owner], ["Platform Admin sign-in", (r) => r.admin]], { maxWidth: ctx.width || 110, wrap: [1, 2] });
+  return join(
+    section("Sign-in two-factor policies", body),
+    section("Administrators", record([
+      ["Active administrators", String(d.activeAdmins)],
+      ["Without an authenticator", `${d.activeAdminsWithoutAuthenticator} (they must set one up whatever the policy)`],
+    ], ctx, { headers: ["Item", "Count"] })),
+  );
+}
+const policyResult = (d, ctx) => join(section("What happened", `  ${d.message}`), policyText(d, ctx));
+def("security:login-2fa:status", {
+  area: "Platform owner", kind: READ,
+  summary: "Whether Owner and Admin sign-in currently require the authenticator code",
+  run: (c) => c.svc.loginPolicy.status(c.reader),
+  show: (d, c) => policyText(d, c),
+});
+def("security:login-2fa:relax", {
+  area: "Platform owner", kind: GRANT, reason: true, needKeys: true,
+  summary: "Stop asking Owner OR Admin sign-in for the code for 15m/30m/1h/4h or until restored [Owner code + password] (--role, --duration)",
+  preview: async (c) => {
+    const [name] = policyRoleArg(c.opts);
+    const duration = policyDurationArg(c.opts);
+    const now = await c.svc.loginPolicy.status(c.reader);
+    const who = name === "owner" ? "Platform Owner" : "every Platform Admin";
+    return [
+      policyText(now, c),
+      "",
+      `Sign-in for ${who} will NOT ask for the authenticator code ${duration === "indefinite" ? "UNTIL SOMEONE RESTORES IT BY HAND" : `for ${duration} minutes, then automatically again`}.`,
+      "Anyone who knows the password can then sign in. Sensitive actions still ask for a code;",
+      "authenticators, recovery codes and security keys stay as they are. Notices are emailed.",
+      ...(duration === "indefinite" ? ["", "WARNING: there is no automatic end. You will also be asked to type a confirmation phrase."] : []),
+    ].join("\n");
+  },
+  run: async (c) => {
+    const [name] = policyRoleArg(c.opts);
+    const duration = policyDurationArg(c.opts);
+    let confirmation;
+    if (duration === "indefinite") {
+      const phrase = c.svc.loginPolicy.CONFIRMATION_PHRASE;
+      confirmation = (await c.io.ask(`Type "${phrase}" to turn the code off until it is restored: `)).trim();
+      if (confirmation !== phrase) throw new CliError("The phrase didn't match. Nothing was changed.");
+    }
+    const password = await c.io.askHidden("Platform owner's password: ");
+    return c.svc.loginPolicy.change(c.actor, { [name]: { required: false, duration }, password, confirmation, reason: c.reason });
+  },
+  show: (d, c) => policyResult(d, c),
+});
+def("security:login-2fa:enforce", {
+  area: "Platform owner", kind: REMOVE, reason: true,
+  summary: "Require the authenticator code again for Owner, Admin or both sign-ins; password-only sessions end (--role owner|admin|both)",
+  preview: async (c) => {
+    const names = policyRoleArg(c.opts, { both: true });
+    const now = await c.svc.loginPolicy.status(c.reader);
+    return `${policyText(now, c)}\n\nRequire the authenticator code again for: ${names.map((n) => (n === "owner" ? "Platform Owner" : "Platform Admin")).join(" and ")} sign-in.\nSessions signed in with the password alone end on their next request.`;
+  },
+  run: (c) => {
+    const names = policyRoleArg(c.opts, { both: true });
+    return c.svc.loginPolicy.change(c.actor, { ...Object.fromEntries(names.map((n) => [n, { required: true }])), reason: c.reason });
+  },
+  show: (d, c) => policyResult(d, c),
+});
+
 // Platform-wide
 def("platform:audit:list", { area: "Platform", kind: READ, summary: "Audit log (--category security|owner|admins|accounts|businesses|recruitment|support|settings, --action, --q)", run: (c) => c.svc.audit.list(c.reader, { ...pageQuery(c.opts), category: c.opts.category, action: c.opts.action }), show: (d) => auditTable(d) });
 def("platform:security-status", { area: "Platform", kind: READ, summary: "Same as owner:security-status", run: (c) => c.svc.owner.securityStatus(c.reader) });
@@ -862,7 +959,7 @@ export const MENU = [
   { key: "monitoring", title: "Monitoring & Investigations", about: "Rules, signals, alerts, investigations, evidence, enforcement and appeals.", match: (n) => /^(monitor|investigation|enforcement|appeal):/.test(n) },
   { key: "storage", title: "Storage & File Management", about: "Usage, quotas, protected files, cleanup, quarantine and integrity.", match: (n) => n.startsWith("storage:") },
   { key: "backup", title: "Backup & Recovery", about: "Local database backups, verification, restore preview and restore.", match: (n) => n.startsWith("backup:") },
-  { key: "security", title: "Security & Access Control", about: "The Owner account, two-factor, sessions, recovery and account lookup.", match: (n) => n.startsWith("owner:") || n === "user:find" },
+  { key: "security", title: "Security & Access Control", about: "The Owner account, two-factor, sign-in two-factor policies, sessions, recovery and account lookup.", match: (n) => n.startsWith("owner:") || n.startsWith("security:") || n === "user:find" },
   { key: "audit", title: "Audit & Reports", about: "The platform audit log and reports.", match: (n) => n === "platform:audit:list" || n.endsWith(":audit") || n === "investigation:evidence:audit" },
   { key: "system", title: "System Configuration & Diagnostics", about: "Platform settings and system health.", match: (n) => /^(settings|system):/.test(n) },
 ];
@@ -1038,7 +1135,7 @@ const TARGET_FLAGS = [
   ["id", "Record ID"], ["business-id", "Business ID"], ["ref", "Investigation"], ["manifest", "Package"], ["batch", "Quarantine batch"],
   ["area", "Storage area"], ["rule", "Monitoring rule"], ["key", "Setting"], ["enforcement", "Enforcement action"], ["purpose", "Key purpose"],
   ["environment", "Key environment"], ["type", "Package type"], ["path", "Package folder"], ["receipt", "Receipt folder"], ["to", "To"],
-  ["application", "Application"], ["from", "From account"], ["action", "Action"], ["decision", "Decision"], ["outcome", "Outcome"], ["stage", "Stage"],
+  ["application", "Application"], ["role", "Sign-in policy"], ["duration", "Duration"], ["from", "From account"], ["action", "Action"], ["decision", "Decision"], ["outcome", "Outcome"], ["stage", "Stage"],
 ];
 export function writeSummary(cmd, ctx, operator) {
   const o = ctx.opts;

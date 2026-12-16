@@ -45,19 +45,34 @@ try {
   process.exit(1);
 }
 export const testHost = testDatabase.host;
-// This process and every API it starts use only the test database and throwaway keys.
+// This process and every API it starts use only the test database, throwaway keys and NO
+// external service. server/.env is read above for the isolation check only; from it, only these
+// non-secret settings are copied. Every other key it holds is set to "" here, explicitly:
+// src/config/env.js runs dotenv on start-up and would otherwise fill any UNSET variable from
+// server/.env inside the API process (ImageKit, the shop JWT secret, production URLs, ...).
+const SHARED_NON_SECRET = ["CLIENT_URL", "TZ", "BREVO_SENDER_NAME", "EMAIL_VERIFICATION_EXPIRES_IN", "PASSWORD_RESET_EXPIRES_IN", "OTP_EXPIRES_IN"];
+/** Credentials of external services: always blank in tests (checked again below and by local-api.js). */
+export const EXTERNAL_SERVICE_KEYS = ["IMAGEKIT_PUBLIC_KEY", "IMAGEKIT_PRIVATE_KEY", "IMAGEKIT_URL_ENDPOINT", "BREVO_API_KEY", "BREVO_SENDER_EMAIL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"];
 Object.assign(process.env, {
-  ...shared,
+  ...Object.fromEntries(Object.keys(shared).map((k) => [k, ""])),
+  ...Object.fromEntries(SHARED_NON_SECRET.filter((k) => shared[k] !== undefined).map((k) => [k, shared[k]])),
+  ...Object.fromEntries(EXTERNAL_SERVICE_KEYS.map((k) => [k, ""])),
+  CLIENT_URL: shared.CLIENT_URL || process.env.CLIENT_URL || "http://localhost:5173",
   DATABASE_URL: TEST_URL,
   DIRECT_URL: TEST_URL,
+  PLATFORM_TEST_DATABASE_URL: TEST_URL,
+  JWT_SECRET: crypto.randomBytes(48).toString("base64url"),
   PLATFORM_SECRET_KEY: crypto.randomBytes(32).toString("base64url"),
   PLATFORM_JWT_SECRET: crypto.randomBytes(32).toString("base64url"),
   TRUST_PROXY: "1",
-  BREVO_API_KEY: "",
-  BREVO_SENDER_EMAIL: "",
-  GOOGLE_CLIENT_ID: "",
-  GOOGLE_CLIENT_SECRET: "",
 });
+{
+  const leaked = EXTERNAL_SERVICE_KEYS.filter((k) => process.env[k]);
+  if (leaked.length) {
+    console.error(`✗ External service credentials are set in the test environment (${leaked.join(", ")}). Refusing to run.`);
+    process.exit(1);
+  }
+}
 
 const { PrismaClient } = await import("@prisma/client");
 export const bcrypt = (await import("bcryptjs")).default;
@@ -86,9 +101,19 @@ export const remember = (...values) => values.flat().forEach((v) => v && secrets
 // from a 16-million-address range (10/8), so one run never inherits another run's counters.
 export const randomIp = () => `10.${crypto.randomInt(256)}.${crypto.randomInt(256)}.${1 + crypto.randomInt(254)}`;
 
+/**
+ * Test-only API entry for the loopback test cluster (see fixtures/local-api.js). src/index.js
+ * refuses every loopback database outside offline mode, so on loopback the harness starts this
+ * entry instead; on a remote test database it starts src/index.js as before.
+ */
+export const LOCAL_API = path.join(here, "fixtures/local-api.js");
+const TEST_ON_LOOPBACK = ["127.0.0.1", "localhost", "::1"].includes(testHost);
+
 export class Api {
-  constructor(port = 3990 + crypto.randomInt(9)) {
+  /** `entry`: the API script to start (default: LOCAL_API on loopback, src/index.js otherwise). */
+  constructor(port = 3990 + crypto.randomInt(9), { entry = TEST_ON_LOOPBACK ? LOCAL_API : path.join(SERVER_DIR, "src/index.js") } = {}) {
     this.port = port;
+    this.entry = entry;
     this.output = "";
     this.child = null;
     this.base = `http://localhost:${port}/api/v1`;
@@ -96,7 +121,7 @@ export class Api {
   async start() {
     await this.stop();
     const mark = this.output.length;
-    this.child = spawn(process.execPath, [path.join(SERVER_DIR, "src/index.js")], { env: { ...process.env, PORT: String(this.port) }, stdio: ["ignore", "pipe", "pipe"] });
+    this.child = spawn(process.execPath, [this.entry], { env: { ...process.env, PORT: String(this.port) }, stdio: ["ignore", "pipe", "pipe"] });
     this.child.stdout.on("data", (d) => (this.output += d));
     this.child.stderr.on("data", (d) => (this.output += d));
     for (let i = 0; i < 200 && !this.output.slice(mark).includes("Server running"); i++) await sleep(100);
@@ -104,7 +129,9 @@ export class Api {
     return this;
   }
   async stop() {
-    if (!this.child || this.child.exitCode !== null) return;
+    // A killed process has exitCode null and signalCode set: both mean it is already gone
+    // (otherwise a second stop() would wait forever for an "exit" that already happened).
+    if (!this.child || this.child.exitCode !== null || this.child.signalCode !== null) return;
     const gone = new Promise((r) => this.child.once("exit", r));
     this.child.kill();
     await gone;

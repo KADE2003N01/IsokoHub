@@ -280,7 +280,7 @@ export async function approveSigninEmail(actor, rawId, rawReason, req) {
     kind: "admin-signin-email-approved",
     subject: "Your Admin Portal sign-in email was approved",
     heading: "Admin Portal email approved",
-    lines: [`${approvedEmail} is now approved for Admin Portal sign-in. You can use it or your Account ID with your password and authenticator code.`],
+    lines: [`${approvedEmail} is now approved for Admin Portal sign-in. You can use it or your Account ID to sign in.`],
   }).catch(() => {});
   return { message: "Verified Admin Portal sign-in email approved. The administrator can now sign in with it and their Account ID.", ...(await get(actor, id)) };
 }
@@ -403,8 +403,8 @@ async function sendAdminSecurityNotice(id, kind, reason) {
       heading: forced2fa ? "Sensitive-action two-factor is required" : "Admin Portal sessions ended",
       lines: [
         forced2fa
-          ? "The Platform Owner has required two-factor confirmation for your sensitive Admin Portal actions. Two-factor sign-in remains required."
-          : "The Platform Owner ended your Admin Portal sessions. Sign in again with your account ID or approved email, password and authenticator code.",
+          ? "The Platform Owner has required two-factor confirmation for your sensitive Admin Portal actions. Your sign-in requirements are unchanged."
+          : "The Platform Owner ended your Admin Portal sessions. Sign in again with your account ID or approved email and password (and your authenticator code when the platform asks for it).",
         ...(reason ? [`Reason recorded: ${reason}`] : []),
         "If you did not expect this security change, contact the Platform Owner using a trusted channel.",
       ],

@@ -54,6 +54,7 @@ const svc = {
   marketplace: await import("../../src/platform/marketplace/service.js"),
   settings: await import("../../src/platform/settings.js"),
   twoFactor: await import("../../src/platform/auth/temporaryTwoFactor.js"),
+  loginPolicy: await import("../../src/platform/auth/loginPolicyService.js"),
   staff: await import("../../src/platform/businessStaffManagement.js"),
   reports: await import("../../src/platform/reports/directory.js"),
   ops: {

@@ -3,8 +3,9 @@
 // Rules:
 // - Only PLATFORM_OWNER / PLATFORM_ADMIN accounts; an admin's PlatformAdmin row must be ACTIVE.
 // - Suspended accounts are refused at every step (checked again on each request by the guard).
-// - No platform session exists without a confirmed two-factor code: an account without
-//   2FA can only reach the setup step.
+// - No platform session exists without an enrolled authenticator: an account without 2FA can
+//   only reach the setup step. A session is issued without a code only when the owner relaxed
+//   the sign-in policy for that role (loginPolicy.js); it is password-only and limited there.
 // - Wrong email/password and non-platform accounts get the same generic answer.
 // - Recovery codes: shown once, stored as keyed hashes, each works once, every use audited.
 // - A password reset never touches the two-factor secret or the recovery codes.
@@ -21,6 +22,7 @@ import * as loginLimits from "./loginLimits.js";
 import * as pins from "./enrollmentPin.js";
 import * as webauthn from "./webauthn.js";
 import * as temporaryTwoFactor from "./temporaryTwoFactor.js";
+import * as loginPolicy from "./loginPolicy.js";
 import * as authTokens from "../../services/authTokens.js";
 import { createMfaTicket, createPlatformSession, readMfaTicket } from "./session.js";
 import * as unlocks from "./unlocks.js";
@@ -160,6 +162,32 @@ export async function login(input, req) {
   if (problem && problem !== "ONBOARDING") {
     await audit.record({ actor: actorOf(user), action: "platform.login.refused", target: { type: "User", id: user.id }, details: { reason: problem }, req });
     throw DISABLED();
+  }
+
+  // Role-wide sign-in policy (loginPolicy.js): when the owner relaxed it for this role, an
+  // enrolled account signs in with the password alone. The session is password-only (mfa = 0):
+  // it ends when the policy is enforced again, and sensitive actions still ask for a code.
+  if (user.totp_enabled_at && !isOnboarding(user)) {
+    const decision = await loginPolicy.passwordOnlyDecision(user);
+    if (decision.allowed) {
+      await audit.record({
+        actor: actorOf(user),
+        action: "platform.login.success",
+        target: { type: "User", id: user.id },
+        details: { method: "password_only_policy", step_up_required_for_sensitive_actions: true },
+        req,
+      });
+      return { token: createPlatformSession(user, 0), destination: destinationOf(user), passwordOnly: true };
+    }
+    if (decision.reason === "recent_password_reset") {
+      await audit.record({
+        actor: actorOf(user),
+        action: "platform.login.two_factor_required",
+        target: { type: "User", id: user.id },
+        details: { reason: "recent_password_reset", hours: loginPolicy.RESET_LOCK_HOURS, policy_relaxed: true },
+        req,
+      });
+    }
   }
 
   if (user.totp_enabled_at && await temporaryTwoFactor.isSuspended(user.id)) {
@@ -351,13 +379,16 @@ export async function acknowledgeRecoveryCodes(input, req) {
 // ── Signed in ──
 export async function me(platform) {
   // Independent reads: fetched together (one round trip of waiting instead of four).
-  const [left, securityKeys, unlockList, routineReasonOptional] = await Promise.all([
+  const [left, securityKeys, unlockList, routineReasonOptional, policies] = await Promise.all([
     prisma.recoveryCode.count({ where: { user_id: platform.id, used_at: null } }),
     prisma.webAuthnCredential.count({ where: { user_id: platform.id, revoked_at: null } }),
     unlocks.summary(platform.unlocks, platform.sessionExp),
     routineReasonsOptional(),
+    // The guard already read the policies for this request; reuse them when present.
+    platform.loginPolicies ? Promise.resolve(platform.loginPolicies) : loginPolicy.current(),
   ]);
   const u = platform.user;
+  const own = policies[u.role] ?? { required: true, until: null, indefinite: false };
   return {
     user: { id: u.id, userRef: u.user_ref, name: u.name, email: u.email, role: u.role, avatarUrl: u.avatar_url || null },
     isOwner: platform.isOwner,
@@ -369,7 +400,15 @@ export async function me(platform) {
     actionTwoFactorRequired: u.action_2fa_required,
     // Owner setting: routine actions may be saved without a written reason (platform/reasons.js).
     routineReasonOptional,
-    verifiedAt: new Date(platform.mfaAt * 1000).toISOString(),
+    // When the authenticator (or a security key / recovery code) was last confirmed in this
+    // session; null for a password-only session (mfa = 0 is not a time).
+    verifiedAt: platform.mfaAt > 0 ? new Date(platform.mfaAt * 1000).toISOString() : null,
+    // "two_factor": a second factor was confirmed in this session. "password": password only
+    // (relaxed sign-in policy or a temporary per-account suspension); sensitive actions still ask.
+    sessionAssurance: platform.mfaAt > 0 ? "two_factor" : "password",
+    // The sign-in policy for this account's own role (loginPolicy.js), read fresh.
+    loginTwoFactor: { required: own.required, relaxedUntil: own.until, indefinite: own.indefinite },
+    temporaryTwoFactorSuspension: !!platform.temporaryTwoFactorSuspension,
     unlocks: unlockList,
     destination: destinationOf(u),
   };

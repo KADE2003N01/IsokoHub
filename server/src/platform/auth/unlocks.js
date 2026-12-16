@@ -103,7 +103,9 @@ export function requireUnlock(kind) {
     try {
       // This preference disables only action step-up prompts. Its own setting always
       // requires a fresh factor, and sign-in verification is enforced in authService.
-      if (!def.mandatory && kind !== "always.me.action_2fa" && req.platform?.user?.action_2fa_required === false) return next();
+      // It never applies to a password-only session (relaxed sign-in policy, loginPolicy.js):
+      // there, every sensitive action still needs an authenticator code or security key (D2).
+      if (!def.mandatory && kind !== "always.me.action_2fa" && req.platform?.passwordOnly === false && req.platform?.user?.action_2fa_required === false) return next();
       const at = req.platform?.unlocks?.[kind] || 0;
       const now = Math.floor(Date.now() / 1000);
       const win = await windowOf(kind);
