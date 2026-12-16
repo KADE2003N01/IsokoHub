@@ -1,7 +1,8 @@
 <script setup>
 // Security & audit log.
 //   Everyone: their own security keys / passkeys (added with fresh two-factor) and recovery codes.
-//   Owner: platform security status, owner sign-in history, "end all my sessions", full audit log.
+//   Owner: platform security status, owner sign-in history, "end all my sessions", full audit log,
+//          and the sign-in policy (whether Owner / Admin sign-in asks for the code; LoginPolicyPanel).
 //   Admins with audit.view: the audit log of marketplace actions only (the server filters it).
 import { ref, onMounted, computed, watch } from "vue";
 import { startRegistration } from "@simplewebauthn/browser";
@@ -17,10 +18,11 @@ import Badge from "../../../components/platform/Badge.vue";
 import LoadState from "../../../components/platform/LoadState.vue";
 import Tabs from "../../../components/platform/Tabs.vue";
 import RecoveryCodesPanel from "../../../components/platform/RecoveryCodesPanel.vue";
+import LoginPolicyPanel from "./LoginPolicyPanel.vue";
 
 const platform = usePlatformStore();
 const toast = useToast();
-const tabs = computed(() => [{ key: "mine", label: "My security" }, ...(platform.isOwner ? [{ key: "platform", label: "Platform security" }] : []), ...(platform.can("audit.view") ? [{ key: "audit", label: "Audit log" }] : [])]);
+const tabs = computed(() => [{ key: "mine", label: "My security" }, ...(platform.isOwner ? [{ key: "platform", label: "Platform security" }, { key: "signin", label: "Sign-in policy" }] : []), ...(platform.can("audit.view") ? [{ key: "audit", label: "Audit log" }] : [])]);
 const tab = ref("mine");
 
 // ── My keys ──
@@ -72,8 +74,8 @@ async function setActionTwoFactor(required) {
   const res = await runAction({
     title: required ? "Require two-factor for sensitive actions" : "Stop repeated two-factor prompts",
     body: required
-      ? "Sensitive actions will ask for a fresh authenticator code again. Two-factor remains required at sign-in either way."
-      : "You won't be asked for a fresh code again when performing sensitive actions. Two-factor remains required at sign-in, and permissions, reasons and audit logging still apply.",
+      ? "Sensitive actions will ask for a fresh authenticator code again. Sign-in follows the platform's sign-in policy either way."
+      : "You won't be asked for a fresh code again when performing sensitive actions. Sign-in follows the platform's sign-in policy, and permissions, reasons and audit logging still apply.",
     reason: false,
     danger: !required,
     confirmLabel: required ? "Require codes" : "Stop repeated prompts",
@@ -112,7 +114,7 @@ const audit = usePlatformList("/audit", () => ({ category: category.value, actio
 let t;
 watch(action, () => (clearTimeout(t), (t = setTimeout(() => audit.load(1), 300))));
 watch(category, () => audit.load(1));
-watch(tab, (v) => (v === "platform" ? loadPlatform() : v === "audit" ? audit.load(1) : loadKeys()));
+watch(tab, (v) => (v === "platform" ? loadPlatform() : v === "audit" ? audit.load(1) : v === "signin" ? null : loadKeys()));
 onMounted(loadKeys);
 </script>
 
@@ -126,7 +128,7 @@ onMounted(loadKeys);
         <div class="flex flex-wrap items-start justify-between gap-4">
           <div class="max-w-2xl">
             <h2 class="font-semibold">Two-factor confirmation for sensitive actions</h2>
-            <p class="mt-1 text-sm text-ink-2">{{ platform.me?.actionTwoFactorRequired === false ? "Repeated codes and the per-action reason field are off for your internal actions. The audit log records when a reason was omitted." : "Two-factor confirmation and an audit reason are enabled for sensitive internal actions; some action groups stay unlocked for the configured period." }} Two-factor is always required when signing in.</p>
+            <p class="mt-1 text-sm text-ink-2">{{ platform.me?.actionTwoFactorRequired === false ? "Repeated codes and the per-action reason field are off for your internal actions. The audit log records when a reason was omitted." : "Two-factor confirmation and an audit reason are enabled for sensitive internal actions; some action groups stay unlocked for the configured period." }} Whether signing in asks for the code is set by the platform's sign-in policy.</p>
           </div>
           <button class="btn btn-sm" :class="platform.me?.actionTwoFactorRequired === false ? 'btn-outline' : 'btn-danger'" @click="setActionTwoFactor(platform.me?.actionTwoFactorRequired === false)">{{ platform.me?.actionTwoFactorRequired === false ? "Require codes for actions" : "Stop repeated prompts" }}</button>
         </div>
@@ -178,6 +180,8 @@ onMounted(loadKeys);
         </section>
       </LoadState>
     </template>
+
+    <LoginPolicyPanel v-else-if="tab === 'signin' && platform.isOwner" />
 
     <template v-else>
       <p v-if="audit.extra.ownerView === false" class="mb-3 text-sm text-ink-2">You see marketplace actions (customers, businesses, reviews, support, categories). Platform security, administrator and owner records are visible to the owner only.</p>

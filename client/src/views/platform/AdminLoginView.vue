@@ -23,7 +23,7 @@ const platform = usePlatformStore();
 const portalCopy = ref({
   eyebrow: "Platform management", title: "Admin Portal",
   description: "The private workspace for running the IsokoHub marketplace.",
-  points: ["Accounts are appointed by the Platform Owner; there is no public sign-up.", "Two-factor authentication is required for every account.", "Sensitive actions are recorded in an audit log."],
+  points: ["Accounts are appointed by the Platform Owner; there is no public sign-up.", "Every account is protected by two-factor authentication.", "Sensitive actions are recorded in an audit log."],
 });
 const route = useRoute();
 const router = useRouter();
@@ -124,6 +124,9 @@ async function submitPassword() {
   try {
     const res = await platform.login(email.value.trim(), password.value);
     password.value = ""; // not needed any more
+    // Signed in with the password alone (code not required for this role right now, or a
+    // temporary 2FA suspension): the store already kept the session; go to the portal.
+    if (res.token) return router.replace(res.destination || "/admin");
     ticket.value = res.ticket;
     keyAvailable.value = !!res.securityKeyAvailable;
     if (res.step === "setup" && res.pinRequired) {

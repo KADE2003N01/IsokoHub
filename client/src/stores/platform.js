@@ -34,8 +34,14 @@ export const usePlatformStore = defineStore("platform", () => {
 
   // ── Sign-in steps. The ticket stays in memory only (never stored). ──
   /** -> { step: "setup" | "verify", ticket } */
+  /**
+   * Password step. Usually answers { step, ticket } (code next). When the owner turned off the
+   * code requirement for this role (or the account's 2FA is temporarily suspended) it answers with
+   * a session straight away ({ token, destination, passwordOnly | temporaryTwoFactorSuspension }):
+   * that session is kept like one from the code step.
+   */
   async function login(email, password) {
-    return (await platformApi.post("/auth/login", { email, password })).data;
+    return signedIn((await platformApi.post("/auth/login", { email, password })).data);
   }
   /** -> { qrDataUrl, otpauthUrl, manualKey } */
   /** `pin`: the one-time enrolment PIN, only when login answered pinRequired (after a 2FA reset). */
