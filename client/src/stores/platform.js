@@ -1,10 +1,11 @@
 // Admin Portal session state. Separate from the shop auth store: signing in here never
 // signs anyone in to the marketplace, and the reverse.
 // What the portal shows is decided by `me` from the server; the server enforces every rule.
-import { ref, computed } from "vue";
+import { ref, computed, watch } from "vue";
 import { defineStore } from "pinia";
 import { startAuthentication } from "@simplewebauthn/browser";
 import platformApi, { readPlatformToken, writePlatformToken } from "../lib/platformApi.js";
+import { startPresence } from "../lib/presence.js";
 
 export const usePlatformStore = defineStore("platform", () => {
   const token = ref(readPlatformToken());
@@ -25,7 +26,22 @@ export const usePlatformStore = defineStore("platform", () => {
     token.value = t;
     writePlatformToken(t);
   }
+  // Presence (online status): beats while this tab has a portal session.
+  let stopPresence = null;
+  watch(
+    () => (token.value && me.value?.user?.id ? `${me.value.user.id}:${token.value}` : null),
+    (key) => {
+      stopPresence?.();
+      stopPresence = null;
+      if (!key) return;
+      const auth = { headers: { Authorization: `Bearer ${token.value}` } };
+      stopPresence = startPresence({ channel: "PLATFORM", userId: me.value.user.id, send: (path, body) => platformApi.post(path, body, auth).then((r) => r.data) });
+    },
+  );
+
   function clear() {
+    stopPresence?.();
+    stopPresence = null;
     token.value = null;
     me.value = null;
     unlocks.value = [];
@@ -133,6 +149,9 @@ export const usePlatformStore = defineStore("platform", () => {
 
   async function logout() {
     try {
+      const stop = stopPresence;
+      stopPresence = null;
+      await stop?.({ end: true }); // never throws
       if (token.value) await platformApi.post("/auth/logout");
     } finally {
       clear();

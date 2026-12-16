@@ -16,12 +16,15 @@ import { deleteAccount } from "../../../lib/deleteAccount.js";
 import { stamp, appRef } from "../../../lib/format.js";
 import Badge from "../../../components/platform/Badge.vue";
 import DataTable from "../../../components/platform/DataTable.vue";
+import PersonCell from "../../../components/platform/PersonCell.vue";
+import { usePresence } from "../../../composables/usePresence.js";
 
 const platform = usePlatformStore();
 const base = computed(() => (platform.isOwner ? "/owner" : "/admin"));
 const q = ref("");
 const status = ref("");
 const list = usePlatformList("/recruitment/candidates", () => ({ q: q.value.trim(), status: status.value }));
+const live = usePresence(() => list.items);
 let t;
 watch(q, () => (clearTimeout(t), (t = setTimeout(() => list.load(1), 300))));
 watch(status, () => list.load(1));
@@ -78,7 +81,7 @@ async function bulkDelete() {
           <tbody>
             <tr v-for="c in list.items" :key="c.profileId" class="border-b border-line last:border-0 hover:bg-paper-2/40" :class="sel.has(c) && 'bg-[#159B83]/5'">
               <td v-if="bulkOn" class="dt-sel px-1 py-1"><SelectBox :disabled="!selectable(c)" :hint="blockOf(c)" :checked="sel.has(c)" :label="`Select ${c.name}`" @toggle="sel.toggle(c)" /></td>
-              <td class="px-4 py-3"><p class="min-w-[9rem] font-medium">{{ c.name }}</p></td>
+              <td class="px-4 py-3"><PersonCell :name="c.name" :avatar-url="c.avatarUrl" :status="live.status(c.id)" :now="live.now.value" /></td>
               <td class="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold">{{ c.userRef }}</td>
               <td class="px-4 py-3 text-ink-2"><span class="whitespace-nowrap">{{ c.email }}</span></td>
               <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ c.phone || "—" }}</td>

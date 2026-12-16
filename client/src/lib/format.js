@@ -66,6 +66,25 @@ export function minutesUntil(d) {
   return Math.round((new Date(d).getTime() - Date.now()) / 60000);
 }
 
+/**
+ * Presence line for someone who is offline (24-hour clock, local time):
+ *   null -> "Never seen"; "Last seen just now" / "5 min ago" / "today at 14:20" /
+ *   "yesterday at 09:10" / "Mon at 18:05" (this week) / "12 Dec 2026".
+ */
+export function lastSeen(d, now = new Date()) {
+  if (!valid(d)) return "Never seen";
+  const t = new Date(d);
+  const s = Math.max(0, Math.round((now.getTime() - t.getTime()) / 1000));
+  if (s < 60) return "Last seen just now";
+  if (s < 3600) return `Last seen ${Math.floor(s / 60)} min ago`;
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((day(now) - day(t)) / 86400000);
+  if (days === 0) return `Last seen today at ${hhmm24(t)}`;
+  if (days === 1) return `Last seen yesterday at ${hhmm24(t)}`;
+  if (days < 7) return `Last seen ${t.toLocaleDateString("en-GB", { weekday: "short" })} at ${hhmm24(t)}`;
+  return `Last seen ${t.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`;
+}
+
 export function initials(name = "") {
   return name
     .replace(/[^A-Za-z\s]/g, "")

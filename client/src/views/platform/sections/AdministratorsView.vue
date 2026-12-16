@@ -23,6 +23,8 @@ import PageHeader from "../../../components/platform/PageHeader.vue";
 import Badge from "../../../components/platform/Badge.vue";
 import AccountIdentity from "../../../components/platform/AccountIdentity.vue";
 import DataTable from "../../../components/platform/DataTable.vue";
+import PersonCell from "../../../components/platform/PersonCell.vue";
+import { usePresence } from "../../../composables/usePresence.js";
 import Drawer from "../../../components/platform/Drawer.vue";
 import Facts from "../../../components/platform/Facts.vue";
 import Tabs from "../../../components/platform/Tabs.vue";
@@ -123,6 +125,7 @@ const table = reactive({
     }
   },
 });
+const live = usePresence(() => table.items);
 const counts = computed(() => Object.fromEntries(["PENDING_ONBOARDING", "ACTIVE", "SUSPENDED", "REVOKED"].map((s) => [s, admins.value.filter((a) => a.status === s).length])));
 
 const open = ref(null);
@@ -299,7 +302,7 @@ async function removeResp(r) {
           <tbody>
             <tr v-for="a in table.items" :key="a.id" class="border-b border-line last:border-0 hover:bg-paper-2/40" :class="sel.has(a) && 'bg-[#159B83]/5'">
               <td v-if="bulkOn" class="dt-sel px-1 py-1"><SelectBox :disabled="!selectable(a)" :hint="blockOf(a)" :checked="sel.has(a)" :label="`Select ${a.name}`" @toggle="sel.toggle(a)" /></td>
-              <td class="px-4 py-3"><p class="min-w-[9rem] font-medium">{{ a.name }}</p></td>
+              <td class="px-4 py-3"><PersonCell :name="a.name" :avatar-url="a.avatarUrl" :status="live.status(a.id)" :now="live.now.value" /></td>
               <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ a.employment?.title || "—" }}</td>
               <td class="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold">{{ a.userRef }}</td>
               <td class="px-4 py-3 text-ink-2"><span>{{ a.signinEmail || (a.workEmail ? `${a.workEmail} (work email; signs in with Account ID)` : "— (signs in with Account ID)") }}</span><span v-if="a.pendingSigninEmail" class="mt-1 block text-xs text-[#c27716]">{{ a.pendingSigninEmail }} · {{ a.pendingSigninEmailVerifiedAt ? "verified; awaiting approval" : "awaiting verification" }}</span></td>

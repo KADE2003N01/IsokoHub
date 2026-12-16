@@ -16,6 +16,8 @@ import { useToast } from "../../../composables/useToast.js";
 import { when, stamp, appRef } from "../../../lib/format.js";
 import PageHeader from "../../../components/platform/PageHeader.vue";
 import DataTable from "../../../components/platform/DataTable.vue";
+import PersonCell from "../../../components/platform/PersonCell.vue";
+import { usePresence } from "../../../composables/usePresence.js";
 import SearchInput from "../../../components/platform/SearchInput.vue";
 import Badge from "../../../components/platform/Badge.vue";
 import RowActions from "../../../components/platform/RowActions.vue";
@@ -41,6 +43,7 @@ const status = ref("active");
 const q = ref("");
 const vacancyId = ref("");
 const apps = usePlatformList("/recruitment/applications", () => ({ status: status.value, q: q.value.trim(), vacancyId: vacancyId.value }));
+const live = usePresence(() => apps.items, (x) => x.candidate.user?.id, (x) => x.presence);
 const appsEmptyText = computed(() =>
   q.value.trim() ? `No applications match “${q.value.trim()}”${status.value || vacancyId.value ? " with these filters" : ""}.` : status.value || vacancyId.value ? "No applications match these filters." : "No applications yet.",
 );
@@ -490,7 +493,7 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
             </thead>
             <tbody>
               <tr v-for="x in apps.items" :key="x.id" class="border-b border-line last:border-0">
-                <td class="px-4 py-3"><p class="min-w-[9rem] font-medium">{{ x.candidate.user?.name }}</p></td>
+                <td class="px-4 py-3"><PersonCell :name="x.candidate.user?.name || ''" :avatar-url="x.candidate.user?.avatar_url" :status="live.status(x.candidate.user?.id)" :now="live.now.value" /></td>
                 <!-- Email of the account that applied (Application → CandidateProfile → User). Read-only. -->
                 <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ x.candidate.user?.email || "—" }}</td>
                 <td class="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold">{{ x.candidate.user?.user_ref || "—" }}</td>

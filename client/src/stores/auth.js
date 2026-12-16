@@ -1,9 +1,10 @@
 // The single place the frontend talks to /auth. Pages call these actions and only
 // deal with showing results; they never call the auth API directly.
-import { ref, computed } from "vue";
+import { ref, computed, watch } from "vue";
 import { defineStore } from "pinia";
 import api from "../composables/useApi.js";
 import { API_BASE_URL } from "../lib/urls.js";
+import { startPresence } from "../lib/presence.js";
 
 const TOKEN_KEY = "token";
 
@@ -11,6 +12,20 @@ export const useAuthStore = defineStore("auth", () => {
   const user = ref(null);
   const token = ref(localStorage.getItem(TOKEN_KEY));
   const googleEnabled = ref(false);
+
+  // Presence (online status): beats while signed in. Each session's own token is used, so the
+  // sign-out "end" still carries it after the store has forgotten it.
+  let stopPresence = null;
+  watch(
+    () => (token.value && user.value?.id ? `${user.value.id}:${token.value}` : null),
+    (key) => {
+      stopPresence?.();
+      stopPresence = null;
+      if (!key) return;
+      const auth = { headers: { Authorization: `Bearer ${token.value}` } };
+      stopPresence = startPresence({ channel: "MARKETPLACE", userId: user.value.id, send: (path, body) => api.post(path, body, auth).then((r) => r.data) });
+    },
+  );
 
   const isAuthenticated = computed(() => !!token.value && !!user.value);
   const isVendor = computed(() => user.value?.role === "VENDOR");
@@ -26,6 +41,9 @@ export const useAuthStore = defineStore("auth", () => {
 
   /** Clears this browser's session. Other devices stay signed in (see logoutEverywhere). */
   function logout() {
+    const stop = stopPresence;
+    stopPresence = null;
+    stop?.({ end: true }); // not awaited: sign-out never waits for it
     user.value = null;
     token.value = null;
     localStorage.removeItem(TOKEN_KEY);

@@ -17,6 +17,8 @@ import { deleteAccount } from "../../../lib/deleteAccount.js";
 import { stamp } from "../../../lib/format.js";
 import Badge from "../../../components/platform/Badge.vue";
 import DataTable from "../../../components/platform/DataTable.vue";
+import PersonCell from "../../../components/platform/PersonCell.vue";
+import { usePresence } from "../../../composables/usePresence.js";
 
 const platform = usePlatformStore();
 const toast = useToast();
@@ -28,6 +30,7 @@ const list = usePlatformList("/businesses", () => ({
   approval: ["PENDING", "APPROVED", "REJECTED"].includes(filter.value) ? filter.value : "",
   status: filter.value === "suspended" ? "suspended" : "",
 }));
+const live = usePresence(() => list.items, (v) => v.owner.id); // the owner account's status
 let t;
 watch(q, () => (clearTimeout(t), (t = setTimeout(() => list.load(1), 300))));
 watch(filter, () => list.load(1));
@@ -101,7 +104,7 @@ async function act(v, kind) {
           <tbody>
             <tr v-for="v in list.items" :key="v.id" class="border-b border-line last:border-0 hover:bg-paper-2/40" :class="sel.has(v) && 'bg-[#159B83]/5'">
               <td v-if="bulkOn" class="dt-sel px-1 py-1"><SelectBox :disabled="!selectable(v)" :hint="blockOf(v)" :checked="sel.has(v)" :label="`Select ${v.owner.name}`" @toggle="sel.toggle(v)" /></td>
-              <td class="px-4 py-3"><p class="min-w-[9rem] font-medium">{{ v.owner.name }}</p></td>
+              <td class="px-4 py-3"><PersonCell :name="v.owner.name" :avatar-url="v.owner.avatarUrl" :status="live.status(v.owner.id)" :now="live.now.value" /></td>
               <td class="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold">{{ v.owner.userRef }}</td>
               <td class="px-4 py-3 text-ink-2"><span class="whitespace-nowrap">{{ v.owner.email }}</span></td>
               <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ v.owner.phone || "—" }}</td>
