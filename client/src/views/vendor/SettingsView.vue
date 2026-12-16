@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, watch } from "vue";
+import { ref } from "vue";
 import { assetUrl } from "../../lib/urls.js";
 import { useShopStore } from "../../stores/shop.js";
 import { useAuthStore } from "../../stores/auth.js";
@@ -8,11 +8,10 @@ import { errMsg } from "../../composables/useApi.js";
 import ShopForm from "../../components/vendor/ShopForm.vue";
 import FoodImage from "../../components/ui/FoodImage.vue";
 import { exampleShopPhoto } from "../../lib/marketplace.js";
-import PasswordInput from "../../components/auth/PasswordInput.vue";
 import EmailVerifyCard from "../../components/auth/EmailVerifyCard.vue";
-import UserRef from "../../components/ui/UserRef.vue";
 import { cropImage } from "../../lib/imageCrop.js";
 import ShowcaseManager from "../../components/vendor/ShowcaseManager.vue";
+import { UserRound } from "lucide-vue-next";
 
 const shop = useShopStore();
 const auth = useAuthStore();
@@ -57,45 +56,6 @@ async function upload(field, e) {
     uploading.value = null;
   }
 }
-
-// Account
-const account = reactive({ name: "", phone: "" });
-watch(
-  () => auth.user,
-  (u) => {
-    account.name = u?.name || "";
-    account.phone = u?.phone || "";
-  },
-  { immediate: true },
-);
-const savingAccount = ref(false);
-async function saveAccount() {
-  savingAccount.value = true;
-  try {
-    await auth.updateMe({ name: account.name, phone: account.phone || null });
-    toast.success("Account updated");
-  } catch (e) {
-    toast.error(errMsg(e));
-  } finally {
-    savingAccount.value = false;
-  }
-}
-
-const pw = reactive({ current_password: "", new_password: "", confirm: "" });
-const savingPw = ref(false);
-async function changePassword() {
-  if (pw.new_password !== pw.confirm) return toast.error("The new passwords don't match");
-  savingPw.value = true;
-  try {
-    await auth.changePassword({ current_password: pw.current_password, new_password: pw.new_password });
-    Object.assign(pw, { current_password: "", new_password: "", confirm: "" });
-    toast.success("You stay signed in here; other devices have been signed out.", "Password changed");
-  } catch (e) {
-    toast.error(errMsg(e));
-  } finally {
-    savingPw.value = false;
-  }
-}
 </script>
 
 <template>
@@ -105,8 +65,7 @@ async function changePassword() {
         <a href="#photos" class="block rounded-md px-3 py-1.5 text-ink-2 hover:bg-paper-2">Photos</a>
         <a v-if="shop.can('menu.manage')" href="#slideshow" class="block rounded-md px-3 py-1.5 text-ink-2 hover:bg-paper-2">Slideshow</a>
         <a href="#details" class="block rounded-md px-3 py-1.5 text-ink-2 hover:bg-paper-2">Shop details</a>
-        <a href="#account" class="block rounded-md px-3 py-1.5 text-ink-2 hover:bg-paper-2">Your account</a>
-        <a href="#password" class="block rounded-md px-3 py-1.5 text-ink-2 hover:bg-paper-2">Password</a>
+        <RouterLink to="/vendor/account" class="block rounded-md px-3 py-1.5 text-ink-2 hover:bg-paper-2">My account →</RouterLink>
       </div>
     </nav>
 
@@ -146,48 +105,12 @@ async function changePassword() {
         <ShopForm :initial="shop.profile" :busy="savingShop" submit-label="Save details" @submit="saveShop" />
       </section>
 
-      <section id="account" class="card p-5 sm:p-6">
-        <h2 class="display text-xl font-semibold">Your account</h2>
-        <p class="mb-5 text-sm text-muted">Signed in as {{ auth.user?.email }}<span v-if="auth.user?.user_ref"> · <UserRef :value="auth.user.user_ref" copy /></span></p>
-        <form class="grid gap-4 sm:grid-cols-2" @submit.prevent="saveAccount">
-          <div>
-            <label class="label" for="ac-name">Your name</label>
-            <input id="ac-name" v-model="account.name" class="field" required maxlength="80" />
-          </div>
-          <div>
-            <label class="label" for="ac-phone">Personal phone</label>
-            <input id="ac-phone" v-model="account.phone" class="field" inputmode="tel" placeholder="0788123456" />
-          </div>
-          <div class="flex justify-end sm:col-span-2">
-            <button class="btn btn-primary" :disabled="savingAccount">{{ savingAccount ? "Saving…" : "Save account" }}</button>
-          </div>
-        </form>
-      </section>
-
-      <section id="password" class="card p-5 sm:p-6">
-        <h2 class="display mb-5 text-xl font-semibold">Change password</h2>
-        <p v-if="!auth.user?.has_password" class="text-sm text-ink-2">
-          You sign in with Google.
-          <RouterLink :to="{ name: 'forgot-password', query: { email: auth.user?.email } }" class="link">Set a password</RouterLink>
-          to also sign in with your email.
-        </p>
-        <form v-else class="grid gap-4 sm:grid-cols-3" @submit.prevent="changePassword">
-          <div>
-            <label class="label" for="pw-cur">Current</label>
-            <PasswordInput id="pw-cur" v-model="pw.current_password" required autocomplete="current-password" />
-          </div>
-          <div>
-            <label class="label" for="pw-new">New</label>
-            <PasswordInput id="pw-new" v-model="pw.new_password" required minlength="8" maxlength="72" autocomplete="new-password" />
-          </div>
-          <div>
-            <label class="label" for="pw-con">Repeat new</label>
-            <PasswordInput id="pw-con" v-model="pw.confirm" required minlength="8" maxlength="72" autocomplete="new-password" />
-          </div>
-          <div class="flex justify-end sm:col-span-3">
-            <button class="btn btn-outline" :disabled="savingPw">{{ savingPw ? "Updating…" : "Update password" }}</button>
-          </div>
-        </form>
+      <section id="account" class="card flex flex-wrap items-center justify-between gap-3 p-5 sm:p-6">
+        <div>
+          <h2 class="display text-xl font-semibold">Your own account</h2>
+          <p class="text-sm text-muted">Your name, photo, phone, sign-in email and password are in My account.</p>
+        </div>
+        <RouterLink to="/vendor/account" class="btn btn-outline"><UserRound class="h-4 w-4" aria-hidden="true" /> My account</RouterLink>
       </section>
     </div>
   </div>

@@ -124,6 +124,8 @@ const routes = [
       { path: "settings", name: "vendor-settings", component: () => import("../views/vendor/SettingsView.vue"), meta: { title: "Shop settings", perm: ["profile.manage"] } },
       { path: "team", name: "vendor-team", component: () => import("../views/vendor/TeamView.vue"), meta: { title: "Team", owner: true } },
       { path: "support", name: "vendor-support", component: () => import("../views/support/SupportCasesView.vue"), props: { vendor: true }, meta: { title: "Support" } },
+      // The signed-in person's own account (owner or team member): open to everyone in the workspace.
+      { path: "account", name: "vendor-account", component: () => import("../views/vendor/AccountView.vue"), meta: { title: "My account" } },
       { path: "welcome", name: "vendor-staff-home", component: () => import("../views/vendor/StaffHomeView.vue"), meta: { title: "Workspace" } },
     ],
   },

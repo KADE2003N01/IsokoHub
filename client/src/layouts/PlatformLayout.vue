@@ -211,7 +211,7 @@ async function signOut() {
             </div>
             <RouterLink :to="`${base}/profile`" class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left hover:bg-paper-2"><UserRound class="h-4 w-4" /> My profile</RouterLink>
             <button class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-danger hover:bg-paper-2" :disabled="signingOut" @click="signOut">
-              <LogOut class="h-4 w-4" /> {{ signingOut ? "Signing out…" : "Sign out of the Admin Portal" }}
+              <LogOut class="h-4 w-4" /> {{ signingOut ? "Signing out…" : "Sign out" }}
             </button>
           </div>
         </div>

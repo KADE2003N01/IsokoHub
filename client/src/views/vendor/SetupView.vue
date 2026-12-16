@@ -7,6 +7,7 @@ import { useToast } from "../../composables/useToast.js";
 import { errMsg } from "../../composables/useApi.js";
 import Logo from "../../components/ui/Logo.vue";
 import ShopForm from "../../components/vendor/ShopForm.vue";
+import { LogOut } from "lucide-vue-next";
 
 const shop = useShopStore();
 const auth = useAuthStore();
@@ -38,7 +39,7 @@ function logout() {
   <div class="min-h-screen bg-paper">
     <header class="flex items-center justify-between border-b border-line px-5 py-4 sm:px-8">
       <Logo />
-      <button class="btn btn-ghost btn-sm" @click="logout">Log out</button>
+      <button class="btn btn-ghost btn-sm" @click="logout"><LogOut class="h-4 w-4" aria-hidden="true" /> Sign out</button>
     </header>
     <div class="mx-auto grid max-w-5xl gap-10 px-5 py-10 sm:px-8 lg:grid-cols-[1fr_1.4fr] lg:py-14">
       <div>

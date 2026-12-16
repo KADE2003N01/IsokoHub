@@ -9,7 +9,7 @@ import { useLive } from "../composables/useLive.js";
 import api, { errMsg } from "../composables/useApi.js";
 import Logo from "../components/ui/Logo.vue";
 import ThemeToggle from "../components/ui/ThemeToggle.vue";
-import { Menu as MenuIcon, X, ExternalLink, LogOut, LayoutDashboard, ReceiptText, Package, Star, BadgePercent, Settings, Users, LifeBuoy, Volume2 } from "lucide-vue-next";
+import { Menu as MenuIcon, X, ExternalLink, LogOut, LayoutDashboard, ReceiptText, Package, Star, BadgePercent, Settings, Users, LifeBuoy, Volume2, UserRound } from "lucide-vue-next";
 import { migrateKey } from "../lib/storage.js";
 
 const auth = useAuthStore();
@@ -64,6 +64,7 @@ const nav = computed(() =>
     { to: "/vendor/settings", label: "Shop settings", icon: Settings, perm: ["profile.manage"] },
     { to: "/vendor/team", label: "Team", icon: Users, owner: true },
     { to: "/vendor/support", label: "Support", icon: LifeBuoy, perm: [] },
+    { to: "/vendor/account", label: "My account", icon: UserRound, perm: [] },
   ].filter((i) => (i.owner ? !shop.isStaff : !i.perm.length || shop.can(...i.perm))),
 );
 
@@ -236,15 +237,9 @@ function logout() {
         >
           <ExternalLink class="h-4 w-4 shrink-0" aria-hidden="true" /> <span class="rail-label">View my shop</span>
         </a>
-        <div class="mt-2 flex items-center gap-2 py-1.5 pl-2 pr-1 lg:flex-row-reverse lg:justify-end">
-          <div class="rail-label min-w-0 flex-1">
-            <p class="truncate text-sm font-medium">{{ auth.user?.name }}</p>
-            <p class="truncate text-xs text-side-ink/75">{{ auth.user?.email }}</p>
-          </div>
-          <button class="rounded-md p-2 text-side-ink/75 hover:bg-white/10 hover:text-side-ink" title="Log out" aria-label="Log out" @click="logout">
-            <LogOut class="h-4 w-4" />
-          </button>
-        </div>
+        <button class="mt-2 flex w-full items-center gap-3 rounded-md px-4 py-2 text-left text-sm text-side-ink/80 hover:bg-white/5 hover:text-side-ink" title="Sign out" @click="logout">
+          <LogOut class="h-4 w-4 shrink-0" aria-hidden="true" /> <span class="rail-label">Sign out</span>
+        </button>
       </div>
     </aside>
 

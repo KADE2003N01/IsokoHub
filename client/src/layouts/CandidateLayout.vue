@@ -107,7 +107,7 @@ function logout() {
         <RouterLink v-if="auth.isVendor" to="/vendor" class="flex items-center gap-3 rounded-md px-4 py-2 text-sm text-side-ink/80 hover:bg-white/5 hover:text-side-ink"><Store class="h-4 w-4 shrink-0" aria-hidden="true" /> <span class="rail-label">Back to my workspace</span></RouterLink>
         <RouterLink v-else-if="auth.isCustomer" to="/" class="flex items-center gap-3 rounded-md px-4 py-2 text-sm text-side-ink/80 hover:bg-white/5 hover:text-side-ink"><Store class="h-4 w-4 shrink-0" aria-hidden="true" /> <span class="rail-label">Back to the marketplace</span></RouterLink>
         <ThemeToggle rail class="rounded-md !px-4 text-side-ink/85 hover:bg-white/5" />
-        <button class="flex w-full items-center gap-3 rounded-md px-4 py-2 text-left text-sm text-side-ink/80 hover:bg-white/5 hover:text-side-ink" @click="logout"><LogOut class="h-4 w-4 shrink-0" aria-hidden="true" /> <span class="rail-label">Log out</span></button>
+        <button class="flex w-full items-center gap-3 rounded-md px-4 py-2 text-left text-sm text-side-ink/80 hover:bg-white/5 hover:text-side-ink" @click="logout"><LogOut class="h-4 w-4 shrink-0" aria-hidden="true" /> <span class="rail-label">Sign out</span></button>
       </div>
     </aside>
 

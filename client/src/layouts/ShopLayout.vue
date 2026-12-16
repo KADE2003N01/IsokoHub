@@ -14,6 +14,7 @@ import { onMounted, onBeforeUnmount } from "vue";
 import { on } from "../composables/useRealtime.js";
 import { useToast } from "../composables/useToast.js";
 import api from "../composables/useApi.js";
+import { LogOut } from "lucide-vue-next";
 
 const toast = useToast();
 let offLive = null;
@@ -141,7 +142,7 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
                 </template>
                 <RouterLink v-if="!auth.isCandidate" to="/business" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">My businesses (staff)</RouterLink>
                 <RouterLink v-if="!auth.isCandidate" to="/candidate/applications" class="block rounded-md px-3 py-2 text-sm hover:bg-paper-2">My job applications</RouterLink>
-                <button class="block w-full rounded-md px-3 py-2 text-left text-sm text-danger hover:bg-danger-soft" @click="logout">Log out</button>
+                <button class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-danger hover:bg-danger-soft" @click="logout"><LogOut class="h-4 w-4 shrink-0" aria-hidden="true" /> Sign out</button>
               </div>
             </details>
           </div>
@@ -192,7 +193,7 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
             <RouterLink to="/candidate/applications" class="py-2.5 font-medium">My applications</RouterLink>
             <RouterLink to="/candidate/profile" class="py-2.5 font-medium">My profile</RouterLink>
           </template>
-          <button v-if="auth.isAuthenticated" class="py-2.5 text-left font-medium text-danger" @click="logout">Log out</button>
+          <button v-if="auth.isAuthenticated" class="flex items-center gap-2 py-2.5 text-left font-medium text-danger" @click="logout"><LogOut class="h-4 w-4 shrink-0" aria-hidden="true" /> Sign out</button>
           <div v-else class="mt-2 grid grid-cols-2 gap-2">
             <RouterLink :to="{ name: 'login', query: { redirect: route.fullPath } }" class="btn btn-outline">Log in</RouterLink>
             <RouterLink to="/register" class="btn btn-primary">Sign up</RouterLink>
