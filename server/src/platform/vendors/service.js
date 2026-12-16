@@ -10,6 +10,7 @@
 // Legacy shops (approved before the approval system) are "operating, not verified": they are
 // never reported as identity- or ownership-verified unless someone records that explicitly.
 import prisma from "../../utils/prisma.js";
+import { withPresence } from "../../services/presence.js";
 import { AppError } from "../../utils/errors.js";
 import * as audit from "../audit.js";
 import { authorize, can, auditActor, auditDetails, parseId, parseReason, paging, pageResult, NOT_FOUND, CONFLICT } from "../actors.js";
@@ -57,7 +58,7 @@ const LIST_SELECT = {
   suspended_at: true, suspended_reason: true,
   sync_source: true, is_local_only: true,
   local_overlay: { select: { suspended_at: true, suspended_reason: true, suspended_by_label: true, note: true, note_updated_at: true, note_updated_by_label: true } },
-  user: { select: { id: true, user_ref: true, name: true, email: true, phone: true, suspended_at: true, suspended_reason: true, email_verified_at: true, created_at: true } },
+  user: { select: { id: true, user_ref: true, name: true, avatar_url: true, email: true, phone: true, suspended_at: true, suspended_reason: true, email_verified_at: true, created_at: true } },
   _count: { select: { menu_items: true, orders: true, members: true } },
 };
 
@@ -80,7 +81,7 @@ const row = (v) => ({
   localSuspension: v.local_overlay?.suspended_at ? { at: v.local_overlay.suspended_at, reason: v.local_overlay.suspended_reason, by: v.local_overlay.suspended_by_label } : null,
   localNote: v.local_overlay?.note ? { text: v.local_overlay.note, at: v.local_overlay.note_updated_at, by: v.local_overlay.note_updated_by_label } : null,
   visible: isVendorVisible(v),
-  owner: { id: v.user.id, userRef: v.user.user_ref, name: v.user.name, email: v.user.email, phone: v.user.phone, deleted: v.user.suspended_reason === "Account deleted", accountSuspended: !!v.user.suspended_at, joinedAt: v.user.created_at, emailVerified: !!v.user.email_verified_at },
+  owner: { id: v.user.id, userRef: v.user.user_ref, name: v.user.name, avatarUrl: v.user.avatar_url ?? null, email: v.user.email, phone: v.user.phone, deleted: v.user.suspended_reason === "Account deleted", accountSuspended: !!v.user.suspended_at, joinedAt: v.user.created_at, emailVerified: !!v.user.email_verified_at },
   counts: { menuItems: v._count.menu_items, orders: v._count.orders, staff: v._count.members },
   rating: { average: v.rating_avg, count: v.rating_count },
   submittedAt: v.submitted_at,
@@ -98,7 +99,8 @@ export async function list(actor, query = {}) {
     prisma.vendor.findMany({ where, select: LIST_SELECT, orderBy: { id: "desc" }, take: p.take, skip: p.skip }),
     prisma.vendor.count({ where }),
   ]);
-  return pageResult(items.map(row), total, p);
+  // presence = the owner account's status
+  return pageResult(await withPresence(items.map(row), (r) => r.owner.id), total, p);
 }
 
 /** Pending (and, with ?status=REJECTED, rejected) applications, oldest first. */

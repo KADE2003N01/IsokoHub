@@ -13,6 +13,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import prisma from "../../utils/prisma.js";
+import { withPresence } from "../../services/presence.js";
 import * as audit from "../audit.js";
 import * as email from "../../services/email/emailService.js";
 import { AppError } from "../../utils/errors.js";
@@ -244,10 +245,10 @@ export async function applications(actor, query = {}) {
   else if (APPLICATION_STATUSES.includes(query.status)) where.status = query.status;
   const [items, total] = await Promise.all([
     // candidate.user = the account that applied; its email is the applicant's account email.
-    prisma.application.findMany({ where, orderBy: { id: "desc" }, take: p.take, skip: p.skip, select: { id: true, status: true, invited: true, submitted_at: true, updated_at: true, vacancy: { select: { id: true, title: true, employment_type: true } }, candidate: { select: { id: true, headline: true, user: { select: { id: true, user_ref: true, name: true, email: true, role: true, suspended_at: true, suspended_reason: true } } } } } }),
+    prisma.application.findMany({ where, orderBy: { id: "desc" }, take: p.take, skip: p.skip, select: { id: true, status: true, invited: true, submitted_at: true, updated_at: true, vacancy: { select: { id: true, title: true, employment_type: true } }, candidate: { select: { id: true, headline: true, user: { select: { id: true, user_ref: true, name: true, avatar_url: true, email: true, role: true, suspended_at: true, suspended_reason: true } } } } } }),
     prisma.application.count({ where }),
   ]);
-  return pageResult(items, total, p);
+  return pageResult(await withPresence(items, (a) => a.candidate.user.id), total, p);
 }
 
 /**
@@ -274,7 +275,7 @@ export async function candidates(actor, query = {}) {
         id: true,
         headline: true,
         location: true,
-        user: { select: { id: true, user_ref: true, name: true, email: true, phone: true, role: true, email_verified_at: true, suspended_at: true, suspended_reason: true, created_at: true } },
+        user: { select: { id: true, user_ref: true, name: true, avatar_url: true, email: true, phone: true, role: true, email_verified_at: true, suspended_at: true, suspended_reason: true, created_at: true } },
         _count: { select: { applications: true } },
         applications: { orderBy: { id: "desc" }, take: 1, select: { id: true, status: true, submitted_at: true, vacancy: { select: { id: true, title: true } } } },
       },
@@ -286,6 +287,7 @@ export async function candidates(actor, query = {}) {
     id: c.user.id,
     userRef: c.user.user_ref,
     name: c.user.name,
+    avatarUrl: c.user.avatar_url ?? null,
     email: c.user.email,
     phone: c.user.phone,
     role: c.user.role,
@@ -296,7 +298,7 @@ export async function candidates(actor, query = {}) {
     applications: c._count.applications,
     latest: c.applications[0] ? { id: c.applications[0].id, status: c.applications[0].status, submittedAt: c.applications[0].submitted_at, vacancy: c.applications[0].vacancy.title } : null,
   }));
-  return pageResult(items, total, p);
+  return pageResult(await withPresence(items), total, p);
 }
 
 async function setCandidateAccountSuspension(actor, rawUserId, rawReason, req, suspended) {

@@ -21,6 +21,7 @@ import websiteRoutes from "./website.js";
 import notificationRoutes from "./notifications.js";
 import operationsRoutes from "./operations.js";
 import loginPolicyRoutes from "./loginPolicy.js";
+import presenceRoutes from "./presence.js";
 
 const router = Router();
 router.use((req, res, next) => {
@@ -41,5 +42,6 @@ router.use(websiteRoutes);
 router.use(notificationRoutes);
 router.use(operationsRoutes);
 router.use(loginPolicyRoutes);
+router.use(presenceRoutes);
 
 export default router;

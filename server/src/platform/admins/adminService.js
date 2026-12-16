@@ -24,6 +24,7 @@
 import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import prisma from "../../utils/prisma.js";
+import { withPresence } from "../../services/presence.js";
 import { AppError } from "../../utils/errors.js";
 import { cleanEmail, cleanName, checkNewPassword } from "../../utils/validation.js";
 import * as audit from "../audit.js";
@@ -56,6 +57,7 @@ const SELECT = {
   id: true,
   user_ref: true,
   name: true,
+  avatar_url: true,
   email: true,
   role: true,
   suspended_at: true,
@@ -167,6 +169,7 @@ async function view(u, invitation = undefined, facts = undefined) {
     id: u.id,
     userRef: u.user_ref,
     name: u.name,
+    avatarUrl: u.avatar_url ?? null,
     email: u.email,
     signinEmail: a.signin_email ?? u.email,
     pendingSigninEmail: a.pending_signin_email,
@@ -237,7 +240,7 @@ export async function list(actor, query = {}) {
   const ids = rows.map((u) => u.id);
   const [invitations, facts] = await Promise.all([latestInvitations(ids), securityFacts(ids)]);
   return {
-    admins: await Promise.all(rows.map((u) => view(u, invitations.get(u.id) || null, facts.get(u.id)))),
+    admins: await withPresence(await Promise.all(rows.map((u) => view(u, invitations.get(u.id) || null, facts.get(u.id))))),
     total,
     page: p.page,
     pageSize: p.pageSize,

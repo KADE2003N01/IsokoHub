@@ -59,6 +59,9 @@ async function erase(tx, id, now) {
   await tx.recoveryCode.deleteMany({ where: { user_id: id } });
   await tx.webAuthnCredential.deleteMany({ where: { user_id: id } });
   await tx.favorite.deleteMany({ where: { user_id: id } });
+  // Presence: an erased person is never shown as online or "last seen".
+  await tx.presenceDevice.deleteMany({ where: { user_id: id } });
+  await tx.userPresence.deleteMany({ where: { user_id: id } });
   await tx.candidateProfile.updateMany({ where: { user_id: id }, data: { headline: null, phone: null, location: null, summary: null, links: [] } });
   await tx.vendor.updateMany({ where: { user_id: id }, data: { suspended_at: now, suspended_reason: "Owner account deleted", is_open: false } });
 }

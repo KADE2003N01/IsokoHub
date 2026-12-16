@@ -6,6 +6,7 @@
 // double-apply) and are audited in the same transaction. Suspension blocks sign-in and ends
 // every session; it deletes nothing (orders, reviews, favourites stay).
 import prisma from "../../utils/prisma.js";
+import { withPresence } from "../../services/presence.js";
 import * as audit from "../audit.js";
 import * as tokens from "../../services/authTokens.js";
 import * as email from "../../services/email/emailService.js";
@@ -34,12 +35,13 @@ export function statusOf(u) {
   return "ACTIVE";
 }
 
-const LIST_SELECT = { id: true, user_ref: true, name: true, email: true, phone: true, email_verified_at: true, google_id: true, suspended_at: true, suspended_reason: true, created_at: true, _count: { select: { orders: true } } };
+const LIST_SELECT = { id: true, user_ref: true, name: true, avatar_url: true, email: true, phone: true, email_verified_at: true, google_id: true, suspended_at: true, suspended_reason: true, created_at: true, _count: { select: { orders: true } } };
 
 const row = (u) => ({
   id: u.id,
   userRef: u.user_ref,
   name: u.name,
+  avatarUrl: u.avatar_url ?? null,
   email: u.email,
   phone: u.phone,
   status: statusOf(u),
@@ -61,7 +63,7 @@ export async function list(actor, query = {}) {
     prisma.user.findMany({ where, select: LIST_SELECT, orderBy: { id: "desc" }, take: p.take, skip: p.skip }),
     prisma.user.count({ where }),
   ]);
-  return pageResult(items.map(row), total, p);
+  return pageResult(await withPresence(items.map(row)), total, p);
 }
 
 async function load(id) {

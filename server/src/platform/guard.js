@@ -14,6 +14,10 @@ import { platformActor } from "./actors.js";
 import * as temporaryTwoFactor from "./auth/temporaryTwoFactor.js";
 import * as loginPolicy from "./auth/loginPolicy.js";
 
+// The only writes a read-only (temporary 2FA suspension) session may make: signing out, and
+// presence heartbeats, which touch nothing but the account's own presence rows.
+const SUSPENSION_ALLOWED_POSTS = new Set(["/auth/logout", "/presence/beat", "/presence/end"]);
+
 const INVALID = () => new AppError("Your Admin Portal session has ended. Please sign in again.", 401, "PLATFORM_SESSION_INVALID");
 
 export async function requirePlatform(req, res, next) {
@@ -47,7 +51,7 @@ export async function requirePlatform(req, res, next) {
     const passwordOnly = !(payload.mfa > 0);
     const policyRelaxed = loginPolicies[user.role]?.required === false;
     if (passwordOnly && !policyRelaxed && !temporaryTwoFactorSuspension) throw INVALID();
-    if (temporaryTwoFactorSuspension && !["GET", "HEAD", "OPTIONS"].includes(req.method) && req.path !== "/auth/logout") {
+    if (temporaryTwoFactorSuspension && !["GET", "HEAD", "OPTIONS"].includes(req.method) && !SUSPENSION_ALLOWED_POSTS.has(req.path)) {
       throw new AppError("Sensitive platform operations are unavailable during a temporary two-factor suspension.", 403, "PLATFORM_2FA_SUSPENDED");
     }
 

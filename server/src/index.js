@@ -13,6 +13,7 @@ import platformRoutes from "./routes/platform/index.js";
 import careersRoutes from "./routes/careers.js";
 import supportRoutes from "./routes/support.js";
 import businessRoutes from "./routes/business.js";
+import presenceRoutes from "./routes/presence.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { sanitizeBody } from "./middleware/sanitize.js";
 import { UPLOAD_DIR } from "./middleware/upload.js";
@@ -20,6 +21,7 @@ import { streamRouter } from "./realtime.js";
 import prisma, { queryStats } from "./utils/prisma.js";
 import { startExpiryWorker } from "./platform/auth/temporaryTwoFactor.js";
 import { startWorker as startLoginPolicyWorker } from "./platform/auth/loginPolicyService.js";
+import { startSweeper as startPresenceSweeper } from "./services/presence.js";
 import { getRuntimeIdentity, migrationStatus, registerRuntime, verifyDatabase, writeRuntimeRecord } from "./utils/runtimeStatus.js";
 
 // Opening hours and pickup slots are local (Kigali) time.
@@ -106,6 +108,7 @@ app.use("/api/v1", apiLimiter, supportRoutes);
 app.use("/api/v1", apiLimiter, businessRoutes);
 app.use("/api/v1", apiLimiter, catalogRoutes);
 app.use("/api/v1", apiLimiter, productRoutes);
+app.use("/api/v1", apiLimiter, presenceRoutes);
 // Customer routes only see their own prefixes, so unknown paths 404 instead of 403.
 app.use("/api/v1", apiLimiter, (req, res, next) => (/^\/(orders|favorites|promos)(\/|$)/.test(req.path) ? customerRoutes(req, res, next) : next()));
 
@@ -149,6 +152,7 @@ const server = app.listen(port, bindHost, () => {
   // restored, audited, and their notices are sent or retried.
   startExpiryWorker();
   startLoginPolicyWorker();
+  startPresenceSweeper(); // presence: ends devices that stopped beating; keeps last seen
   // Modes only, never keys.
   console.log(`  Email: ${config.brevo.enabled ? "Brevo HTTP API" : config.isOffline ? "offline local capture (emails are printed here, not sent)" : "dev console (emails are printed here, not sent)"}`);
   if (config.isOffline) console.log("  Image storage: local disk (offline mode; ImageKit disabled)");

@@ -101,6 +101,10 @@ model User {
   sync_outbox_entries       SyncOutbox[]
   sync_packages_submitted   SyncPackage[]
   offline_sessions          OfflineSession[]
+  // Online status and last seen (migration x_presence). Never synced; never on User itself, so
+  // heartbeats don't touch updated_at or the offline outbox.
+  presence                  UserPresence?
+  presence_devices          PresenceDevice[]
 
   @@index([updated_at, id])
 }
@@ -1540,4 +1544,43 @@ model MirroredFile {
   imported_at  DateTime @default(now())
 
   @@index([entity_ref])
+}
+
+// ── Presence (migration x_presence) ──────────────────────────────────────────────────────────────
+// Online status is decided by the server from heartbeats, read with the database clock.
+// Last seen lives in UserPresence, one row per account, kept when device rows are cleaned up.
+
+enum PresenceChannel {
+  MARKETPLACE
+  PLATFORM
+}
+
+/// Last time the account was seen online. Never deleted by presence cleanup; removed only with
+/// the User row (cascade) or cleared by account erasure.
+model UserPresence {
+  user_id      Int      @id
+  user         User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  last_seen_at DateTime @db.Timestamp(3)
+  updated_at   DateTime @db.Timestamp(3)
+}
+
+/// One row per signed-in device (browser profile) and channel. Tabs on a device share it.
+/// Ended rows are deleted 24 hours after they end.
+model PresenceDevice {
+  id                 Int             @id @default(autoincrement())
+  user_id            Int
+  user               User            @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  /// HMAC-SHA256 (hex) of the device's random id and channel. The raw id is never stored.
+  device_hash        String          @db.Char(64)
+  channel            PresenceChannel
+  /// token_version of the session that sent the last beat; a mismatch means signed out everywhere.
+  token_version      Int
+  session_expires_at DateTime        @db.Timestamp(3)
+  first_beat_at      DateTime        @db.Timestamp(3)
+  last_beat_at       DateTime        @db.Timestamp(3)
+  ended_at           DateTime?       @db.Timestamp(3)
+  /// LOGOUT, TIMEOUT, REVOKED, EXPIRED, SUSPENDED or REPLACED (CHECK in the migration).
+  end_reason         String?
+
+  @@unique([user_id, device_hash])
 }
