@@ -47,7 +47,7 @@ const PRODUCT_ROWS = [
 const howSteps = [
   ["Find a business", "Browse by category or search for a product, service or shop. No account needed to look."],
   ["Order or get in touch", "Order online and pay with MoMo, Airtel Money or cash, or call the business about a job."],
-  ["Collect with your code", "Your order page tells you the moment it's ready to pick up."],
+  ["Pickup or delivery", "Collect it with your order code, or have it delivered where the business offers delivery. Your order page shows when it's ready."],
 ];
 
 const q = ref("");

@@ -95,7 +95,7 @@ async function cancel(reason) {
   try {
     order.value = (await api.post(`/orders/${order.value.id}/cancel`, { reason })).data;
     cancelOpen.value = false;
-    toast.warning(order.value.payment_status === "REFUNDED" ? "Your mobile money refund is on its way." : "The vendor won't prepare this order.", "Order cancelled");
+    toast.warning(order.value.payment_status === "REFUNDED" ? "Your mobile money refund is on its way." : "The business won't go ahead with this order.", "Order cancelled");
   } catch (e) {
     toast.error(errMsg(e));
     cancelOpen.value = false;

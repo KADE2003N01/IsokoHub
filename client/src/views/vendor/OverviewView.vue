@@ -165,10 +165,10 @@ function dayName(date) {
 
       <!-- Busy hours -->
       <section class="card p-4 sm:p-5">
-        <h2 class="font-semibold">When customers pick up</h2>
-        <p class="text-xs text-muted">Pickups by hour, last 30 days</p>
+        <h2 class="font-semibold">Busy hours</h2>
+        <p class="text-xs text-muted">Orders by pickup, collection or delivery time, last 30 days</p>
         <div class="mt-5 flex h-32 items-end gap-[3px]">
-          <div v-for="h in hours" :key="h.h" class="flex h-full flex-1 flex-col justify-end" :title="`${h.h}:00 — ${h.n} pickups`">
+          <div v-for="h in hours" :key="h.h" class="flex h-full flex-1 flex-col justify-end" :title="`${h.h}:00 — ${h.n} orders`">
             <div class="w-full rounded-t-[2px]" :class="h.n === maxHour ? 'bg-honey' : 'bg-line-2'" :style="{ height: `${Math.max(3, (h.n / maxHour) * 100)}%` }" />
           </div>
         </div>

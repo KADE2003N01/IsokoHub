@@ -276,7 +276,7 @@ const itemsText = (o) => o.items.map((i) => `${i.quantity}× ${i.menu_item.name}
       confirm-label="Cancel order"
       danger
       :busy="cancelBusy"
-      :reasons="['Item sold out', 'Closing early', `Can't make it by pickup time`]"
+      :reasons="['Item sold out', 'Closing early', `Can't make it by the agreed time`]"
       @close="cancelling = null"
       @confirm="confirmCancel"
     />

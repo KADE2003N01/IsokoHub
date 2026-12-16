@@ -30,7 +30,10 @@ onMounted(() => {
   offLive = on("order.updated", (o) => {
     if (!auth.isCustomer) return;
     if (o.status === "READY") {
-      toast.success(`Order ${o.code} is ready to collect. Show your pickup code at the shop.`, "Ready for pickup", { duration: 10000 });
+      // Worded for how this order is received (older events carry no fulfilment: a pickup slot).
+      if (o.fulfilment === "DELIVERY_ARRANGED") toast.success(`Order ${o.code} is ready. The business will deliver it at the agreed time.`, "Ready for delivery", { duration: 10000 });
+      else if (o.fulfilment === "PICKUP_ARRANGED") toast.success(`Order ${o.code} is ready. Collect it at the agreed time and show your order code.`, "Ready for collection", { duration: 10000 });
+      else toast.success(`Order ${o.code} is ready to collect. Show your pickup code at the shop.`, "Ready for pickup", { duration: 10000 });
       try {
         navigator.vibrate?.([200, 100, 200]);
       } catch {

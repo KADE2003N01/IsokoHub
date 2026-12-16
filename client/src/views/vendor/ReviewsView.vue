@@ -102,7 +102,7 @@ const FILTERS = computed(() => [
     <EmptyState
       v-else-if="!list.length"
       :title="filter === 'unreplied' ? 'All caught up' : 'No reviews here'"
-      :body="filter === 'unreplied' ? 'You have replied to every review.' : 'Reviews appear after customers pick up their orders.'"
+      :body="filter === 'unreplied' ? 'You have replied to every review.' : 'Reviews appear after orders are completed.'"
     />
     <ul v-else class="card divide-y divide-line">
       <ReviewItem v-for="r in list" :key="r.id" :review="r" @updated="onUpdated" @photo="openPhoto" />

@@ -81,15 +81,15 @@ export const STATUS = {
   SUBMITTED: { label: "Submitted", short: "New", tone: "honey", help: "Sent to the shop. You can still cancel until they accept." },
   ACCEPTED: { label: "Accepted", short: "Accepted", tone: "sky", help: "The shop has your order and will start on it soon." },
   PREPARING: { label: "Preparing", short: "Preparing", tone: "plum", help: "The shop is getting your order ready." },
-  READY: { label: "Ready for pickup", short: "Ready", tone: "forest", help: "Collect it from the shop and show your pickup code." },
-  COMPLETED: { label: "Completed", short: "Completed", tone: "muted", help: "Collected. Thank you for your order." },
+  READY: { label: "Ready", short: "Ready", tone: "forest", help: "Collect it from the shop and show your pickup code." },
+  COMPLETED: { label: "Completed", short: "Completed", tone: "muted", help: "Completed. Thank you for your order." },
   CANCELLED: { label: "Cancelled", short: "Cancelled", tone: "chili", help: "This order won't go ahead." },
 };
 
 export const PAYMENT = {
   MOMO: "MTN MoMo",
   AIRTEL: "Airtel Money",
-  CASH: "Cash at pickup",
+  CASH: "Cash",
 };
 
 /** Is the shop inside its posted hours right now? A shop without fixed hours always is

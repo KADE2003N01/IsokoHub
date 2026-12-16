@@ -14,9 +14,9 @@ onMounted(async () => {
 const workflow = [
   ["Vendor", "adds items, prices and what's available today."],
   ["Customer", "browses shops and compares prices across vendors."],
-  ["Customer", "chooses quantities and a pickup time, then submits the order."],
+  ["Customer", "chooses quantities and how to receive the order (a pickup time, or a collection or delivery time agreed with the business), then submits it."],
   ["Vendor", "sees the order straight away and updates its status."],
-  ["Customer", "collects the order; the vendor marks it completed."],
+  ["Customer", "collects the order, has it delivered or receives the service; the vendor marks it completed."],
 ];
 
 const decisions = [
@@ -29,8 +29,8 @@ const decisions = [
     built: "Every shop's items are public without an account, and Compare puts the same item from different shops side by side.",
   },
   {
-    need: "Customers need to know when to come and collect.",
-    built: "Each status says what happens next in plain words, the page updates itself, and a pickup code replaces names shouted across a queue.",
+    need: "Customers need to know when their order is ready.",
+    built: "Each status says what happens next in plain words, the page updates itself, and an order code replaces names shouted across a queue.",
   },
   {
     need: "Small vendors are busy serving, not looking at screens.",
@@ -58,8 +58,8 @@ const fmtSecs = (s) => (s == null ? "—" : s < 60 ? `${s} s` : `${Math.floor(s 
     <p class="eyebrow">About IsokoHub</p>
     <h1 class="display mt-2 text-[2.4rem] font-semibold leading-tight sm:text-5xl">A marketplace built around how customers and vendors actually work</h1>
     <p class="mt-5 max-w-2xl text-lg leading-relaxed text-ink-2">
-      IsokoHub connects customers with local shops and businesses. Customers browse what shops sell, compare prices and order ahead for a pickup time.
-      Vendors publish their items and manage orders from a simple dashboard. Version 1 is pickup only.
+      IsokoHub connects customers with local shops and businesses. Customers browse what shops sell, compare prices and order ahead, for pickup or, where the business offers it, delivery.
+      Vendors publish their products and services and manage orders from a simple dashboard.
     </p>
 
     <section id="how-it-works" class="mt-14">
@@ -70,7 +70,7 @@ const fmtSecs = (s) => (s == null ? "—" : s < 60 ? `${s} s` : `${Math.floor(s 
           <p><strong class="font-semibold">{{ w[0] }}</strong> {{ w[1] }}</p>
         </li>
       </ol>
-      <p class="mt-4 text-sm text-muted">Order status: Submitted → Accepted → Preparing → Ready for pickup → Completed, or Cancelled.</p>
+      <p class="mt-4 text-sm text-muted">Order status: Submitted → Accepted → Preparing → Ready (for pickup, collection or delivery) → Completed, or Cancelled.</p>
     </section>
 
     <section class="mt-14">
