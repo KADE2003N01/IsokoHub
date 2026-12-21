@@ -13,6 +13,12 @@ import * as templates from "./templates.js";
 
 export { EmailDeliveryError };
 
+async function isDemoRecipient(user) {
+  if (config.isOffline || !config.brevo.enabled || !Number.isSafeInteger(Number(user?.id))) return false;
+  const { isDemoUser } = await import("../../utils/demo.js");
+  return isDemoUser(user.id);
+}
+
 async function deliver(to, message) {
   if (config.isOffline || !config.brevo.enabled) {
     const text = process.env.PLATFORM_TEST_DATABASE_URL
@@ -42,6 +48,14 @@ async function deliver(to, message) {
  */
 async function send(user, message, kind) {
   try {
+    // IsokoHub demo accounts (utils/demo.js) are never emailed: their @example.com addresses
+    // can't receive mail, and nothing about a demonstration should leave the platform. Checked
+    // only when a real provider would deliver (the local console sends nothing), and loaded
+    // lazily so this module stays free of the database client at import time.
+    if (await isDemoRecipient(user)) {
+      console.log(`Email "${kind}" to user #${user.id} not sent: demo account`);
+      return { via: null, providerMessageId: null, errorCode: "DEMO_ACCOUNT" };
+    }
     return await deliver({ email: user.email, name: user.name }, message);
   } catch (err) {
     const errorCode = err instanceof EmailDeliveryError ? err.code : "EMAIL_DELIVERY_FAILED";

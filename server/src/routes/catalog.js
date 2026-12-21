@@ -9,6 +9,7 @@ import { activeCategories } from "../platform/marketplace/service.js";
 import * as settings from "../platform/settings.js";
 import { publicImages as publicSiteImages } from "../platform/marketplace/siteImages.js";
 import { publicContent } from "../platform/website/content.js";
+import { demoVendorIds } from "../utils/demo.js";
 
 const router = Router();
 
@@ -299,6 +300,18 @@ router.get("/categories", async (req, res, next) => {
 router.get("/platform-notice", async (req, res, next) => {
   try {
     res.json({ notice: (await settings.get("platform.notice")) || null, supportEmail: (await settings.get("support.contact_email")) || null, orderingEnabled: await settings.get("marketplace.ordering_enabled") });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// IsokoHub demo shops (utils/demo.js): the web app labels these shops and their items "Demo".
+// Public on purpose: visitors must be able to tell demo shops from genuine businesses.
+router.get("/marketplace/demo", async (req, res, next) => {
+  try {
+    const ids = [...(await demoVendorIds())].sort((a, b) => a - b); // 503 (never cached) if unknown
+    res.set("Cache-Control", "public, max-age=30");
+    res.json({ vendorIds: ids });
   } catch (err) {
     next(err);
   }

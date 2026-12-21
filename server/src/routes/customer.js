@@ -11,6 +11,7 @@ import { uniqueOrderCode, toInt, hhmm, evaluatePromo, recomputeRating, slotLoad 
 import { VISIBLE_VENDOR } from "../utils/marketplace.js";
 import * as settings from "../platform/settings.js";
 import * as schedule from "../orders/schedule.js";
+import { isDemoShopOwner, isDemoUser } from "../utils/demo.js";
 
 const router = Router();
 router.use(authenticate, requireRole("CUSTOMER"));
@@ -66,6 +67,11 @@ router.post("/orders", async (req, res, next) => {
     // Pending, rejected or suspended businesses (or a suspended owner) can't receive orders.
     const vendor = await prisma.vendor.findFirst({ where: { id: Number(vendor_id), ...VISIBLE_VENDOR } });
     if (!vendor) throw new AppError("Shop not found", 404);
+    // Demo shops take orders only from demo customers, and demo customers order only from demo
+    // shops (utils/demo.js): genuine customers and genuine shops never meet demo data.
+    const [demoShop, demoCustomer] = await Promise.all([isDemoShopOwner(vendor.user_id), isDemoUser(req.user.id)]);
+    if (demoShop && !demoCustomer) throw new AppError(`${vendor.shop_name} is an IsokoHub demo shop. It isn't a real business, so orders can't be placed.`, 403, "DEMO_SHOP");
+    if (!demoShop && demoCustomer) throw new AppError("Demo accounts can only order from demo shops.", 403, "DEMO_LOCKED");
     if (!vendor.is_open) throw new AppError(`${vendor.shop_name} isn't taking orders right now`, 400);
 
     // How the customer receives the order. Older clients send no `fulfilment`: a pickup slot.
@@ -341,7 +347,10 @@ router.put("/favorites/:vendorId", async (req, res, next) => {
   try {
     const vendor_id = shopIdParam(req.params.vendorId);
     // Only a shop the public can see can be saved (pending, rejected or suspended: 404, as in the catalogue).
-    if (!(await prisma.vendor.findFirst({ where: { id: vendor_id, ...VISIBLE_VENDOR }, select: { id: true } }))) throw SHOP_NOT_FOUND();
+    const shop = await prisma.vendor.findFirst({ where: { id: vendor_id, ...VISIBLE_VENDOR }, select: { id: true, user_id: true } });
+    if (!shop) throw SHOP_NOT_FOUND();
+    // Demo customers' activity stays out of genuine shops' figures (utils/demo.js).
+    if ((await isDemoUser(req.user.id)) && !(await isDemoShopOwner(shop.user_id))) throw new AppError("Demo accounts can only save demo shops.", 403, "DEMO_LOCKED");
     await prisma.favorite.upsert({
       where: { user_id_vendor_id: { user_id: req.user.id, vendor_id } },
       create: { user_id: req.user.id, vendor_id },

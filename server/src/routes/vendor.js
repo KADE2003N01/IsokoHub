@@ -14,6 +14,7 @@ import * as staff from "../business/staff.js";
 import { businessCode } from "../utils/marketplace.js";
 import { attributed, userActor } from "../sync/actorContext.js";
 import * as schedule from "../orders/schedule.js";
+import { demoAccountIds, demoEditsEnabled, DEMO_LOCKED_SHOP_FIELDS } from "../utils/demo.js";
 
 const router = Router();
 router.use(authenticate, businessContext);
@@ -69,7 +70,9 @@ router.get("/profile", async (req, res, next) => {
   try {
     const vendor = req.business.vendor;
     // business_code: permanent IsokoHub business ID (derived from the database id; not editable).
-    res.json({ vendor: vendor && { ...vendor, business_code: businessCode(vendor.id) }, business: { role: req.business.role, permissions: req.business.permissions } });
+    // demo: an IsokoHub demo shop (utils/demo.js); editsEnabled: whether demo changes are on now.
+    const demo = req.business.demo ? { editsEnabled: await demoEditsEnabled(), lockedFields: DEMO_LOCKED_SHOP_FIELDS } : null;
+    res.json({ vendor: vendor && { ...vendor, business_code: businessCode(vendor.id) }, business: { role: req.business.role, permissions: req.business.permissions, demo } });
   } catch (err) {
     next(err);
   }
@@ -133,6 +136,11 @@ router.put("/profile", allow("profile.manage"), async (req, res, next) => {
   try {
     const current = currentVendor(req);
     const data = profileData(req.body, { partial: true });
+    // A demo shop's public contact details never change: nobody can post their own name, phone
+    // number or address on a demo shop (resending the same value is fine).
+    if (req.business.demo && DEMO_LOCKED_SHOP_FIELDS.some((f) => data[f] !== undefined && data[f] !== current[f])) {
+      throw new AppError("A demo shop's name, phone number and location can't be changed.", 403, "DEMO_LOCKED");
+    }
     checkMethods(data, { pickup_slots: current.pickup_slots, pickup_arranged: current.pickup_arranged, delivery_arranged: current.delivery_arranged });
     const vendor = await attributed(prisma, userActor(req.user), (db) => db.vendor.update({ where: { id: current.id }, data }));
     res.json({ vendor: { ...vendor, business_code: businessCode(vendor.id) } });
@@ -369,6 +377,19 @@ function redactFinished(o) {
   return { ...o, payment_phone: null, customer: o.customer ? { ...o.customer, phone: null } : o.customer };
 }
 
+// A demo shop never sees a genuine customer (utils/demo.js). Genuine customers can't order from
+// demo shops, so this only matters for an order placed before the shop was marked demo.
+const HIDDEN_CUSTOMER = { name: "Customer (hidden)", phone: null };
+async function shapeOrders(req, orders) {
+  if (!req.business?.demo) return orders.map(redactFinished);
+  const demo = await demoAccountIds();
+  return orders.map((o) => {
+    const r = redactFinished(o);
+    if (demo.has(o.customer_id)) return r;
+    return { ...r, customer: o.customer ? HIDDEN_CUSTOMER : o.customer, customer_id: null, payment_phone: null, delivery_address: null, note: null, schedule_note: null };
+  });
+}
+
 router.get("/orders", allow("orders.view", "orders.manage"), async (req, res, next) => {
   try {
     const vendor = currentVendor(req);
@@ -378,7 +399,8 @@ router.get("/orders", allow("orders.view", "orders.manage"), async (req, res, ne
     }
     if (req.query.q) {
       const q = String(req.query.q).trim();
-      where.OR = [{ code: { contains: q, mode: "insensitive" } }, { customer: { name: { contains: q, mode: "insensitive" } } }];
+      // A demo shop searches order codes only (never genuine customers' names).
+      where.OR = req.business.demo ? [{ code: { contains: q, mode: "insensitive" } }] : [{ code: { contains: q, mode: "insensitive" } }, { customer: { name: { contains: q, mode: "insensitive" } } }];
     }
     if (req.query.days) where.created_at = { gte: new Date(Date.now() - parseInt(req.query.days) * 864e5) };
     const take = Math.min(parseInt(req.query.take) || 200, 500);
@@ -389,7 +411,7 @@ router.get("/orders", allow("orders.view", "orders.manage"), async (req, res, ne
       take,
       include: VENDOR_ORDER_INCLUDE,
     });
-    res.json(orders.map(redactFinished));
+    res.json(await shapeOrders(req, orders));
   } catch (err) {
     next(err);
   }
@@ -435,7 +457,7 @@ router.patch("/orders/:id/status", allow("orders.manage"), async (req, res, next
     const updated = await prisma.order.findUnique({ where: { id: order.id }, include: VENDOR_ORDER_INCLUDE });
     notify([...new Set([order.customer_id, vendor.user_id, req.user.id])], "order.updated", orderEvent(updated));
     if (status === "READY") schedule.noticeReady(updated);
-    res.json(redactFinished(updated));
+    res.json((await shapeOrders(req, [updated]))[0]);
   } catch (err) {
     next(err);
   }
@@ -452,7 +474,7 @@ router.post("/orders/:id/schedule/:action", allow("orders.manage"), async (req, 
     if (!order || order.vendor_id !== vendor.id) throw new AppError("Order not found", 404);
     await schedule.act(order, req.params.action, req.body || {}, { user: req.user, role: "VENDOR", vendorUserId: vendor.user_id }, req);
     const updated = await prisma.order.findUnique({ where: { id: order.id }, include: VENDOR_ORDER_INCLUDE });
-    res.json(redactFinished(updated));
+    res.json((await shapeOrders(req, [updated]))[0]);
   } catch (err) {
     next(err);
   }

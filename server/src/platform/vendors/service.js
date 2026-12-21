@@ -22,6 +22,8 @@ import { userRefClauses } from "../userRef.js";
 import { setActor } from "../../sync/actorContext.js";
 import { isOfflineRole } from "../../sync/environment.js";
 import { routineReason } from "../reasons.js";
+import { demoAccountIds } from "../../utils/demo.js";
+import { refuseForDemo } from "../demoScope.js";
 
 const KIND = "Business";
 
@@ -62,7 +64,21 @@ const LIST_SELECT = {
   _count: { select: { menu_items: true, orders: true, members: true } },
 };
 
-const row = (v) => ({
+// Demo shops (utils/demo.js) are labelled, and never shown as verified: the stored check dates
+// are kept as they are in the database, but reported apart (storedVerification), so a demo shop
+// can't be mistaken for a genuinely verified business.
+export const DEMO_VERIFICATION = "Demo shop, not a real business (not verified)";
+const row = (v, demoUsers = new Set()) => (demoUsers.has(v.user.id) ? demoRow(v) : genuineRow(v));
+const demoRow = (v) => ({
+  ...genuineRow(v),
+  demo: true,
+  verification: DEMO_VERIFICATION,
+  identityVerifiedAt: null,
+  ownershipVerifiedAt: null,
+  storedVerification: { identityVerifiedAt: v.identity_verified_at, ownershipVerifiedAt: v.ownership_verified_at, note: "Stored on the record; not a genuine verification (demo shop)." },
+});
+const genuineRow = (v) => ({
+  demo: false,
   id: v.id,
   businessCode: businessCode(v.id),
   shopName: v.shop_name,
@@ -95,12 +111,16 @@ export async function list(actor, query = {}) {
   if (["PENDING", "APPROVED", "REJECTED"].includes(query.approval)) where.approval_status = query.approval;
   if (query.status === "suspended") where.suspended_at = { not: null };
   if (query.status === "legacy") Object.assign(where, { approval_basis: "LEGACY", identity_verified_at: null });
+  // Demo shops are listed (labelled) unless filtered: ?demo=exclude | only.
+  const demoUsers = await demoAccountIds();
+  if (query.demo === "exclude" && demoUsers.size) where.user_id = { notIn: [...demoUsers] };
+  if (query.demo === "only") where.user_id = { in: [...demoUsers] };
   const [items, total] = await Promise.all([
     prisma.vendor.findMany({ where, select: LIST_SELECT, orderBy: { id: "desc" }, take: p.take, skip: p.skip }),
     prisma.vendor.count({ where }),
   ]);
   // presence = the owner account's status
-  return pageResult(await withPresence(items.map(row), (r) => r.owner.id), total, p);
+  return pageResult(await withPresence(items.map((v) => row(v, demoUsers)), (r) => r.owner.id), total, p);
 }
 
 /** Pending (and, with ?status=REJECTED, rejected) applications, oldest first. */
@@ -112,7 +132,8 @@ export async function applications(actor, query = {}) {
     prisma.vendor.findMany({ where, select: LIST_SELECT, orderBy: [{ submitted_at: "asc" }, { id: "asc" }], take: p.take, skip: p.skip }),
     prisma.vendor.count({ where }),
   ]);
-  return pageResult(items.map(row), total, p);
+  const demoUsers = await demoAccountIds();
+  return pageResult(items.map((v) => row(v, demoUsers)), total, p);
 }
 
 async function load(id) {
@@ -146,10 +167,11 @@ export async function get(actor, rawId) {
     seeSupport ? prisma.supportCase.findMany({ where: { vendor_id: id }, orderBy: { created_at: "desc" }, take: 20, select: { id: true, reference: true, subject: true, category: true, status: true, priority: true, opener_role: true, created_at: true, resolved_at: true } }) : null,
   ]);
   const removedCount = await prisma.menuItem.count({ where: { vendor_id: id, removed_at: { not: null } } });
+  const demoUsers = await demoAccountIds();
   const live = listingStates.filter((s) => !s.is_archived);
   return {
     business: {
-      ...row(v),
+      ...row(v, demoUsers),
       description: v.description,
       phone: v.phone,
       hours: { fixed: v.fixed_hours, opens: v.fixed_hours ? v.opens_at : null, closes: v.fixed_hours ? v.closes_at : null, prepMinutes: v.prep_minutes },
@@ -215,6 +237,7 @@ export async function review(actor, rawId, input = {}, req = null) {
   await prisma.$transaction(async (tx) => {
     await setActor(tx, actor);
     const v = await lockVendor(tx, id);
+    refuseForDemo((await demoAccountIds()).has(v.user_id), "This is an IsokoHub demo shop. Demo shops aren't reviewed or verified.");
     if (v.approval_status !== "PENDING") throw CONFLICT(`This application is ${v.approval_status.toLowerCase()}, not pending.`);
     const data =
       decision === "approve"
@@ -255,6 +278,7 @@ export async function markVerified(actor, rawId, input = {}, req = null) {
   await prisma.$transaction(async (tx) => {
     await setActor(tx, actor);
     const v = await lockVendor(tx, id);
+    refuseForDemo((await demoAccountIds()).has(v.user_id), "This is an IsokoHub demo shop. It can't be marked verified: it isn't a real business.");
     if (v.approval_status !== "APPROVED") throw CONFLICT("Only an approved business can be marked verified.");
     await tx.vendor.update({ where: { id }, data: { ...(input.identity === true && { identity_verified_at: now }), ...(input.ownership === true && { ownership_verified_at: now }) } });
     await audit.record({ actor: auditActor(actor), action: "business.verified", target: { type: "Vendor", id }, reason, details: auditDetails(actor, { shop: v.shop_name, identity: input.identity === true, ownership: input.ownership === true, basis: v.approval_basis }), req }, tx);
@@ -380,5 +404,6 @@ export async function endSessions(actor, rawId, rawReason, req = null) {
 export async function passwordReset(actor, rawId, rawReason, req = null) {
   const id = parseId(rawId, KIND);
   const { user_id: userId } = await ownerOf(id);
+  refuseForDemo((await demoAccountIds()).has(userId), "This is an IsokoHub demo shop. Its sign-in details never change, so no password reset is sent.");
   return sendPasswordReset(actor, String(userId), rawReason, req, { permission: "businesses.sessions", role: "VENDOR", action: "vendor.password_reset_sent" });
 }

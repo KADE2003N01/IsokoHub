@@ -4,7 +4,7 @@
 // - Restaurant ordering still works; a removed listing can't be ordered or re-enabled.
 // - Collections: owner only; entries point at listings, never own them.
 import { test, after } from "node:test";
-import { Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, ordinaryToken, cleanup, trackCleanup } from "./harness.js";
+import { Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, fresh, ordinaryToken, cleanup, trackCleanup } from "./harness.js";
 
 const api = new Api();
 after(() => cleanup(api));
@@ -15,13 +15,21 @@ async function makeVendor(n, vendor = {}, user = {}) {
   return { u, v };
 }
 const pickup = () => new Date(Date.now() + 30 * 60_000).toISOString();
+// The Admin Portal's step-up dialog: a two-factor code unlocks ONE kind of action on top of
+// `token` (platform/auth/unlocks.js); kinds already unlocked are kept.
+async function unlock(api, token, user, key, kind) {
+  const u = await api.call("POST", "/platform/auth/step-up", { token, body: { code: await fresh(user.id, key), kind } });
+  if (u.status !== 200 || !u.data?.token) throw new Error(`step-up for ${kind} failed: ${JSON.stringify(u.data)}`);
+  return u.data.token;
+}
 
 test("catalogue, listing moderation and collections", async (t) => {
   await prepareDatabase();
   await api.start();
   const call = (m, p, token, body) => api.call(m, p, { token, body });
   const owner = await makeUser("ct-owner", { role: "PLATFORM_OWNER" });
-  const O = await signIn(api, owner, await enrolDirectly(owner));
+  const ownerKey = await enrolDirectly(owner);
+  let O = await signIn(api, owner, ownerKey);
   const admin = await makeAdmin("ct-admin", { permissions: ["marketplace.view", "marketplace.manage", "businesses.view"] });
   const A = await signIn(api, admin, await enrolDirectly(admin));
 
@@ -71,6 +79,9 @@ test("catalogue, listing moderation and collections", async (t) => {
   // ── Listing moderation (owner only) ──
   r = await call("POST", `/platform/marketplace/listings/${chair.id}/remove`, A, { reason: "Counterfeit brand" });
   await check(t, r.status === 403 && r.data?.code === "PLATFORM_OWNER_ONLY", "an admin, even with marketplace.manage, can't remove listings", r.data);
+  r = await call("POST", `/platform/marketplace/listings/${chair.id}/remove`, O, { reason: "Photo shows a counterfeit brand" });
+  await check(t, r.status === 403 && r.data?.code === "STEP_UP_REQUIRED" && r.data.kind === "marketplace.listings", "the owner needs a two-factor unlock before removing listings", r.data);
+  O = await unlock(api, O, owner, ownerKey, "marketplace.listings");
   r = await call("POST", `/platform/marketplace/listings/${chair.id}/remove`, O, { reason: "no" });
   await check(t, r.status === 400, "removal needs a reason", r.status);
   r = await call("POST", `/platform/marketplace/listings/${chair.id}/remove`, O, { reason: "Photo shows a counterfeit brand" });
@@ -110,6 +121,7 @@ test("catalogue, listing moderation and collections", async (t) => {
   await check(t, r.status === 403, "admins can't see collection management", r.status);
   r = await call("POST", "/platform/collections", A, { title: "Admin picks" });
   await check(t, r.status === 403, "…or create collections", r.status);
+  O = await unlock(api, O, owner, ownerKey, "collections.manage");
   r = await call("POST", "/platform/collections", O, { title: `${tag} Home essentials`, description: "Furniture and services for your home", showOnHome: true });
   await check(t, r.status === 201 && r.data.collection.status === "DRAFT" && r.data.collection.slug, "the owner creates a draft collection", r.data);
   const cid = r.data.collection.id;

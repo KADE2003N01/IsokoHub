@@ -36,6 +36,10 @@ function answer(err, req, res) {
     if (err.extra && typeof err.extra === "object") Object.assign(body, err.extra, { error: err.message, code: err.code });
     return res.status(err.statusCode).json(body);
   }
+  // Demo status couldn't be confirmed (utils/demoDirectory.js): refuse, never guess.
+  if (err?.code === "DEMO_STATUS_UNAVAILABLE") {
+    return res.status(503).json({ error: "This can't be done right now. Please try again in a moment.", code: "DEMO_STATUS_UNAVAILABLE" });
+  }
   if (err instanceof multer.MulterError) {
     const msg = err.code === "LIMIT_FILE_SIZE" ? (req.isMediaUpload ? "Videos must be under 50 MB" : "Images must be under 4 MB") : err.code === "LIMIT_FILE_COUNT" ? "Up to 4 photos per review" : err.message;
     return res.status(400).json({ error: msg });

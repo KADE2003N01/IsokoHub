@@ -25,6 +25,7 @@ import { auditFor } from "../auditQuery.js";
 import { applicationSearchWhere } from "./applicationSearch.js";
 import { shapeAppointmentDecision, decisionSnapshot, onboardingInput } from "./appointmentDecision.js";
 import { routineReason } from "../reasons.js";
+import { deletedFilter } from "../accounts/deletedFilter.js";
 
 export const EMPLOYMENT_TYPES = ["EMPLOYEE", "CONTRACTOR", "VOLUNTEER"];
 const FINAL = ["APPOINTED", "REJECTED", "WITHDRAWN", "DECLINED"];
@@ -259,12 +260,13 @@ export async function candidates(actor, query = {}) {
   view(actor);
   const p = paging(query);
   const s = typeof query.q === "string" ? query.q.trim() : "";
-  const userWhere = {};
+  // Deleted accounts are listed only with ?status=deleted (accounts/deletedFilter.js).
+  const userWhere = { AND: [deletedFilter(query.status)] };
   if (s) userWhere.OR = [{ name: { contains: s, mode: "insensitive" } }, { email: { contains: s, mode: "insensitive" } }, { phone: { contains: s } }, ...(/^[1-9]\d{7}$/.test(s) ? [{ user_ref: s }] : [])];
   if (query.status === "suspended") userWhere.suspended_at = { not: null };
   if (query.status === "active") Object.assign(userWhere, { suspended_at: null, email_verified_at: { not: null } });
   if (query.status === "unverified") userWhere.email_verified_at = null;
-  const where = Object.keys(userWhere).length ? { user: userWhere } : {};
+  const where = { user: userWhere };
   const [rows, total] = await Promise.all([
     prisma.candidateProfile.findMany({
       where,

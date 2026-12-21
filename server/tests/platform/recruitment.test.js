@@ -6,7 +6,7 @@ import { test, after } from "node:test";
 import { GENUINE_STATEMENT } from "./fixtures/statement.js";
 import fs from "node:fs/promises";
 import {
-  Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, ordinaryToken, randomIp, cleanup, mail, trackCleanup, trackUser,
+  Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, fresh, ordinaryToken, randomIp, cleanup, mail, trackCleanup, trackUser,
 } from "./harness.js";
 import { privatePath } from "../../src/middleware/privateUpload.js";
 
@@ -26,15 +26,26 @@ trackCleanup(async (db) => {
   await db.vacancy.deleteMany({ where: { id: { in: vacancyIds } } });
 });
 after(() => cleanup(api));
+// The Admin Portal's step-up dialog: a two-factor code unlocks ONE kind of action on top of
+// `token` (platform/auth/unlocks.js); kinds already unlocked are kept. On changeAs routes the
+// unlock is checked BEFORE the service's permission check, so a refusal is only proven with
+// the kind unlocked.
+async function unlock(api, token, user, key, kind) {
+  const u = await api.call("POST", "/platform/auth/step-up", { token, body: { code: await fresh(user.id, key), kind } });
+  if (u.status !== 200 || !u.data?.token) throw new Error(`step-up for ${kind} failed: ${JSON.stringify(u.data)}`);
+  return u.data.token;
+}
 
 test("careers, candidate portal and owner recruitment", async (t) => {
   await prepareDatabase();
   await api.start();
   const owner = await makeUser("rc-owner", { role: "PLATFORM_OWNER" });
-  const O = await signIn(api, owner, await enrolDirectly(owner));
+  const ownerKey = await enrolDirectly(owner);
+  let O = await signIn(api, owner, ownerKey);
   const assistant = await makeAdmin("rc-assist", { permissions: [] });
   await prisma.adminResponsibility.create({ data: { admin_id: assistant.id, responsibility_key: "recruitment_assistant" } });
-  const RA = await signIn(api, assistant, await enrolDirectly(assistant));
+  const assistantKey = await enrolDirectly(assistant);
+  let RA = await signIn(api, assistant, assistantKey);
   const outsider = await makeAdmin("rc-outsider", { permissions: ["customers.view"] });
   const X = await signIn(api, outsider, await enrolDirectly(outsider));
   const alice = await makeUser("rc-alice");
@@ -109,8 +120,12 @@ test("careers, candidate portal and owner recruitment", async (t) => {
 
   // ── Vacancies (owner) ──
   const vac = { title: "Customer Support Agent", summary: "Help IsokoHub customers with orders.", description: "You will answer customer questions, follow up orders and escalate disputes to the right team.", responsibilities: "Answer customer queries and escalate disputes.", preferredQualifications: "Experience with service tools.", experienceRequirements: "At least one year in customer service.", skills: ["Customer support", "Writing"], requiredDocuments: ["References"], allowImmediateAvailability: false, employmentType: "CONTRACTOR", location: "Kigali", responsibilityKeys: ["customer_support"] };
+  r = await call("POST", "/platform/recruitment/vacancies", O, vac);
+  await check(t, r.status === 403 && r.data?.code === "STEP_UP_REQUIRED" && r.data.kind === "recruitment.vacancies", "creating a vacancy needs the recruitment.vacancies unlock first", r.data);
+  RA = await unlock(api, RA, assistant, assistantKey, "recruitment.vacancies");
+  O = await unlock(api, O, owner, ownerKey, "recruitment.vacancies");
   r = await call("POST", "/platform/recruitment/vacancies", RA, vac);
-  await check(t, r.status === 403 && r.data?.code === "PLATFORM_OWNER_ONLY", "the assistant can't create vacancies", r.data);
+  await check(t, r.status === 403 && r.data?.code === "PLATFORM_OWNER_ONLY", "the assistant can't create vacancies, even unlocked", r.data);
   r = await call("POST", "/platform/recruitment/vacancies", O, vac);
   await check(t, r.status === 201 && r.data.vacancy.status === "DRAFT", "owner creates a DRAFT vacancy", r.data);
   const vid = r.data.vacancy.id;
@@ -200,9 +215,10 @@ test("careers, candidate portal and owner recruitment", async (t) => {
   await check(t, r.status === 200 && !Object.prototype.hasOwnProperty.call(r.data.application, "notes") && !JSON.stringify(r.data).includes("INTERNAL: strong candidate"), "an Admin with recruitment.view never receives Owner-private notes", r.data);
   r = await call("GET", `/platform/recruitment/applications/${appId}`, O);
   await check(t, r.status === 200 && r.data.application.notes.some((note) => note.body === "INTERNAL: strong candidate, check references") && r.data.application.application_data.profileLinks.includes("https://example.test/alice") && r.data.application.application_data.accountIdentity.displayName === alice.name, "the Owner sees private notes and the separate account/profile-link snapshots", r.data);
+  RA = await unlock(api, RA, assistant, assistantKey, "recruitment.applications");
   for (const [path, body] of [["approve", { reason: "Good fit overall" }], ["reject", { reason: "Not a fit" }], ["offers", { title: "Agent", terms: "x".repeat(30), employmentType: "CONTRACTOR" }], ["onboarding", {}]]) {
     r = await call("POST", `/platform/recruitment/applications/${appId}/${path}`, RA, body);
-    await check(t, r.status === 403 && r.data?.code === "PLATFORM_OWNER_ONLY", `the assistant can't ${path} (owner decision)`, r.data);
+    await check(t, r.status === 403 && r.data?.code === "PLATFORM_OWNER_ONLY", `the assistant can't ${path} (owner decision), even unlocked`, r.data);
   }
 
   // ── Candidate answers with a private document ──
@@ -271,6 +287,7 @@ test("careers, candidate portal and owner recruitment", async (t) => {
   await check(t, r.status === 200 && r.data.application.interviews.length === 1, "assistant schedules an interview", r.status);
   r = await call("GET", "/careers/me/applications", AT);
   await check(t, r.data.applications.find((x) => x.id === appId)?.attention.scheduled === 1, "the scheduled interview shows on alice's dashboard", r.data);
+  O = await unlock(api, O, owner, ownerKey, "recruitment.applications");
   r = await call("POST", `/platform/recruitment/applications/${bobApp}/reject`, O, { reason: "Not enough experience for this role" });
   await check(t, r.status === 200 && r.data.application.status === "REJECTED", "owner rejects bob", r.data?.application?.status);
   r = await call("GET", `/careers/me/applications/${bobApp}`, BT);

@@ -2,19 +2,30 @@
 // support permissions reply, add internal notes (never shown to the requester), assign,
 // escalate, resolve, close and reopen; every staff action is audited.
 import { test, after } from "node:test";
-import { Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, ordinaryToken, cleanup, trackCleanup } from "./harness.js";
+import { Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, fresh, ordinaryToken, cleanup, trackCleanup } from "./harness.js";
 
 const api = new Api();
 after(() => cleanup(api));
+// The Admin Portal's step-up dialog: a two-factor code unlocks ONE kind of action on top of
+// `token` (platform/auth/unlocks.js); kinds already unlocked are kept. On changeAs routes the
+// unlock is checked BEFORE the service's permission check, so a refusal is only proven with
+// the kind unlocked.
+async function unlock(api, token, user, key, kind) {
+  const u = await api.call("POST", "/platform/auth/step-up", { token, body: { code: await fresh(user.id, key), kind } });
+  if (u.status !== 200 || !u.data?.token) throw new Error(`step-up for ${kind} failed: ${JSON.stringify(u.data)}`);
+  return u.data.token;
+}
 
 test("support cases", async (t) => {
   await prepareDatabase();
   await api.start();
   const owner = await makeUser("sp-owner", { role: "PLATFORM_OWNER" });
-  const O = await signIn(api, owner, await enrolDirectly(owner));
+  const ownerKey = await enrolDirectly(owner);
+  let O = await signIn(api, owner, ownerKey);
   const agent = await makeAdmin("sp-agent", { permissions: [] });
   await prisma.adminResponsibility.create({ data: { admin_id: agent.id, responsibility_key: "customer_support" } });
-  const A = await signIn(api, agent, await enrolDirectly(agent));
+  const agentKey = await enrolDirectly(agent);
+  let A = await signIn(api, agent, agentKey);
   const viewer = await makeAdmin("sp-viewer", { permissions: [] });
   await prisma.adminResponsibility.create({ data: { admin_id: viewer.id, responsibility_key: "order_operations" } }); // support.view only
   const V = await signIn(api, viewer, await enrolDirectly(viewer));
@@ -52,6 +63,9 @@ test("support cases", async (t) => {
   await check(t, r.status === 400, "cases can only be assigned to platform staff", r.status);
   r = await call("POST", `/platform/support/cases/${id}/assign`, A, { adminId: agent.id });
   await check(t, r.status === 200, "assigned to the agent", r.status);
+  r = await call("POST", `/platform/support/cases/${id}/escalate`, A, { reason: "INTERNAL-REASON repeated issue with this shop" });
+  await check(t, r.status === 403 && r.data?.code === "STEP_UP_REQUIRED" && r.data.kind === "support.cases", "escalating needs the support.cases unlock first", r.data);
+  A = await unlock(api, A, agent, agentKey, "support.cases");
   r = await call("POST", `/platform/support/cases/${id}/escalate`, A, {});
   await check(t, r.status === 400, "escalation needs a reason", r.status);
   r = await call("POST", `/platform/support/cases/${id}/escalate`, A, { reason: "INTERNAL-REASON repeated issue with this shop" });
@@ -75,6 +89,7 @@ test("support cases", async (t) => {
   await check(t, r.status === 200, "closed", r.status);
   r = await call("POST", `/support/cases/${id}/messages`, CT, { message: "One more thing" });
   await check(t, r.status === 409, "a closed case takes no more messages", r.status);
+  O = await unlock(api, O, owner, ownerKey, "support.cases");
   r = await call("POST", `/platform/support/cases/${id}/reopen`, O, { reason: "Customer called again" });
   await check(t, r.status === 200, "the owner reopens it", r.status);
   {

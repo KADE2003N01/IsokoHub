@@ -9,6 +9,7 @@ import * as tokens from "./authTokens.js";
 import * as email from "./email/emailService.js";
 import * as audit from "../platform/audit.js";
 import * as settings from "../platform/settings.js";
+import { isDemoUser } from "../utils/demo.js";
 
 // Owner settings (Admin Portal -> Settings -> Sign-up): an ON/OFF switch plus the account
 // types it applies to. An account must confirm its email only when the switch is ON and
@@ -197,7 +198,9 @@ const RESET_TICKET_INVALID = () =>
 export async function forgotPassword(input, req = null) {
   const emailAddress = cleanEmail(input.email);
   const user = await prisma.user.findUnique({ where: { email: emailAddress } });
-  if (user) {
+  // Demo accounts (utils/demo.js) are never emailed and their password never changes: no code,
+  // same answer.
+  if (user && !(await isDemoUser(user.id))) {
     const code = await tokens.createCode(user.id, "RESET_PASSWORD").catch((err) => {
       if (err instanceof AppError) return null; // asked too recently: stay silent
       throw err;
@@ -217,7 +220,8 @@ export async function verifyResetCode(input) {
   const emailAddress = cleanEmail(input.email);
   const code = cleanCode(input.code);
   const user = await prisma.user.findUnique({ where: { email: emailAddress } });
-  if (!user) throw RESET_CODE_INVALID();
+  // A demo account's password never changes, even with a code issued before it became demo.
+  if (!user || (await isDemoUser(user.id))) throw RESET_CODE_INVALID();
 
   const result = await tokens.useCode(user.id, "RESET_PASSWORD", code);
   if (!result.ok) throw RESET_CODE_INVALID();
@@ -228,6 +232,8 @@ export async function verifyResetCode(input) {
 export async function resetPassword(input, req = null) {
   const ticket = tokens.readResetTicket(input.resetToken);
   if (!ticket) throw RESET_TICKET_INVALID();
+  // Demo accounts never change password (also for a ticket issued before the account was listed).
+  if (await isDemoUser(ticket.userId)) throw RESET_TICKET_INVALID();
   const password = checkNewPassword(input.password);
   const password_hash = await bcrypt.hash(password, BCRYPT_ROUNDS);
 
@@ -489,6 +495,7 @@ export async function signInWithGoogle(profile, roleForNewAccount) {
   if (byGoogleId) {
     if (isPlatform(byGoogleId)) throw await googleRefused(byGoogleId);
     if (byGoogleId.suspended_at) throw SUSPENDED();
+    if (await isDemoUser(byGoogleId.id)) throw new AppError("Demo accounts can't sign in with Google.", 403, "DEMO_LOCKED");
     return session(byGoogleId);
   }
 
@@ -496,6 +503,8 @@ export async function signInWithGoogle(profile, roleForNewAccount) {
   if (byEmail) {
     if (isPlatform(byEmail)) throw await googleRefused(byEmail); // checked BEFORE linking
     if (byEmail.suspended_at) throw SUSPENDED();
+    // Demo accounts keep their sign-in details: never linked to a Google account.
+    if (await isDemoUser(byEmail.id)) throw new AppError("Demo accounts can't sign in with Google.", 403, "DEMO_LOCKED");
     return session(await linkGoogle(byEmail, profile));
   }
 

@@ -3,6 +3,7 @@
 // owner-only (service below), validated and audited with the before/after value.
 import prisma from "../utils/prisma.js";
 import { AppError } from "../utils/errors.js";
+import { parseIdList } from "../utils/demoRules.js";
 import * as audit from "./audit.js";
 import { authorize, auditActor, auditDetails, parseReason } from "./actors.js";
 
@@ -18,6 +19,10 @@ export const SETTINGS = {
   "security.platform_session_hours": { type: "readonly", group: "Security", label: "Admin Portal session length (hours)", description: "Set by PLATFORM_SESSION_HOURS in the server environment; shown for reference.", envKey: "PLATFORM_SESSION_HOURS" },
   "security.unlock_hours": { type: "number", default: 6, min: 1, max: 8, group: "Security", label: "Unlock time for repeated actions (hours)", description: "After a two-factor check, that kind of action (e.g. assigning responsibilities) stays unlocked this long. Other kinds still ask. Never longer than the sign-in session." },
   "security.step_up_minutes": { type: "readonly", group: "Security", label: "Always-ask actions: code accepted for (minutes)", description: "Deleting an account, revoking an administrator, resetting two-factor, changing your password and adding or removing a security key always ask for a fresh code.", fixed: 2 },
+  // Demo marketplace (utils/demo.js). An account is demo only if it is listed here AND its email
+  // ends in @example.com, so a mistyped id can never turn a genuine account into a demo one.
+  "demo.account_ids": { type: "ids", default: [], max: 500, group: "Demo marketplace", label: "Demo accounts (account ids)", description: "Vendor and customer accounts that are IsokoHub demo data. Their shops and items are labelled Demo, genuine customers can't order from them, and they can't send emails, change sign-in details or see genuine customers. Only accounts with an @example.com email count." },
+  "demo.edits_enabled": { type: "boolean", default: false, group: "Demo marketplace", label: "Demo accounts can make changes", description: "OFF: demo accounts can look around but every change is refused. ON (during a demonstration): demo vendors can edit items, photos, promotions and orders. Sign-in details, invitations, emails and a shop's name, phone and location stay locked either way." },
 };
 
 const cache = new Map();
@@ -28,9 +33,30 @@ export async function get(key) {
   if (!def) throw new Error(`Unknown setting ${key}`);
   const hit = cache.get(key);
   if (hit && hit.at > Date.now() - TTL_MS) return hit.value;
-  const row = await prisma.platformSetting.findUnique({ where: { key } }).catch(() => null);
+  let failed = false;
+  const row = await prisma.platformSetting.findUnique({ where: { key } }).catch(() => {
+    failed = true;
+    return null;
+  });
   const value = row ? row.value : def.default;
-  cache.set(key, { value, at: Date.now() });
+  // A fallback after a failed read is cached (briefly) for get() only; getStrict() never uses it.
+  cache.set(key, { value, at: Date.now(), failed });
+  return value;
+}
+
+/**
+ * Like get(), but a failed database read throws instead of falling back to the default, and a
+ * fallback cached by get() is never returned. For security-sensitive settings (demo accounts):
+ * "couldn't read it" must never look like "it is empty".
+ */
+export async function getStrict(key) {
+  const def = SETTINGS[key];
+  if (!def) throw new Error(`Unknown setting ${key}`);
+  const hit = cache.get(key);
+  if (hit && !hit.failed && hit.at > Date.now() - TTL_MS) return hit.value;
+  const row = await prisma.platformSetting.findUnique({ where: { key } }); // throws on failure
+  const value = row ? row.value : def.default;
+  cache.set(key, { value, at: Date.now(), failed: false });
   return value;
 }
 
@@ -51,6 +77,11 @@ function validate(key, raw) {
     const allowed = def.options.map((o) => o.value);
     if (!Array.isArray(raw) || raw.some((r) => !allowed.includes(r))) throw new AppError("Choose account types from the list.", 400, "VALIDATION");
     return allowed.filter((r) => raw.includes(r)); // unique, in the listed order
+  }
+  if (def.type === "ids") {
+    const { ids, error } = parseIdList(raw, def.max);
+    if (error) throw new AppError(error, 400, "VALIDATION");
+    return ids;
   }
   const v = typeof raw === "string" ? raw.trim() : "";
   if (def.type === "email" && v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) throw new AppError("Enter a valid email address (or leave it empty).", 400, "VALIDATION");
@@ -78,7 +109,7 @@ export async function update(actor, key, rawValue, rawReason, req = null) {
   const value = validate(key, rawValue);
   // Security settings always need a reason; other settings are routine (owner's switch above).
   const reasonText = typeof rawReason === "string" ? rawReason.trim() : "";
-  const routine = SETTINGS[key].group !== "Security" && (await get("audit.routine_reason_optional")) !== false;
+  const routine = !["Security", "Demo marketplace"].includes(SETTINGS[key].group) && (await get("audit.routine_reason_optional")) !== false;
   const reason = routine && reasonText.length <= 500 ? reasonText || null : parseReason(rawReason);
   await prisma.$transaction(async (tx) => {
     const before = await tx.platformSetting.findUnique({ where: { key } });

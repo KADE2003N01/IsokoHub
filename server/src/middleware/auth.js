@@ -1,6 +1,7 @@
 import prisma from "../utils/prisma.js";
 import { AppError } from "../utils/errors.js";
 import { readSessionToken } from "../utils/session.js";
+import { demoAccountIds, demoEditsEnabled, demoRefusal } from "../utils/demo.js";
 
 function bearerToken(req) {
   const header = req.headers.authorization;
@@ -38,6 +39,12 @@ export async function authenticate(req, res, next) {
     if (!req.user) {
       const message = bearerToken(req) ? "Your session has expired. Please log in again." : "Authentication required";
       return next(new AppError(message, 401));
+    }
+    // Demo accounts (utils/demo.js): reading is allowed; changes only as demoRefusal() permits.
+    if ((await demoAccountIds()).has(req.user.id)) {
+      req.user.demo = true;
+      const refusal = demoRefusal(req.method, req.originalUrl, { editsEnabled: await demoEditsEnabled() });
+      if (refusal) return next(new AppError(refusal.message, 403, refusal.code));
     }
     next();
   } catch (err) {

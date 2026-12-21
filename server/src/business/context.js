@@ -9,6 +9,7 @@
 import prisma from "../utils/prisma.js";
 import { AppError } from "../utils/errors.js";
 import { BUSINESS_PERMISSIONS } from "./permissions.js";
+import { isDemoShopOwner, isDemoUser } from "../utils/demo.js";
 
 const ALL = Object.keys(BUSINESS_PERMISSIONS);
 const FORBIDDEN = () => new AppError("You don't have permission to do this in this business.", 403, "BUSINESS_FORBIDDEN");
@@ -22,11 +23,19 @@ export async function businessContext(req, res, next) {
       if (!Number.isSafeInteger(vendorId) || vendorId <= 0) throw FORBIDDEN();
       const m = await prisma.businessMember.findFirst({ where: { vendor_id: vendorId, user_id: req.user.id, status: "ACTIVE" }, include: { vendor: true } });
       if (!m) throw FORBIDDEN();
-      req.business = { vendor: m.vendor, role: "STAFF", memberId: m.id, permissions: m.permissions.filter((p) => BUSINESS_PERMISSIONS[p]) };
+      const demo = await isDemoShopOwner(m.vendor.user_id);
+      // Demo and genuine never mix: a demo account never works inside a genuine business (it would
+      // see genuine customers), and a genuine account never works inside a demo shop (the demo
+      // limits apply to demo accounts, so a genuine member could change demo data freely).
+      const demoUser = await isDemoUser(req.user.id);
+      if (demoUser && !demo) throw new AppError("Demo accounts can't work inside a genuine business.", 403, "DEMO_LOCKED");
+      if (!demoUser && demo) throw new AppError("This is an IsokoHub demo shop. Only its demo account can work in it.", 403, "DEMO_LOCKED");
+      req.business = { vendor: m.vendor, role: "STAFF", memberId: m.id, permissions: m.permissions.filter((p) => BUSINESS_PERMISSIONS[p]), demo };
       return next();
     }
     if (req.user.role !== "VENDOR") throw new AppError("Forbidden", 403);
-    req.business = { vendor: await prisma.vendor.findUnique({ where: { user_id: req.user.id } }), role: "OWNER", permissions: ALL };
+    const vendor = await prisma.vendor.findUnique({ where: { user_id: req.user.id } });
+    req.business = { vendor, role: "OWNER", permissions: ALL, demo: await isDemoUser(req.user.id) };
     next();
   } catch (err) {
     next(err);

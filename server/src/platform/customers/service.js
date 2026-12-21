@@ -15,6 +15,7 @@ import { authorize, can, auditActor, auditDetails, parseId, parseReason, paging,
 import { auditFor } from "../auditQuery.js";
 import { userRefClauses } from "../userRef.js";
 import { DELETED_REASON } from "../accounts/deleteService.js";
+import { deletedFilter } from "../accounts/deletedFilter.js";
 import { routineReason } from "../reasons.js";
 
 const KIND = "Customer";
@@ -55,7 +56,8 @@ const row = (u) => ({
 export async function list(actor, query = {}) {
   authorize(actor, { permission: "customers.view" });
   const p = paging(query);
-  const where = { role: "CUSTOMER", ...searchWhere(query.q) };
+  // Deleted accounts are listed only with ?status=deleted (accounts/deletedFilter.js).
+  const where = { role: "CUSTOMER", AND: [searchWhere(query.q), deletedFilter(query.status)] };
   if (query.status === "suspended") where.suspended_at = { not: null };
   if (query.status === "active") Object.assign(where, { suspended_at: null, email_verified_at: { not: null } });
   if (query.status === "unverified") where.email_verified_at = null;

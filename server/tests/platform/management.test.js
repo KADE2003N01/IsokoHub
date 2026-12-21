@@ -4,7 +4,7 @@
 // the "as recorded" financial labels.
 import { test, after } from "node:test";
 import {
-  Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, ordinaryToken, PW, cleanup, createdIds, trackCleanup, TEST_RUN_ID,
+  Api, prisma, check, prepareDatabase, makeUser, makeAdmin, enrolDirectly, signIn, fresh, ordinaryToken, PW, cleanup, createdIds, trackCleanup, TEST_RUN_ID,
 } from "./harness.js";
 
 const api = new Api();
@@ -52,6 +52,15 @@ async function makeVendor(n, vendor = {}, user = {}) {
   return { u, v, item };
 }
 const pickup = () => new Date(Date.now() + 30 * 60_000).toISOString();
+// The Admin Portal's step-up dialog: a two-factor code unlocks ONE kind of action on top of
+// `token` (platform/auth/unlocks.js); kinds already unlocked are kept. On changeAs routes the
+// unlock is checked BEFORE the service's permission check, so a permission refusal is only
+// proven with the kind unlocked.
+async function unlock(api, token, user, key, kind) {
+  const u = await api.call("POST", "/platform/auth/step-up", { token, body: { code: await fresh(user.id, key), kind } });
+  if (u.status !== 200 || !u.data?.token) throw new Error(`step-up for ${kind} failed: ${JSON.stringify(u.data)}`);
+  return u.data.token;
+}
 
 test("management API, permissions, approval, visibility, settings, moderation", async (t) => {
   await prepareDatabase();
@@ -60,7 +69,8 @@ test("management API, permissions, approval, visibility, settings, moderation", 
   await api.start();
   const owner = await makeUser("m-owner", { role: "PLATFORM_OWNER" });
   testOwnerId = owner.id;
-  const ownerSession = await signIn(api, owner, await enrolDirectly(owner));
+  const ownerKey = await enrolDirectly(owner);
+  let ownerSession = await signIn(api, owner, ownerKey);
   const support = await adminWith("m-support", ["customer_support"]);
   const verifier = await adminWith("m-verify", ["business_verification"]);
   const trust = await adminWith("m-trust", ["trust_safety"]);
@@ -68,7 +78,13 @@ test("management API, permissions, approval, visibility, settings, moderation", 
   const finance = await adminWith("m-finance", ["finance"]);
   const nobody = await adminWith("m-nobody", [], []);
   const S = {};
-  for (const [k, u] of Object.entries({ support, verifier, trust, market, finance, nobody })) S[k] = await signIn(api, u, await enrolDirectly(u));
+  const K = {};
+  const U = { support, verifier, trust, market, finance, nobody };
+  for (const [k, u] of Object.entries(U)) {
+    K[k] = await enrolDirectly(u);
+    S[k] = await signIn(api, u, K[k]);
+  }
+  const unlockAs = async (who, kind) => (S[who] = await unlock(api, S[who], U[who], K[who], kind));
   const customer = await makeUser("m-customer", { phone: "0788123456" });
   const get = (path, token) => api.call("GET", path, { token });
   const post = (path, token, body = { reason: "Routine management test" }) => api.call("POST", path, { token, body });
@@ -119,8 +135,12 @@ test("management API, permissions, approval, visibility, settings, moderation", 
   await check(t, r.status === 200 && r.data.customer.status === "ACTIVE" && !JSON.stringify(r.data).match(/password_hash|totp_secret|token_version/), "customer profile without secrets", r.data);
   r = await get(`/platform/customers/${owner.id}`, ownerSession);
   await check(t, r.status === 404, "the owner isn't a 'customer' record", r.status);
+  r = await post(`${C}/suspend`, S.trust, { reason: "Fraud investigation" });
+  await check(t, r.status === 403 && r.data?.code === "STEP_UP_REQUIRED" && r.data.kind === "customers.account", "suspending needs the customers.account unlock first", r.data);
+  await unlockAs("support", "customers.account");
+  await unlockAs("trust", "customers.account");
   r = await post(`${C}/suspend`, S.support);
-  await check(t, r.status === 403, "support can't suspend (no customers.suspend)", r.data);
+  await check(t, r.status === 403 && r.data?.code === "PLATFORM_FORBIDDEN", "support can't suspend (no customers.suspend), even unlocked", r.data);
   const shopToken = ordinaryToken(await prisma.user.findUnique({ where: { id: customer.id } }));
   r = await post(`${C}/suspend`, S.trust, {});
   await check(t, r.status === 400 && r.data?.code === "REASON_REQUIRED", "suspend without a reason → 400", r.data);
@@ -164,8 +184,10 @@ test("management API, permissions, approval, visibility, settings, moderation", 
   await check(t, r.status === 200 && r.data.business.verification === "Legacy, not verified" && r.data.business.approvalBasis === "LEGACY", "legacy shops are labelled 'Legacy, not verified'", r.data?.business?.verification);
   r = await get("/platform/businesses/applications", S.verifier);
   await check(t, r.status === 200 && r.data.items.some((x) => x.id === pending.v.id) && !r.data.items.some((x) => x.id === legacy.v.id), "applications queue lists pending businesses only", r.data?.items?.map((x) => x.id));
+  await unlockAs("support", "businesses.review");
+  await unlockAs("verifier", "businesses.review");
   r = await post(`/platform/businesses/${pending.v.id}/review`, S.support, { decision: "approve", reason: "Looks fine" });
-  await check(t, r.status === 403, "support can't review businesses", r.status);
+  await check(t, r.status === 403 && r.data?.code === "PLATFORM_FORBIDDEN", "support can't review businesses, even unlocked", r.data);
   r = await post(`/platform/businesses/${pending.v.id}/review`, S.verifier, { decision: "approve", reason: "Documents checked", identityVerified: true });
   await check(t, r.status === 200 && r.data.business.approvalStatus === "APPROVED" && r.data.business.identityVerifiedAt && !r.data.business.ownershipVerifiedAt, "verifier approves; identity verified recorded, ownership not", r.data?.business);
   await check(t, (await get(`/vendors/${pending.v.id}`, null)).status === 200, "…and the business appears in the catalogue");
@@ -180,6 +202,7 @@ test("management API, permissions, approval, visibility, settings, moderation", 
     r = await api.call("GET", "/vendor/menu", { token: vt });
     await check(t, r.status === 200, "a pending vendor can still prepare their menu", r.status);
   }
+  await unlockAs("trust", "businesses.suspend");
   r = await post(`/platform/businesses/${legacy.v.id}/suspend`, S.trust, { reason: "Hygiene complaint" });
   await check(t, r.status === 200 && (await get(`/vendors/${legacy.v.id}`, null)).status === 404, "trust & safety suspends a business → hidden at once", r.status);
   r = await post(`/platform/businesses/${legacy.v.id}/reinstate`, S.trust, { reason: "Complaint resolved" });
@@ -188,8 +211,9 @@ test("management API, permissions, approval, visibility, settings, moderation", 
   // ── Settings: owner only ──
   r = await api.call("PUT", "/platform/settings/marketplace.ordering_enabled", { token: S.trust, body: { value: false, reason: "Pause please" } });
   await check(t, r.status === 403 && r.data?.code === "PLATFORM_OWNER_ONLY", "an admin can't change settings", r.data);
+  ownerSession = await unlock(api, ownerSession, owner, ownerKey, "settings.change");
   r = await api.call("PUT", "/platform/settings/vendors.require_approval", { token: ownerSession, body: { value: false, reason: "Try to unlock" } });
-  await check(t, r.status >= 400 && r.status < 500, "a locked setting can't be changed, even by the owner", r.status);
+  await check(t, r.status === 400 && r.data?.code === "SETTING_LOCKED", "a locked setting can't be changed, even by the owner with settings unlocked", r.data);
   r = await api.call("PUT", "/platform/settings/marketplace.ordering_enabled", { token: ownerSession, body: { value: false, reason: "Maintenance window" } });
   await check(t, r.status === 200, "the owner pauses ordering", r.data);
   if (r.status === 200) orderingSettingTouched = true;
@@ -202,8 +226,10 @@ test("management API, permissions, approval, visibility, settings, moderation", 
   // ── Review moderation ──
   const order = await prisma.order.create({ data: { code: `PT${Date.now().toString(36)}`, customer_id: buyer.id, vendor_id: legacy.v.id, status: "COMPLETED", pickup_time: new Date(), subtotal: 1500, total_amount: 1500 } });
   const review = await prisma.review.create({ data: { order_id: order.id, user_id: buyer.id, vendor_id: legacy.v.id, rating: 1, comment: "Abusive test review text" } });
+  await unlockAs("verifier", "marketplace.reviews");
+  await unlockAs("market", "marketplace.reviews");
   r = await post(`/platform/marketplace/reviews/${review.id}/hide`, S.verifier, { reason: "Abusive language" });
-  await check(t, r.status === 403, "without reviews.moderate → can't hide a review", r.status);
+  await check(t, r.status === 403 && r.data?.code === "PLATFORM_FORBIDDEN", "without reviews.moderate → can't hide a review, even unlocked", r.data);
   r = await post(`/platform/marketplace/reviews/${review.id}/hide`, S.market, { reason: "Abusive language" });
   await check(t, r.status === 200 && (await prisma.review.findUnique({ where: { id: review.id } })).hidden_at, "marketplace admin hides the review", r.data);
   r = await get(`/vendors/${legacy.v.id}/reviews`, null);
@@ -212,6 +238,8 @@ test("management API, permissions, approval, visibility, settings, moderation", 
   r = await post(`/platform/marketplace/reviews/${review.id}/restore`, S.market, { reason: "Appeal accepted" });
   await check(t, r.status === 200 && (await prisma.vendor.findUnique({ where: { id: legacy.v.id } })).rating_count === 1, "restored → counted again", r.status);
   const categoryName = `pt-cat-${TEST_RUN_ID}`;
+  await unlockAs("market", "marketplace.categories");
+  await unlockAs("support", "marketplace.categories");
   r = await api.call("POST", "/platform/marketplace/categories", { token: S.market, body: { name: categoryName } });
   if (r.status === 201) {
     const category = await prisma.category.findUnique({ where: { name: categoryName }, select: { id: true } });
@@ -219,7 +247,7 @@ test("management API, permissions, approval, visibility, settings, moderation", 
   }
   await check(t, r.status === 201, "marketplace admin creates a category", r.data);
   r = await api.call("POST", "/platform/marketplace/categories", { token: S.support, body: { name: "pt-cat-nope" } });
-  await check(t, r.status === 403, "support can't create categories", r.status);
+  await check(t, r.status === 403 && r.data?.code === "PLATFORM_FORBIDDEN", "support can't create categories, even unlocked", r.data);
 
   // ── Financial labels ──
   r = await get("/platform/payments/summary", S.finance);
