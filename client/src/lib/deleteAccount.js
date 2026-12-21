@@ -1,6 +1,5 @@
-// Owner-only "Delete" from People. The server decides what actually happens (safe delete):
-// no history → removed completely; with orders/payments/reviews/applications/cases → personal
-// details erased and sign-in blocked, records kept; administrators → access revoked.
+// Owner-only "Delete" from People. Customers, vendors and candidates: the account and everything
+// that belongs to it is removed (platform/accounts/deleteService.js). Administrators: access revoked.
 import platformApi from "./platformApi.js";
 import { runAction } from "./platformActions.js";
 
@@ -8,7 +7,7 @@ import { runAction } from "./platformActions.js";
 export function deleteAccount(person, { admin = false, alsoCustomer = false } = {}) {
   const body = admin
     ? `Deleting an administrator revokes their access permanently. Their account and audit trail are kept so past actions stay readable. This can't be undone.`
-    : `If ${person.name} has no orders, payments, reviews, job applications or support cases, the account is removed completely. Otherwise their name, email, phone, password and sign-in methods are erased, they can never sign in again, and the orders and other records are kept so the books stay correct.${alsoCustomer ? " This is their whole account: it is also a customer account." : ""} This can't be undone.`;
+    : `Deleting ${person.name} removes the account and everything that belongs to it: orders (as a customer and at their shop), reviews, support cases, their shop and listings, job applications and uploaded files. Other businesses' records of those orders go too.${alsoCustomer ? " This is their whole account: it is also a customer account." : ""} This can't be undone.`;
   return runAction({
     title: `Delete ${person.name}`,
     body,

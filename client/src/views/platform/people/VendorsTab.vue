@@ -55,7 +55,7 @@ async function bulk(kind) {
   const spec = {
     suspend: { items: toSuspend.value, title: `Suspend ${toSuspend.value.length} vendor accounts`, body: "They can't sign in until reinstated and every session ends now. Their shops and history are kept.", danger: true, confirmLabel: "Suspend all", run: (v, vals) => platformApi.post(`/businesses/${v.id}/account/suspend`, vals), verb: "Suspended" },
     reinstate: { items: toReinstate.value, title: `Reinstate ${toReinstate.value.length} vendor accounts`, body: "They can sign in again.", confirmLabel: "Reinstate all", run: (v, vals) => platformApi.post(`/businesses/${v.id}/account/reinstate`, vals), verb: "Reinstated" },
-    delete: { items: sel.items, title: `Delete ${sel.count} vendor accounts`, body: "Each account with no orders, payments, reviews, job applications or support cases is removed completely. The others have their personal details erased and can never sign in again; their records are kept. This can't be undone.", danger: true, confirmLabel: "Delete all", run: (v, vals) => platformApi.post(`/people/${v.owner.id}/delete`, vals), verb: "Deleted" },
+    delete: { items: sel.items, title: `Delete ${sel.count} vendor accounts`, body: "Deleting removes the account and everything that belongs to it: orders (as a customer and at their shop), reviews, support cases, their shop and listings, job applications and uploaded files. Other businesses' records of those orders go too. This can't be undone.", danger: true, confirmLabel: "Delete all", run: (v, vals) => platformApi.post(`/people/${v.owner.id}/delete`, vals), verb: "Deleted" },
   }[kind];
   const res = await runBulk({ ...spec, name: ownerName });
   if (!res) return;
@@ -109,7 +109,7 @@ async function act(v, kind) {
               <td class="px-4 py-3 text-ink-2"><span class="whitespace-nowrap">{{ v.owner.email }}</span></td>
               <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ v.owner.phone || "—" }}</td>
               <td class="px-4 py-3"><Badge :value="v.owner.deleted ? 'DELETED' : v.owner.accountSuspended ? 'SUSPENDED' : 'ACTIVE'" /></td>
-              <td class="px-4 py-3"><p class="min-w-[9rem] font-medium">{{ v.shopName }}</p></td>
+              <td class="px-4 py-3"><p class="min-w-[9rem] font-medium">{{ v.shopName }}<span v-if="v.demo" class="tag ml-1.5 border border-warn bg-warn-soft text-warn" title="IsokoHub demo account: not a real business">Demo</span></p></td>
               <td class="whitespace-nowrap px-4 py-3 font-mono text-xs">{{ v.businessCode }}</td>
               <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ v.location }}</td>
               <td class="px-4 py-3"><Badge :value="v.approvalStatus" /></td>
@@ -119,7 +119,7 @@ async function act(v, kind) {
                   { kind: 'details', primary: true, to: `${base}/businesses/${v.id}` },
                   { kind: 'suspend', label: 'Suspend account', primary: true, show: !v.owner.accountSuspended, ...guard(platform, blockOf(v), 'businesses.suspend'), run: () => act(v, 'suspend') },
                   { kind: 'restore', label: 'Reinstate account', primary: true, show: !!v.owner.accountSuspended, ...guard(platform, blockOf(v), 'businesses.suspend'), run: () => act(v, 'reinstate') },
-                  { kind: 'delete', ...guard(platform, blockOf(v), 'owner'), run: () => remove(v) },
+                  { kind: 'delete', ...guard(platform, isSelf(platform, v.owner.id) ? HINT.self : '', 'owner'), run: () => remove(v) },
                 ]" />
               </td>
             </tr>

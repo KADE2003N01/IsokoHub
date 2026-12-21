@@ -246,6 +246,12 @@ function logout() {
     <!-- Content -->
     <div class="rail-offset">
       <div class="mx-auto max-w-6xl px-4 pb-16 pt-6 sm:px-6 lg:px-8 lg:pt-8">
+        <div v-if="shop.business?.demo" class="mb-4 rounded-lg border border-warn bg-warn-soft px-4 py-3 text-sm text-warn" role="note">
+          <strong>This is an IsokoHub demo shop.</strong>
+          <template v-if="shop.business.demo.editsEnabled"> Changes are switched on for a demonstration. Sign-in details, invitations and the shop's name, phone and location stay locked.</template>
+          <template v-else> It's read-only: you can look around, but changes are switched off.</template>
+          Customers' personal details are never shown here.
+        </div>
         <div v-if="shop.isStaff" class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-card px-4 py-3 text-sm">
           <span>You're working in <strong>{{ shop.profile?.shop_name }}</strong> as a team member.</span>
           <button class="btn btn-ghost btn-sm" @click="leaveBusiness">Leave workspace</button>

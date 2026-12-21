@@ -7,9 +7,12 @@ import { rwf, withinHours } from "../../lib/format.js";
 import { sectorOf, exampleShopPhoto } from "../../lib/marketplace.js";
 import FoodImage from "../ui/FoodImage.vue";
 import FavButton from "./FavButton.vue";
+import DemoBadge from "./DemoBadge.vue";
+import { isDemoShop } from "../../lib/demo.js";
 
 const props = defineProps({ vendor: Object });
 const v = computed(() => props.vendor);
+const demo = computed(() => isDemoShop(v.value.id));
 const live = computed(() => v.value.is_open && withinHours(v.value));
 const sector = computed(() => sectorOf(v.value));
 // The business's own cover, else its logo/profile image; else a lettered placeholder.
@@ -19,8 +22,9 @@ const photo = computed(() => v.value.cover_url || v.value.image_url || null);
 <template>
   <RouterLink :to="`/shops/${v.id}`" class="group block min-w-0">
     <FoodImage :src="photo" :example="exampleShopPhoto(v)" :alt="v.shop_name" class="aspect-[16/10] text-4xl" rounded="rounded-2xl">
-      <div class="absolute left-2.5 top-2.5">
+      <div class="absolute left-2.5 top-2.5 flex gap-1.5">
         <span class="tag bg-card/95 text-ink shadow-sm backdrop-blur">{{ sector.short }}</span>
+        <DemoBadge v-if="demo" overlay />
       </div>
       <div class="absolute right-2.5 top-2.5"><FavButton :vendor-id="v.id" :value="v.is_favorite" overlay /></div>
       <div v-if="!live" class="absolute inset-0 flex items-end bg-black/45 p-3">

@@ -160,8 +160,12 @@ const kindLabel = (k) => ({ PRODUCT: "Product", SERVICE: "Service" })[k] || "Not
                 <Badge :value="String(b.visible)">{{ b.visible ? "Visible in marketplace" : "Not visible" }}</Badge>
                 <Badge v-if="b.businessSuspended" value="SUSPENDED">Business suspended</Badge>
                 <Badge v-if="b.owner.accountSuspended" value="SUSPENDED">Owner account suspended</Badge>
-                <Badge :tone="b.approvalBasis === 'LEGACY' ? 'warn' : 'muted'">{{ b.verification }}</Badge>
+                <Badge v-if="b.demo" tone="warn">IsokoHub demo shop</Badge>
+                <Badge :tone="b.demo || b.approvalBasis === 'LEGACY' ? 'warn' : 'muted'">{{ b.verification }}</Badge>
               </div>
+              <p v-if="b.demo" class="mt-3 max-w-2xl rounded-lg border border-warn bg-warn-soft px-3 py-2 text-sm text-warn" role="note">
+                Demonstration data, not a real business. It is left out of genuine marketplace figures, can't be reviewed or verified, and its sign-in details never change.
+              </p>
             </div>
           </div>
           <!-- Actions the account's permissions allow (the server checks again) -->
@@ -170,7 +174,7 @@ const kindLabel = (k) => ({ PRODUCT: "Product", SERVICE: "Service" })[k] || "Not
               <button class="btn btn-sm bg-[#159B83] text-white hover:bg-[#12866f]" @click="act('approve')">Approve</button>
               <button class="btn btn-sm btn-danger" @click="act('reject')">Reject</button>
             </template>
-            <button v-if="platform.can('businesses.review') && b.approvalStatus === 'APPROVED' && (!b.identityVerifiedAt || !b.ownershipVerifiedAt)" class="btn btn-sm btn-outline" @click="act('verify')">Record verification</button>
+            <button v-if="!b.demo && platform.can('businesses.review') && b.approvalStatus === 'APPROVED' && (!b.identityVerifiedAt || !b.ownershipVerifiedAt)" class="btn btn-sm btn-outline" @click="act('verify')">Record verification</button>
             <template v-if="platform.can('businesses.suspend')">
               <button v-if="!b.businessSuspended" class="btn btn-sm btn-danger" @click="act('suspend')">Suspend business</button>
               <button v-else class="btn btn-sm btn-outline" @click="act('reinstate')">Reinstate business</button>
@@ -179,7 +183,7 @@ const kindLabel = (k) => ({ PRODUCT: "Product", SERVICE: "Service" })[k] || "Not
             </template>
             <template v-if="platform.can('businesses.sessions')">
               <button class="btn btn-sm btn-outline" @click="act('sessions')">End sessions</button>
-              <button class="btn btn-sm btn-outline" @click="act('reset')">Send password reset</button>
+              <button v-if="!b.demo" class="btn btn-sm btn-outline" @click="act('reset')">Send password reset</button>
             </template>
             <a v-if="b.visible" :href="`/shops/${b.id}`" target="_blank" rel="noopener" class="btn btn-sm btn-ghost ml-auto">View public page ↗</a>
           </div>
@@ -198,7 +202,7 @@ const kindLabel = (k) => ({ PRODUCT: "Product", SERVICE: "Service" })[k] || "Not
                 ['Customers receive orders by', b.fulfilment ? [b.fulfilment.pickupSlots && 'Pickup slots', b.fulfilment.pickupArranged && 'Pickup by arrangement', b.fulfilment.deliveryArranged && 'Delivery by arrangement'].filter(Boolean).join(', ') : null],
                 ['Usual production time (by arrangement)', b.fulfilment && (b.fulfilment.pickupArranged || b.fulfilment.deliveryArranged) ? (b.fulfilment.leadDays != null ? `${b.fulfilment.leadDays} day${b.fulfilment.leadDays === 1 ? '' : 's'}` : 'Not set') : null],
                 ['Reviewed', b.reviewedAt && `${when(b.reviewedAt)}${b.reviewedBy ? ` by ${b.reviewedBy.name}` : ''}`], ['Rejection reason', b.rejectionReason],
-                ['Identity verified', b.identityVerifiedAt ? when(b.identityVerifiedAt) : 'No'], ['Ownership verified', b.ownershipVerifiedAt ? when(b.ownershipVerifiedAt) : 'No'],
+                ['Identity verified', b.demo ? 'No (demo shop)' : b.identityVerifiedAt ? when(b.identityVerifiedAt) : 'No'], ['Ownership verified', b.demo ? 'No (demo shop)' : b.ownershipVerifiedAt ? when(b.ownershipVerifiedAt) : 'No'],
                 ['Suspension reason', b.suspendedReason], ['Rating', b.rating.count ? `${b.rating.average.toFixed(1)} from ${b.rating.count} reviews` : 'No ratings'],
               ]"
             />

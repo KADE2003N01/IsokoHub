@@ -17,6 +17,10 @@ import LoadState from "../../../components/platform/LoadState.vue";
 import Drawer from "../../../components/platform/Drawer.vue";
 import Facts from "../../../components/platform/Facts.vue";
 import Tabs from "../../../components/platform/Tabs.vue";
+import DemoScopeNote from "../../../components/platform/DemoScopeNote.vue";
+import { useDemoScope } from "../../../composables/useDemoScope.js";
+
+const { demoParams } = useDemoScope();
 
 const platform = usePlatformStore();
 const toast = useToast();
@@ -25,14 +29,14 @@ const tab = ref(tabs.value[0]?.key);
 const q = ref("");
 const status = ref("");
 const payment = ref("");
-const orders = usePlatformList("/orders", () => ({ q: q.value.trim(), status: status.value, payment: payment.value }));
-const tx = usePlatformList("/payments/transactions", () => ({ payment: payment.value }));
+const orders = usePlatformList("/orders", () => ({ q: q.value.trim(), status: status.value, payment: payment.value, ...demoParams() }));
+const tx = usePlatformList("/payments/transactions", () => ({ payment: payment.value, ...demoParams() }));
 const summary = ref(null);
 const sumError = ref("");
 async function loadPayments() {
   tx.load(1);
   try {
-    summary.value = (await platformApi.get("/payments/summary")).data;
+    summary.value = (await platformApi.get("/payments/summary", { params: demoParams() })).data;
   } catch (e) {
     sumError.value = platformError(e);
   }
@@ -66,6 +70,8 @@ async function show(id) {
       <select v-model="payment" class="field w-auto" aria-label="Payment status"><option value="">Any payment status</option><option value="PENDING">Pending</option><option value="PAID">Marked paid</option><option value="REFUNDED">Marked refunded</option></select>
     </div>
 
+    <DemoScopeNote v-if="tab === 'orders'" :demo="orders.extra.demo" class="mb-4" @change="orders.load(1)" />
+    <DemoScopeNote v-else-if="tab === 'payments'" :demo="summary?.demo" class="mb-4" @change="loadPayments" />
     <template v-if="tab === 'orders'">
       <LoadState :loading="orders.loading" :error="orders.error" :empty="!orders.items.length" empty-text="No orders match." @retry="orders.load()">
         <div class="overflow-x-auto rounded-xl border border-line bg-card">
@@ -76,7 +82,7 @@ async function show(id) {
                 <td class="whitespace-nowrap px-4 py-3 num font-medium">{{ o.code }}</td>
                 <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ when(o.created_at) }}</td>
                 <td class="whitespace-nowrap px-4 py-3">{{ o.customer?.name || "—" }}</td>
-                <td class="whitespace-nowrap px-4 py-3">{{ o.vendor?.shop_name || "—" }}</td>
+                <td class="whitespace-nowrap px-4 py-3">{{ o.vendor?.shop_name || "—" }}<span v-if="o.demo" class="tag ml-1.5 border border-warn bg-warn-soft text-warn">Demo</span></td>
                 <td class="px-4 py-3"><Badge :value="o.status" /></td>
                 <td class="px-4 py-3"><Badge :value="o.payment_status" /></td>
                 <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ o.payment_method || "—" }}</td>

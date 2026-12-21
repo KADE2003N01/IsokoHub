@@ -55,7 +55,7 @@ async function bulk(kind) {
   const spec = {
     suspend: { items: toSuspend.value, title: `Suspend ${toSuspend.value.length} customers`, body: "They can't sign in or order until reinstated. Every session ends now. Their orders and history are kept.", danger: true, confirmLabel: "Suspend all", run: (c, vals) => platformApi.post(`/customers/${c.id}/suspend`, vals), verb: "Suspended" },
     reinstate: { items: toReinstate.value, title: `Reinstate ${toReinstate.value.length} customers`, body: "They can sign in and order again.", confirmLabel: "Reinstate all", run: (c, vals) => platformApi.post(`/customers/${c.id}/reinstate`, vals), verb: "Reinstated" },
-    delete: { items: sel.items, title: `Delete ${sel.count} customer accounts`, body: "Each account with no orders, payments, reviews, job applications or support cases is removed completely. The others have their personal details erased and can never sign in again; their orders and records are kept. This can't be undone.", danger: true, confirmLabel: "Delete all", run: (c, vals) => platformApi.post(`/people/${c.id}/delete`, vals), verb: "Deleted" },
+    delete: { items: sel.items, title: `Delete ${sel.count} customer accounts`, body: "Deleting removes the account and everything that belongs to it: orders (as a customer and at their shop), reviews, support cases, their shop and listings, job applications and uploaded files. Other businesses' records of those orders go too. This can't be undone.", danger: true, confirmLabel: "Delete all", run: (c, vals) => platformApi.post(`/people/${c.id}/delete`, vals), verb: "Deleted" },
   }[kind];
   const res = await runBulk(spec);
   if (!res) return;
@@ -103,6 +103,7 @@ async function act(c, kind) {
           <option value="active">Active</option>
           <option value="suspended">Suspended</option>
           <option value="unverified">Email not confirmed</option>
+          <option value="deleted">Deleted accounts</option>
         </select>
       </template>
         <table class="w-full min-w-[1040px] text-left text-sm">
@@ -124,7 +125,7 @@ async function act(c, kind) {
                   { kind: 'details', primary: true, to: `${base}/customers/${c.id}` },
                   { kind: 'suspend', primary: true, show: !c.suspended, ...guard(platform, blockOf(c), 'customers.suspend'), run: () => act(c, 'suspend') },
                   { kind: 'restore', label: 'Reinstate', primary: true, show: !!c.suspended, ...guard(platform, blockOf(c), 'customers.suspend'), run: () => act(c, 'reinstate') },
-                  { kind: 'delete', ...guard(platform, blockOf(c), 'owner'), run: () => remove(c) },
+                  { kind: 'delete', ...guard(platform, isSelf(platform, c.id) ? HINT.self : '', 'owner'), run: () => remove(c) },
                 ]" />
               </td>
             </tr>

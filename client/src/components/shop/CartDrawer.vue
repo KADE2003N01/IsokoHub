@@ -6,6 +6,7 @@ import { useAuthStore } from "../../stores/auth.js";
 import { rwf } from "../../lib/format.js";
 import FoodImage from "../ui/FoodImage.vue";
 import { exampleItemPhoto } from "../../lib/marketplace.js";
+import { isDemoShop, DEMO_SHOP_NOTE } from "../../lib/demo.js";
 
 const cart = useCartStore();
 const auth = useAuthStore();
@@ -74,6 +75,7 @@ function checkout() {
               <span class="num display text-2xl font-semibold">{{ rwf(cart.subtotal) }}</span>
             </div>
             <p class="mt-1 text-xs text-muted">Promo codes and payment on the next step. No service fee.</p>
+            <p v-if="isDemoShop(cart.vendorId)" class="mt-4 rounded-md border border-warn bg-warn-soft px-3 py-2 text-xs text-warn" role="note">{{ DEMO_SHOP_NOTE }}</p>
             <button class="btn btn-hot btn-lg mt-4 w-full" @click="checkout">Checkout</button>
             <button class="mt-2 w-full py-1 text-xs text-muted hover:text-ink" @click="cart.clear()">Empty cart</button>
           </footer>

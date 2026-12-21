@@ -133,6 +133,10 @@ const routes = [
   { path: "/:pathMatch(.*)*", name: "not-found", component: () => import("../views/NotFoundView.vue") },
 ];
 
+// DESIGN PREVIEW (never in a production build): Vendor Workspace visual exploration at /design-preview,
+// only on a dev server started with VITE_DESIGN_PREVIEW=1. Remove these lines and src/design-preview/ to take it out.
+if (import.meta.env.DEV && import.meta.env.VITE_DESIGN_PREVIEW === "1") routes.splice(-1, 0, ...(await import("../design-preview/routes.js")).default);
+
 const router = createRouter({
   history: createWebHistory(),
   routes,

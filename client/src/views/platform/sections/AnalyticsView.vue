@@ -7,6 +7,10 @@ import { platformError } from "../../../lib/platformActions.js";
 import { rwf, num } from "../../../lib/format.js";
 import PageHeader from "../../../components/platform/PageHeader.vue";
 import LoadState from "../../../components/platform/LoadState.vue";
+import DemoScopeNote from "../../../components/platform/DemoScopeNote.vue";
+import { useDemoScope } from "../../../composables/useDemoScope.js";
+
+const { demoParams } = useDemoScope();
 
 const data = ref(null);
 const error = ref("");
@@ -15,7 +19,7 @@ async function load() {
   loading.value = true;
   error.value = "";
   try {
-    data.value = (await platformApi.get("/analytics")).data;
+    data.value = (await platformApi.get("/analytics", { params: demoParams() })).data;
   } catch (e) {
     error.value = platformError(e);
   } finally {
@@ -43,6 +47,7 @@ function exportCsv() {
       <button v-if="months.length" class="btn btn-outline" @click="exportCsv">Export CSV</button>
     </PageHeader>
     <LoadState :loading="loading" :error="error" :empty="!data" @retry="load">
+      <DemoScopeNote :demo="data.demo" class="mb-4" @change="load" />
       <div class="mb-4 rounded-lg border border-[#F4A340]/50 bg-[#F4A340]/10 p-3 text-sm text-ink-2">{{ data.notes.value }} {{ data.notes.revenue }}</div>
       <div class="overflow-x-auto rounded-xl border border-line bg-card">
         <table class="w-full min-w-[560px] text-left text-sm">
@@ -57,7 +62,7 @@ function exportCsv() {
       <div class="mt-6 grid gap-4 md:grid-cols-2">
         <section class="rounded-xl border border-line bg-card p-4">
           <h2 class="font-semibold">Busiest shops (30 days)</h2>
-          <ol class="mt-2 space-y-1 text-sm"><li v-for="s in data.topShops30d" :key="s.id" class="flex justify-between"><span>{{ s.shop_name }}</span><span class="num">{{ num(s.orders) }} orders</span></li></ol>
+          <ol class="mt-2 space-y-1 text-sm"><li v-for="s in data.topShops30d" :key="s.id" class="flex justify-between"><span>{{ s.shop_name }}<span v-if="s.demo" class="tag ml-1.5 border border-warn bg-warn-soft text-warn">Demo</span></span><span class="num">{{ num(s.orders) }} orders</span></li></ol>
         </section>
         <section class="rounded-xl border border-line bg-card p-4">
           <h2 class="font-semibold">Units by category (30 days)</h2>

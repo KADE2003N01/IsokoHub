@@ -1,0 +1,23 @@
+/* DESIGN PREVIEW ONLY. Brand treatment for the Vendor Workspace exploration.
+   Every rule is scoped to html.pv-active, which PvLayout sets only while a preview page is
+   open, so the real application keeps its current look. Contrast notes:
+   navy #193B50 + white 11:1 · deep teal #0E7A67 + white 5.3:1 · navy on orange #F4A340 6.6:1.
+   Teal #159B83 is used for fills, rules and large marks only (3.4:1 on white). */
+html.pv-active .btn-primary { background: #193b50; color: #fff; }
+html.pv-active .btn-primary:hover:not(:disabled) { background: #234e69; }
+html.pv-active .btn-outline { border-color: #c9d3da; color: #193b50; }
+html.pv-active .btn-outline:hover:not(:disabled) { border-color: #193b50; background: #eef3f6; }
+html.pv-active .chip-on,
+html.pv-active .chip-on:hover { background: #193b50; border-color: #193b50; color: #fff; }
+html.pv-active .chip { min-height: 2.5rem; }
+@media (pointer: coarse) { html.pv-active .chip { min-height: 2.75rem; } }
+html.pv-active .field:focus { border-color: #159b83; box-shadow: 0 0 0 3px rgb(21 155 131 / 0.22); }
+html.pv-active :focus-visible { outline-color: #0e7a67; }
+html.pv-active .eyebrow { color: #56697e; }
+html.pv-active .num { white-space: nowrap; }
+
+/* Sideways-scrolling areas (Orders board and history): a visible scrollbar so people can tell there is more. */
+html.pv-active .pv-hscroll { scrollbar-width: thin; scrollbar-color: #9DB3C2 transparent; }
+html.pv-active .pv-hscroll::-webkit-scrollbar { height: 8px; }
+html.pv-active .pv-hscroll::-webkit-scrollbar-thumb { background: #9DB3C2; border-radius: 999px; }
+html.pv-active .pv-hscroll:focus-visible { outline: 2px solid #159B83; outline-offset: 4px; border-radius: 1rem; }

@@ -47,7 +47,7 @@ async function bulkDelete() {
   const res = await runBulk({
     items: sel.items,
     title: `Delete ${sel.count} candidate accounts`,
-    body: "Each account with no orders, payments, reviews, job applications or support cases is removed completely. The others have their personal details erased and can never sign in again; their applications and records are kept. Candidates who are also customers lose their whole account. This can't be undone.",
+    body: "Deleting removes the account and everything that belongs to it: orders (as a customer and at their shop), reviews, support cases, their shop and listings, job applications and uploaded files. Other businesses' records of those orders go too. This can't be undone. Candidates who are also customers lose their whole account.",
     danger: true,
     confirmLabel: "Delete all",
     run: (c, vals) => platformApi.post(`/people/${c.id}/delete`, vals),
@@ -72,6 +72,7 @@ async function bulkDelete() {
           <option value="active">Active</option>
           <option value="suspended">Suspended</option>
           <option value="unverified">Email not confirmed</option>
+          <option value="deleted">Deleted accounts</option>
         </select>
       </template>
         <table class="w-full min-w-[1500px] text-left text-sm">
@@ -96,7 +97,7 @@ async function bulkDelete() {
                 <RowActions :label="c.name" :actions="[
                   { kind: 'details', label: 'Latest application', primary: true, disabled: !c.latest, hint: c.latest ? '' : 'No application yet', to: c.latest ? { path: `${base}/recruitment`, query: { application: c.latest.id } } : null },
                   { kind: 'details', label: 'Customer profile', ...guard(platform, c.role === 'CUSTOMER' ? '' : 'Not a customer account', 'customers.view'), to: `${base}/customers/${c.id}` },
-                  { kind: 'delete', ...guard(platform, blockOf(c), 'owner'), run: () => remove(c) },
+                  { kind: 'delete', ...guard(platform, isSelf(platform, c.id) ? HINT.self : '', 'owner'), run: () => remove(c) },
                 ]" />
               </td>
             </tr>

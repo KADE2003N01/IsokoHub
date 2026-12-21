@@ -2,6 +2,8 @@
 import { rwf } from "../../lib/format.js";
 import FoodImage from "../ui/FoodImage.vue";
 import { exampleItemPhoto } from "../../lib/marketplace.js";
+import DemoBadge from "./DemoBadge.vue";
+import { isDemoShop } from "../../lib/demo.js";
 
 defineProps({ item: Object, vendor: Object, qty: { type: Number, default: 0 }, disabled: Boolean });
 const emit = defineEmits(["add", "dec"]);
@@ -12,6 +14,7 @@ const emit = defineEmits(["add", "dec"]);
     <div class="min-w-0 flex-1">
       <div class="flex flex-wrap items-center gap-2">
         <h4 class="font-semibold leading-snug">{{ item.name }}</h4>
+        <DemoBadge v-if="isDemoShop(item.vendor_id ?? vendor?.id)" />
         <span v-if="item.is_popular" class="tag bg-forest-soft text-forest">Popular</span>
         <span v-if="!item.is_available" class="tag bg-paper-2 text-muted">Sold out today</span>
       </div>

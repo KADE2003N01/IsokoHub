@@ -15,7 +15,8 @@ const toast = useToast();
 const platform = usePlatformStore();
 // Security settings always need a written reason; the others are routine (optional while the
 // owner's "Written reason optional for routine actions" switch is ON; the server decides).
-const reasonMode = (s) => (s.group === "Security" ? true : "optional");
+// The server requires a reason for these groups too.
+const reasonMode = (s) => (["Security", "Demo marketplace"].includes(s.group) ? true : "optional");
 const settings = ref([]);
 const error = ref("");
 const loading = ref(false);
@@ -32,7 +33,7 @@ async function load() {
 onMounted(load);
 const groups = computed(() => [...new Set(settings.value.map((s) => s.group))].map((g) => ({ g, items: settings.value.filter((s) => s.group === g) })));
 async function edit(s) {
-  const field = s.type === "boolean" ? { key: "value", label: s.label, type: "select", options: [{ value: "true", label: "On" }, { value: "false", label: "Off" }], value: String(s.value), required: true } : s.type === "number" ? { key: "value", label: s.label, type: "number", value: String(s.value ?? ""), required: true, hint: `From ${s.min} to ${s.max}.` } : { key: "value", label: s.label, type: s.type === "email" ? "email" : "text", value: s.value || "", hint: s.max ? `At most ${s.max} characters. Empty = none.` : "Empty = none." };
+  const field = s.type === "boolean" ? { key: "value", label: s.label, type: "select", options: [{ value: "true", label: "On" }, { value: "false", label: "Off" }], value: String(s.value), required: true } : s.type === "ids" ? { key: "value", label: s.label, type: "text", value: (s.value || []).join(", "), hint: `Account ids separated by commas, at most ${s.max}. Empty = none.` } : s.type === "number" ? { key: "value", label: s.label, type: "number", value: String(s.value ?? ""), required: true, hint: `From ${s.min} to ${s.max}.` } : { key: "value", label: s.label, type: s.type === "email" ? "email" : "text", value: s.value || "", hint: s.max ? `At most ${s.max} characters. Empty = none.` : "Empty = none." };
   const res = await runAction({
     title: `Change “${s.label}”`,
     body: s.description,
@@ -90,7 +91,7 @@ async function saveRoles(s) {
     toast.success("Setting saved.");
   }
 }
-const show = (s) => (s.type === "boolean" ? (s.value ? "ON" : "OFF") : s.type === "roles" ? roleLabels(s, s.value || []) : s.value === "" || s.value == null ? "(empty)" : String(s.value));
+const show = (s) => (s.type === "boolean" ? (s.value ? "ON" : "OFF") : s.type === "roles" ? roleLabels(s, s.value || []) : s.type === "ids" ? (s.value?.length ? `${s.value.length} account${s.value.length === 1 ? "" : "s"}` : "(none)") : s.value === "" || s.value == null ? "(empty)" : String(s.value));
 </script>
 
 <template>

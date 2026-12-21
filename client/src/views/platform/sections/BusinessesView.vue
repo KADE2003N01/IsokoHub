@@ -29,7 +29,7 @@ const filter = ref("");
 const path = () => (view.value === "all" || view.value === "accepted" ? "/businesses" : "/businesses/applications");
 const list = usePlatformList(path, () => {
   if (view.value === "accepted") return { q: q.value.trim(), approval: "APPROVED" };
-  if (view.value === "all") return { q: q.value.trim(), approval: ["PENDING", "APPROVED", "REJECTED"].includes(filter.value) ? filter.value : "", status: ["suspended", "legacy"].includes(filter.value) ? filter.value : "" };
+  if (view.value === "all") return { q: q.value.trim(), approval: ["PENDING", "APPROVED", "REJECTED"].includes(filter.value) ? filter.value : "", status: ["suspended", "legacy"].includes(filter.value) ? filter.value : "", demo: { genuine: "exclude", demo: "only" }[filter.value] || "" };
   return { q: q.value.trim(), status: view.value === "rejected" ? "REJECTED" : "" };
 });
 let t;
@@ -41,7 +41,7 @@ async function rowAction(kind, v) {
   const specs = {
     delete: {
       title: `Delete ${v.owner.name}'s account`, confirmLabel: "Delete account", danger: true,
-      body: `This permanently blocks ${v.owner.name}'s sign-in and removes the shop from the marketplace. If the account has order or other history, IsokoHub erases personal details and retains the records for history and audit.`,
+      body: `Deleting ${v.owner.name}'s account removes the account and everything that belongs to it: orders (as a customer and at their shop), reviews, support cases, their shop and listings, job applications and uploaded files. Other businesses' records of those orders go too. This can't be undone.`,
       request: (values) => platformApi.post(`/people/${v.owner.id}/delete`, values),
     },
     suspend: {
@@ -112,6 +112,8 @@ async function bulk(kind) {
           <option value="REJECTED">Rejected</option>
           <option value="suspended">Suspended</option>
           <option value="legacy">Legacy, not verified</option>
+          <option value="genuine">Genuine businesses only</option>
+          <option value="demo">IsokoHub demo shops only</option>
         </select>
       </template>
         <table class="w-full min-w-[1300px] text-left text-sm">
@@ -121,13 +123,13 @@ async function bulk(kind) {
           <tbody>
             <tr v-for="v in list.items" :key="v.id" class="border-b border-line last:border-0 hover:bg-paper-2/40" :class="sel.has(v) && 'bg-[#159B83]/5'">
               <td v-if="bulkOn" class="dt-sel px-1 py-1"><SelectBox :disabled="!selectable(v)" :hint="blockOf(v)" :checked="sel.has(v)" :label="`Select ${v.shopName}`" @toggle="sel.toggle(v)" /></td>
-              <td class="px-4 py-3"><p class="min-w-[9rem] font-medium">{{ v.shopName }}</p></td>
+              <td class="px-4 py-3"><p class="min-w-[9rem] font-medium">{{ v.shopName }}<span v-if="v.demo" class="tag ml-1.5 border border-warn bg-warn-soft text-warn" title="IsokoHub demo shop: not a real business">Demo</span></p></td>
               <td class="whitespace-nowrap px-4 py-3 font-mono text-xs">{{ v.businessCode || "—" }}</td>
               <td class="px-4 py-3"><p class="min-w-[8rem]">{{ v.owner.name }}</p></td>
               <td class="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold">{{ v.owner.userRef || "—" }}</td>
               <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ v.location || "—" }}</td>
               <td class="px-4 py-3"><Badge :value="v.approvalStatus" /></td>
-              <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ v.verification }}</td>
+              <td class="whitespace-nowrap px-4 py-3" :class="v.demo ? 'text-warn' : 'text-ink-2'">{{ v.verification }}</td>
               <td class="px-4 py-3"><Badge :value="String(v.visible)">{{ v.visible ? "Yes" : "No" }}</Badge></td>
               <td class="whitespace-nowrap px-4 py-3 text-ink-2">{{ stamp(view === "all" || view === "accepted" ? v.createdAt : v.submittedAt || v.createdAt) }}</td>
               <td class="px-4 py-3"><RowActions :label="v.shopName" :actions="[

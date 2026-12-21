@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, watch } from "vue";
 import { useRouter } from "vue-router";
-import api, { errMsg } from "../../composables/useApi.js";
+import api, { errMsg, errCode } from "../../composables/useApi.js";
 import { useCartStore } from "../../stores/cart.js";
 import { useAuthStore } from "../../stores/auth.js";
 import { useToast } from "../../composables/useToast.js";
@@ -10,6 +10,7 @@ import PickupSlots from "../../components/shop/PickupSlots.vue";
 import DateTime24 from "../../components/ui/DateTime24.vue";
 import FoodImage from "../../components/ui/FoodImage.vue";
 import { exampleItemPhoto } from "../../lib/marketplace.js";
+import { isDemoShop, DEMO_SHOP_NOTE } from "../../lib/demo.js";
 
 const cart = useCartStore();
 const auth = useAuthStore();
@@ -55,7 +56,12 @@ const phoneOk = computed(() => method.value === "CASH" || /^07[2389]\d{7}$/.test
 // Fixed hours limit pickup slots only: an arranged order is a request the shop answers later.
 const live = computed(() => vendor.value && vendor.value.is_open && (arranged.value || withinHours(vendor.value)));
 const timeOk = computed(() => (arranged.value ? requestOk.value && (fulfilment.value !== "DELIVERY_ARRANGED" || address.value.trim().length >= 4) : !!pickup.value));
-const canPlace = computed(() => cart.items.length && timeOk.value && phoneOk.value && live.value && !problems.value.length && !placing.value);
+// The server refuses these too (DEMO_SHOP); this only explains it before the button is pressed.
+const demoShop = computed(() => isDemoShop(cart.vendorId));
+// IsokoHub can pause new orders across the marketplace (marketplace.ordering_enabled). The server
+// refuses them (503 ORDERING_PAUSED); this says so before the button is pressed. Unknown → not shown.
+const orderingPaused = ref(false);
+const canPlace = computed(() => !orderingPaused.value && !demoShop.value && cart.items.length && timeOk.value && phoneOk.value && live.value && !problems.value.length && !placing.value);
 
 const methods = [
   { id: "MOMO", name: "MTN MoMo", sub: "Approve the prompt on your phone", color: "#FFCC00" },
@@ -66,6 +72,7 @@ const payMethods = computed(() => methods.map((m) => (m.id === "CASH" && fulfilm
 
 onMounted(async () => {
   if (!cart.items.length) return;
+  api.get("/platform-notice").then(({ data }) => (orderingPaused.value = data?.orderingEnabled === false)).catch(() => {});
   try {
     const { data } = await api.get(`/vendors/${cart.vendorId}`);
     vendor.value = data.vendor;
@@ -137,7 +144,10 @@ async function place() {
     cart.clear();
     router.replace({ name: "order", params: { id: data.id }, query: { placed: 1 } });
   } catch (e) {
-    toast.error(errMsg(e));
+    if (errCode(e) === "ORDERING_PAUSED") {
+      orderingPaused.value = true;
+      toast.warning(errMsg(e), "Ordering paused");
+    } else toast.error(errMsg(e));
     if (e.response?.status === 409) slotsRef.value?.reload();
   } finally {
     placing.value = false;
@@ -159,6 +169,10 @@ async function place() {
 
       <div class="mt-6 grid gap-8 lg:grid-cols-[1fr_380px]">
         <div class="space-y-6">
+          <div v-if="orderingPaused" class="rounded-md border border-warn bg-warn-soft px-4 py-3 text-sm text-warn" role="status">
+            <strong>Ordering is paused on IsokoHub right now.</strong> You can keep browsing, and your cart is saved. Please try again later.
+          </div>
+          <div v-if="demoShop" class="rounded-md border border-warn bg-warn-soft px-4 py-3 text-sm text-warn" role="note">{{ DEMO_SHOP_NOTE }}</div>
           <div v-if="vendor && !live" class="rounded-md bg-danger-soft px-4 py-3 text-sm text-danger">
             {{ vendor.shop_name }} stopped taking orders. Your cart is saved, so try again when they reopen.
           </div>

@@ -15,6 +15,8 @@ import ConfirmDialog from "../../components/ui/ConfirmDialog.vue";
 import FoodImage from "../../components/ui/FoodImage.vue";
 import Slideshow from "../../components/ui/Slideshow.vue";
 import { sectorOf, listLabel, exampleShopPhoto } from "../../lib/marketplace.js";
+import DemoBadge from "../../components/shop/DemoBadge.vue";
+import { isDemoShop, DEMO_SHOP_NOTE } from "../../lib/demo.js";
 
 const route = useRoute();
 const cart = useCartStore();
@@ -191,6 +193,7 @@ watch(() => route.params.id, (id) => id && load(), { immediate: true });
             <template v-if="vendor.cuisine && vendor.cuisine.toLowerCase() !== sector.label.toLowerCase()"> · {{ vendor.cuisine }}</template>
           </p>
           <h1 class="display mt-1 text-[2.2rem] font-semibold leading-tight sm:text-[2.7rem]">{{ vendor.shop_name }}</h1>
+          <p v-if="isDemoShop(vendor.id)" class="mt-3 flex max-w-2xl items-start gap-2 rounded-lg border border-warn bg-warn-soft px-3 py-2 text-sm text-warn" role="note"><DemoBadge class="mt-0.5 shrink-0" /><span>{{ DEMO_SHOP_NOTE }}</span></p>
           <p v-if="vendor.description" class="mt-2 max-w-2xl leading-relaxed text-ink-2">{{ vendor.description }}</p>
           <dl class="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-sm">
             <div v-if="vendor.rating_count" class="flex items-center gap-1.5">

@@ -13,6 +13,8 @@ import { rwf, withinHours } from "../../lib/format.js";
 import { sectorByKey, listLabel, exampleItemPhoto, exampleShopPhoto } from "../../lib/marketplace.js";
 import FoodImage from "../../components/ui/FoodImage.vue";
 import ProductCard from "../../components/shop/ProductCard.vue";
+import DemoBadge from "../../components/shop/DemoBadge.vue";
+import { isDemoShop, DEMO_SHOP_NOTE } from "../../lib/demo.js";
 
 const route = useRoute();
 const cart = useCartStore();
@@ -105,6 +107,7 @@ async function add() {
             <span v-if="item.category" class="tag bg-paper-2 text-ink-2">{{ item.category }}</span>
           </div>
           <h1 class="display mt-2 text-[2rem] font-semibold leading-tight sm:text-[2.4rem]">{{ item.name }}</h1>
+          <p v-if="isDemoShop(vendor.id)" class="mt-3 flex max-w-2xl items-start gap-2 rounded-lg border border-warn bg-warn-soft px-3 py-2 text-sm text-warn" role="note"><DemoBadge class="mt-0.5 shrink-0" /><span>{{ DEMO_SHOP_NOTE }}</span></p>
           <p class="num mt-3 text-2xl font-semibold text-brand-navy">{{ rwf(item.price) }}</p>
           <p class="mt-2 text-sm" :class="item.is_available ? 'text-[#0f7a67]' : 'text-danger'">
             {{ item.is_available ? (open ? "Available. The business is open now." : vendor.is_open && vendor.fixed_hours !== false ? `Available. The business opens at ${vendor.opens_at}.` : "Available. The business isn't taking orders right now.") : "Currently unavailable" }}

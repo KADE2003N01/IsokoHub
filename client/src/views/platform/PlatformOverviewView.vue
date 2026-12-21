@@ -9,6 +9,8 @@ import { usePlatformStore } from "../../stores/platform.js";
 import { PERMISSION_LABELS } from "../../lib/platformPermissions.js";
 import { num, stamp } from "../../lib/format.js";
 import RecoveryCodesPanel from "../../components/platform/RecoveryCodesPanel.vue";
+import DemoScopeNote from "../../components/platform/DemoScopeNote.vue";
+import { useDemoScope } from "../../composables/useDemoScope.js";
 
 const platform = usePlatformStore();
 const route = useRoute();
@@ -18,13 +20,16 @@ const fmt = (d) => (d ? stamp(d) : "—");
 const usedRecovery = computed(() => (route.query.recovery != null ? Number(route.query.recovery) : null));
 const data = ref(null);
 const error = ref("");
-onMounted(async () => {
+const { demoParams } = useDemoScope();
+async function load() {
+  error.value = "";
   try {
-    data.value = (await platformApi.get("/overview")).data;
+    data.value = (await platformApi.get("/overview", { params: demoParams() })).data;
   } catch (e) {
     error.value = platformError(e);
   }
-});
+}
+onMounted(load);
 const tiles = computed(() => {
   const d = data.value;
   if (!d) return [];
@@ -55,6 +60,7 @@ const tiles = computed(() => {
     </div>
 
     <p v-if="error" class="mt-6 text-sm text-danger">{{ error }}</p>
+    <DemoScopeNote v-if="data" :demo="data.demo" class="mt-6" @change="load" />
     <div class="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
       <template v-if="!data && !error"><div v-for="i in 3" :key="i" class="skeleton h-28 rounded-xl" /></template>
       <RouterLink v-for="t in tiles" :key="t.label" :to="`${base}/${t.to}`" class="rounded-xl border bg-card p-5 transition-colors hover:border-[#159B83]/60" :class="t.alert ? 'border-[#F4A340]/70' : 'border-line'">
