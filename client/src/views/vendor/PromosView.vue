@@ -1,4 +1,5 @@
 <script setup>
+import OnOffSwitch from "../../components/ui/OnOffSwitch.vue";
 import { ref, reactive, computed, onMounted } from "vue";
 import api, { errMsg } from "../../composables/useApi.js";
 import { useToast } from "../../composables/useToast.js";
@@ -149,7 +150,7 @@ const today = new Date().toISOString().slice(0, 10);
             <td class="num px-4 py-3 text-right">{{ rwf(p.sales) }}<span class="block text-xs text-muted">−{{ num(p.discount_given) }}</span></td>
             <td class="px-4 py-3"><span class="tag" :class="state(p).cls">{{ state(p).label }}</span></td>
             <td class="px-4 py-3 text-right">
-              <button class="btn btn-outline btn-sm" :disabled="toggling === p.id" @click="toggle(p)">{{ p.is_active ? "Switch off" : "Switch on" }}</button>
+              <OnOffSwitch :model-value="!!p.is_active" :disabled="toggling === p.id" :aria-label="`${p.code} on`" @update:model-value="toggle(p)" />
             </td>
           </tr>
         </tbody>
@@ -168,7 +169,7 @@ const today = new Date().toISOString().slice(0, 10);
           </p>
           <div class="mt-2 flex items-center justify-between">
             <span class="num text-xs text-muted">{{ rwf(p.sales) }} sales · −{{ num(p.discount_given) }}</span>
-            <button class="btn btn-outline btn-sm min-h-11" :disabled="toggling === p.id" @click="toggle(p)">{{ p.is_active ? "Switch off" : "Switch on" }}</button>
+            <OnOffSwitch class="min-h-11" :model-value="!!p.is_active" :disabled="toggling === p.id" :aria-label="`${p.code} on`" @update:model-value="toggle(p)" />
           </div>
         </li>
       </ul>

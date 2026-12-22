@@ -1,4 +1,5 @@
 <script setup>
+import OnOffSwitch from "../ui/OnOffSwitch.vue";
 import { reactive, watch, computed } from "vue";
 import Time24 from "../ui/Time24.vue";
 
@@ -116,16 +117,16 @@ function submit() {
         <p class="hint mt-0">Choose what your business really does. You never have to offer delivery.</p>
         <div class="mt-3 space-y-2">
           <label class="flex min-h-11 cursor-pointer items-start gap-3 rounded-md border border-line px-3 py-2.5 text-sm">
-            <input v-model="form.pickup_slots" type="checkbox" class="mt-0.5 h-5 w-5 accent-forest" />
             <span><span class="font-semibold">Pickup slots</span><span class="block text-xs text-muted">Customers pick a 10-minute time today, for things that are ready quickly.</span></span>
+            <OnOffSwitch v-model="form.pickup_slots" class="ml-auto mt-0.5" aria-label="Pickup slots" />
           </label>
           <label class="flex min-h-11 cursor-pointer items-start gap-3 rounded-md border border-line px-3 py-2.5 text-sm">
-            <input v-model="form.pickup_arranged" type="checkbox" class="mt-0.5 h-5 w-5 accent-forest" />
             <span><span class="font-semibold">Pickup by arrangement</span><span class="block text-xs text-muted">The customer requests a date and time; you confirm it or propose another. For made-to-order work that takes days.</span></span>
+            <OnOffSwitch v-model="form.pickup_arranged" class="ml-auto mt-0.5" aria-label="Pickup by arrangement" />
           </label>
           <label class="flex min-h-11 cursor-pointer items-start gap-3 rounded-md border border-line px-3 py-2.5 text-sm">
-            <input v-model="form.delivery_arranged" type="checkbox" class="mt-0.5 h-5 w-5 accent-forest" />
             <span><span class="font-semibold">Delivery by arrangement</span><span class="block text-xs text-muted">You bring the order to the customer's address at an agreed date and time.</span></span>
+            <OnOffSwitch v-model="form.delivery_arranged" class="ml-auto mt-0.5" aria-label="Delivery by arrangement" />
           </label>
         </div>
         <p v-if="noMethod" class="hint text-danger" role="alert">Choose at least one way for customers to receive their orders.</p>
@@ -134,8 +135,8 @@ function submit() {
         <p class="text-sm font-semibold">Opening hours and preparation time <span class="font-normal text-muted">(optional)</span></p>
         <p class="hint mt-0.5">Fill in only what fits your business. Anything you leave empty keeps its standard setting (open 07:00–20:00; for pickup slots, ready in 15 minutes and 8 orders per slot).</p>
         <label class="mt-3 flex min-h-11 cursor-pointer items-start gap-3 rounded-md border border-line px-3 py-2.5 text-sm">
-          <input v-model="form.fixed_hours" type="checkbox" class="mt-0.5 h-5 w-5 accent-forest" />
-          <span><span class="font-semibold">My business has fixed opening hours</span><span class="block text-xs text-muted">Untick if you work by arrangement: customers then see “Taking orders” whenever your orders switch is on, never “Closed” just because of the time.</span></span>
+          <span><span class="font-semibold">My business has fixed opening hours</span><span class="block text-xs text-muted">Turn off if you work by arrangement: customers then see “Taking orders” whenever your orders switch is on, never “Closed” just because of the time.</span></span>
+          <OnOffSwitch v-model="form.fixed_hours" class="ml-auto mt-0.5" aria-label="My business has fixed opening hours" />
         </label>
         <div v-if="form.fixed_hours" class="mt-3 grid gap-4 sm:grid-cols-2">
           <div>

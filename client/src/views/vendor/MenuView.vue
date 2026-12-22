@@ -1,4 +1,5 @@
 <script setup>
+import OnOffSwitch from "../../components/ui/OnOffSwitch.vue";
 import { ref, computed, onMounted } from "vue";
 import api, { errMsg } from "../../composables/useApi.js";
 import { useToast } from "../../composables/useToast.js";
@@ -224,17 +225,13 @@ async function confirmRemove() {
               <p class="num"><span class="font-semibold">{{ item.sold_30d }}</span> <span class="text-muted">sold</span></p>
               <p class="num text-xs text-muted">{{ num(item.revenue_30d) }} RWF / 30d</p>
             </div>
-            <button
-              class="relative h-6 w-11 shrink-0 rounded-full transition"
-              :class="item.is_available ? 'bg-forest' : 'bg-line-2'"
+            <OnOffSwitch
+              :model-value="!!item.is_available"
               :disabled="toggling === item.id || !!item.removed_at"
+              :aria-label="`${item.name} available`"
               :title="item.is_available ? 'Available — click to mark sold out' : 'Sold out — click to make available'"
-              role="switch"
-              :aria-checked="item.is_available"
-              @click="toggle(item)"
-            >
-              <span class="absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all" :class="item.is_available ? 'left-[22px]' : 'left-0.5'" />
-            </button>
+              @update:model-value="toggle(item)"
+            />
             <RowActions class="shrink-0" :label="item.name" :actions="[
               { kind: 'edit', primary: true, disabled: !!item.removed_at, hint: 'IsokoHub removed this listing', run: () => openEdit(item) },
               { kind: 'removeItem', label: 'Remove item', primary: true, run: () => (removing = item) },

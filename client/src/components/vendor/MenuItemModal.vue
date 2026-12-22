@@ -1,4 +1,5 @@
 <script setup>
+import OnOffSwitch from "../ui/OnOffSwitch.vue";
 import { reactive, ref, watch, computed } from "vue";
 import { assetUrl } from "../../lib/urls.js";
 import Modal from "../ui/Modal.vue";
@@ -126,13 +127,13 @@ async function save() {
         </select>
       </div>
       <label class="flex items-start gap-3 rounded-lg border border-line p-3" :class="shownImage ? 'cursor-pointer hover:bg-paper-2' : 'opacity-60'">
-        <input v-model="form.showcase" type="checkbox" class="mt-0.5 h-4 w-4 accent-[#159B83]" :disabled="!shownImage" />
         <span class="text-sm">
           <span class="font-semibold">Show at the top of my shop</span>
           <span class="block text-xs text-muted">
             {{ shownImage ? "Adds this photo to the slideshow customers see first, next to your logo. Up to 8 items; change the order in Shop settings." : "Add a photo first: the slideshow shows photos." }}
           </span>
         </span>
+        <OnOffSwitch v-model="form.showcase" class="ml-auto mt-0.5" :disabled="!shownImage" aria-label="Show at the top of my shop" />
       </label>
     </form>
     <template #footer>

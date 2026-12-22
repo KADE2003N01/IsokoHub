@@ -1,4 +1,5 @@
 <script setup>
+import OnOffSwitch from "../../../components/ui/OnOffSwitch.vue";
 import HistorySection from "../../../components/platform/HistorySection.vue";
 // Recruitment. Vacancies (owner creates, publishes, closes, invites) and applications.
 // Recruitment assistants can shortlist, request information, schedule interviews and record
@@ -93,7 +94,7 @@ const vacancyFields = (v = {}) => [
   { key: "experienceRequirements", label: "Relevant experience", type: "textarea", value: v.experience_requirements || "" },
   { key: "skills", label: "Relevant skills (one per line or comma-separated)", type: "textarea", value: (v.skills || []).join("\n") },
   { key: "requiredDocuments", label: "Additional required documents (one per line; CV is always required)", type: "textarea", value: (v.required_documents || []).join("\n") },
-  { key: "allowImmediateAvailability", label: "Allow candidates to mark themselves available immediately", type: "checkbox", value: v.allow_immediate_availability === true },
+  { key: "allowImmediateAvailability", label: "Allow candidates to mark themselves available immediately", type: "switch", value: v.allow_immediate_availability === true },
   { key: "employmentType", label: "Employment type", type: "select", options: EMPLOYMENT_TYPES, required: true, value: v.employment_type || "" },
   { key: "location", label: "Location", value: v.location || "" },
   { key: "visibility", label: "Visibility", type: "select", options: [{ value: "PUBLIC", label: "Public (Careers page)" }, { value: "INVITE_ONLY", label: "Invite only" }], value: v.visibility || "PUBLIC" },
@@ -571,7 +572,7 @@ const ASSIST_FROM = ["SUBMITTED", "SHORTLISTED", "INFO_REQUESTED", "INTERVIEW", 
           <div><label class="label" for="doc-file">File (PDF, JPG or PNG, up to 5 MB)</label><input id="doc-file" ref="docInput" type="file" accept="application/pdf,image/jpeg,image/png" class="field" @change="pickDoc" /></div>
           <div><label class="label" for="doc-title">Title</label><input id="doc-title" v-model="newDoc.title" class="field" maxlength="120" placeholder="e.g. Full job description" /></div>
           <div><label class="label" for="doc-desc">Description (optional)</label><textarea id="doc-desc" v-model="newDoc.description" class="field min-h-16" maxlength="500" /></div>
-          <label class="flex items-center gap-2 text-sm"><input v-model="newDoc.isPublic" type="checkbox" /> Candidates can download it from the vacancy page</label>
+          <label class="flex cursor-pointer items-center justify-between gap-3 text-sm"><span>Candidates can download it from the vacancy page</span><OnOffSwitch v-model="newDoc.isPublic" aria-label="Candidates can download it from the vacancy page" /></label>
           <button class="btn btn-sm btn-primary" :disabled="docsBusy || !newDoc.file">{{ docsBusy ? "Uploading…" : "Add document" }}</button>
         </form>
         <p v-else class="mt-4 text-sm text-muted">Unarchive the vacancy to change its documents.</p>

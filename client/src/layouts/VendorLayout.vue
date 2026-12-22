@@ -9,6 +9,7 @@ import { useLive } from "../composables/useLive.js";
 import api, { errMsg } from "../composables/useApi.js";
 import Logo from "../components/ui/Logo.vue";
 import ThemeToggle from "../components/ui/ThemeToggle.vue";
+import OnOffSwitch from "../components/ui/OnOffSwitch.vue";
 import { Menu as MenuIcon, X, ExternalLink, LogOut, LayoutDashboard, ReceiptText, Package, Star, BadgePercent, Settings, Users, LifeBuoy, Volume2, UserRound } from "lucide-vue-next";
 import { migrateKey } from "../lib/storage.js";
 
@@ -186,20 +187,16 @@ function logout() {
       <div class="rail-fold mx-3 min-w-[13.5rem] rounded-lg border border-side-line bg-side-panel p-3">
         <p class="truncate text-sm font-semibold">{{ shop.profile?.shop_name }}</p>
         <p class="truncate text-xs text-side-ink/75">{{ shop.profile?.cuisine || "Shop" }} · {{ shop.profile?.fixed_hours === false ? "No fixed hours" : `${shop.profile?.opens_at}–${shop.profile?.closes_at}` }}</p>
-        <button
-          class="mt-3 flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm font-semibold transition"
-          :class="shop.profile?.is_open ? 'bg-forest-2 text-white hover:bg-forest' : 'bg-side-line text-side-ink hover:bg-white/10'"
+        <OnOffSwitch
+          class="mt-3"
+          variant="panel"
+          tone="dark"
+          :model-value="!!shop.profile?.is_open"
+          on-text="Accepting orders"
+          off-text="Orders paused"
           :disabled="toggling || !shop.can('profile.manage')"
-          @click="toggleOpen"
-        >
-          <span class="flex items-center gap-2">
-            <span class="h-2 w-2 rounded-full" :class="shop.profile?.is_open ? 'bg-forest-2' : 'bg-line-2'" />
-            {{ shop.profile?.is_open ? "Accepting orders" : "Orders paused" }}
-          </span>
-          <span class="relative h-5 w-9 rounded-full" :class="shop.profile?.is_open ? 'bg-forest-2' : 'bg-[#777777]'">
-            <span class="absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all" :class="shop.profile?.is_open ? 'left-[18px]' : 'left-0.5'" />
-          </span>
-        </button>
+          @update:model-value="toggleOpen"
+        />
       </div>
 
       <nav class="mt-5 flex-1 space-y-0.5 overflow-y-auto overflow-x-hidden px-3">
@@ -225,7 +222,7 @@ function logout() {
         <label class="flex cursor-pointer items-center gap-3 rounded-md px-4 py-2 text-sm text-side-ink/85 hover:bg-white/5">
           <Volume2 class="h-4 w-4 shrink-0" aria-hidden="true" />
           <span class="rail-label flex-1">Sound for new orders</span>
-          <input v-model="sound" type="checkbox" class="rail-label h-4 w-4 accent-[#6D8196]" />
+          <OnOffSwitch v-model="sound" class="rail-label" tone="dark" aria-label="Sound for new orders" />
         </label>
         <ThemeToggle rail class="rounded-md !px-4 text-side-ink/85 hover:bg-white/5" />
         <a

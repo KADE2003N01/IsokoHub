@@ -2,6 +2,7 @@
 // One collection (Owner only): details, cover, homepage placement, its listings (add / remove /
 // reorder), publishing and deletion. Every change goes through the server with a fresh
 // two-factor check and is written to the audit log.
+import OnOffSwitch from "../../../components/ui/OnOffSwitch.vue";
 import { ref, reactive, computed, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import platformApi from "../../../lib/platformApi.js";
@@ -177,7 +178,7 @@ async function destroy() {
               <p v-if="c.status !== 'DRAFT'" class="mt-1 text-xs text-muted">The public link stays the same when you change the title.</p>
               <label class="mt-3 block text-sm font-medium" for="col-desc">Description</label>
               <textarea id="col-desc" v-model="form.description" class="field mt-1 min-h-20" maxlength="500" />
-              <label class="mt-4 flex items-center gap-2 text-sm"><input v-model="form.showOnHome" type="checkbox" :disabled="c.status === 'ARCHIVED'" /> Show on the homepage (when published)</label>
+              <label class="mt-4 flex cursor-pointer items-center justify-between gap-3 text-sm"><span>Show on the homepage (when published)</span><OnOffSwitch v-model="form.showOnHome" :disabled="c.status === 'ARCHIVED'" aria-label="Show on the homepage" /></label>
               <label class="mt-3 block text-sm font-medium" for="col-pos">Homepage position</label>
               <input id="col-pos" v-model.number="form.homePosition" type="number" min="0" max="999" class="field mt-1 w-28" />
               <p class="mt-1 text-xs text-muted">Lower numbers appear first.</p>

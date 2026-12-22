@@ -3,6 +3,7 @@
 // Edits stay a draft in this browser tab until "Publish", which sends one page at a time (with a
 // reason, the "website.content" unlock, audited). The preview uses the same component as the
 // public pages (PageBlocks), so it shows exactly what visitors will see.
+import OnOffSwitch from "../../../components/ui/OnOffSwitch.vue";
 import ActionButton from "../../../components/platform/ActionButton.vue";
 import RowActions from "../../../components/platform/RowActions.vue";
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from "vue";
@@ -634,7 +635,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", beforeUnload));
           <p class="mt-3 text-sm font-semibold">Show on dates <span class="font-normal text-muted">(optional)</span></p>
           <div class="mt-1 flex items-center gap-2"><input v-model="current.b.from" type="date" class="field" /><span class="text-sm">to</span><input v-model="current.b.until" type="date" class="field" /></div>
           <p v-if="(current.b.from || current.b.until) && !inWindow(current.b, today())" class="mt-1 text-xs text-[#b7791f]">Not showing today: outside its dates.</p>
-          <label class="mt-3 flex items-center gap-2 text-sm"><input v-model="current.b.show" type="checkbox" /> Visible to visitors</label>
+          <label class="mt-3 flex cursor-pointer items-center justify-between gap-3 text-sm"><span>Visible to visitors</span><OnOffSwitch v-model="current.b.show" aria-label="Visible to visitors" /></label>
           <div class="mt-4 flex flex-wrap gap-x-4 gap-y-2">
             <ActionButton labelled :action="{ kind: 'removeItem', label: 'Remove block', run: removeBlock }" />
             <button v-if="status(current.b).key === 'edited'" type="button" class="act" @click="revertBlock">Undo changes to this block</button>

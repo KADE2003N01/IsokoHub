@@ -1,6 +1,7 @@
 <script setup>
 // Renders the action dialog (reason + extra fields) and the step-up dialog for the whole
 // Admin Portal. See lib/platformActions.js.
+import OnOffSwitch from "../ui/OnOffSwitch.vue";
 import { ref, watch, computed } from "vue";
 import Modal from "../ui/Modal.vue";
 import CodeInput from "../auth/CodeInput.vue";
@@ -26,7 +27,7 @@ watch(actionState, (a) => {
   error.value = "";
   busy.value = false;
   // "readonly" fields are shown for context only: never part of the submitted values.
-  values.value = Object.fromEntries((a?.fields || []).filter((f) => f.type !== "readonly").map((f) => [f.key, f.value ?? (f.type === "checkbox" ? false : f.type === "multi" ? [] : "")]));
+  values.value = Object.fromEntries((a?.fields || []).filter((f) => f.type !== "readonly").map((f) => [f.key, f.value ?? (f.type === "checkbox" || f.type === "switch" ? false : f.type === "multi" ? [] : "")]));
   if (a?.reason) values.value.reason = a.reasonValue ?? "";
 });
 
@@ -132,8 +133,9 @@ async function stepConfirm(useKey = false) {
     <template v-if="actionState">
       <p v-if="actionState.body" class="whitespace-pre-line text-sm text-ink-2">{{ actionState.body }}</p>
       <div :class="wide ? 'grid gap-x-5 sm:grid-cols-2' : ''">
-      <div v-for="f in actionState.fields" :key="f.key" class="mt-4" :class="wide && ['textarea', 'multi', 'checkbox'].includes(f.type) && 'sm:col-span-2'">
+      <div v-for="f in actionState.fields" :key="f.key" class="mt-4" :class="wide && ['textarea', 'multi', 'checkbox', 'switch'].includes(f.type) && 'sm:col-span-2'">
         <label v-if="f.type === 'checkbox'" class="flex items-start gap-2 text-sm"><input v-model="values[f.key]" type="checkbox" class="mt-1" /> {{ f.label }}</label>
+        <label v-else-if="f.type === 'switch'" class="flex cursor-pointer items-center justify-between gap-3 text-sm"><span>{{ f.label }}</span><OnOffSwitch v-model="values[f.key]" :aria-label="f.label" /></label>
         <template v-else>
           <label class="label" :for="`af-${f.key}`">{{ f.label }}</label>
           <textarea v-if="f.type === 'textarea'" :id="`af-${f.key}`" v-model="values[f.key]" class="field" :class="actionState.fields.length === 1 ? 'min-h-44' : 'min-h-28'" :placeholder="f.placeholder" />

@@ -10,6 +10,7 @@ import { when } from "../../../lib/format.js";
 import PageHeader from "../../../components/platform/PageHeader.vue";
 import LoadState from "../../../components/platform/LoadState.vue";
 import Badge from "../../../components/platform/Badge.vue";
+import OnOffSwitch from "../../../components/ui/OnOffSwitch.vue";
 
 const toast = useToast();
 const platform = usePlatformStore();
@@ -47,7 +48,7 @@ async function edit(s) {
     toast.success("Setting saved.");
   }
 }
-// On/off settings: one button that flips the value (shows "Turn ON" when off, "Turn OFF" when on).
+// On/off settings: the shared on/off switch. It moves only after the change is confirmed and saved.
 // Like every change here it still asks for a reason and fresh two-factor, and is audited.
 async function toggle(s) {
   const next = !s.value;
@@ -107,7 +108,8 @@ const show = (s) => (s.type === "boolean" ? (s.value ? "ON" : "OFF") : s.type ==
               <p class="text-xs text-muted">{{ s.description }}<template v-if="s.changed_at"> · changed {{ when(s.changed_at) }}</template></p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
-              <Badge v-if="s.type !== 'roles'" :tone="s.type === 'boolean' ? (s.value ? 'good' : 'warn') : 'muted'">{{ show(s) }}</Badge>
+              <OnOffSwitch v-if="s.type === 'boolean'" class="min-w-[8.5rem]" variant="panel" :model-value="!!s.value" on-text="ON" off-text="OFF" :aria-label="s.label" :disabled="!s.editable" @update:model-value="toggle(s)" />
+              <Badge v-else-if="s.type !== 'roles'" tone="muted">{{ show(s) }}</Badge>
               <template v-if="s.editable && s.type === 'roles'">
                 <label v-for="o in s.options" :key="o.value" class="flex cursor-pointer items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-sm">
                   <input type="checkbox" class="h-4 w-4 accent-[#159B83]" :checked="draftOf(s).includes(o.value)" @change="tickRole(s, o.value, $event.target.checked)" />
@@ -115,9 +117,8 @@ const show = (s) => (s.type === "boolean" ? (s.value ? "ON" : "OFF") : s.type ==
                 </label>
                 <button class="btn btn-sm btn-primary" :disabled="!rolesChanged(s)" @click="saveRoles(s)">Save</button>
               </template>
-              <button v-else-if="s.editable && s.type === 'boolean'" class="btn btn-sm min-w-[5.5rem]" :class="s.value ? 'btn-outline' : 'btn-primary'" :aria-pressed="!!s.value" @click="toggle(s)">{{ s.value ? "Turn OFF" : "Turn ON" }}</button>
-              <button v-else-if="s.editable" class="btn btn-sm btn-outline" @click="edit(s)">Change</button>
-              <span v-else class="text-xs text-muted">{{ s.locked ? "Locked" : "Read only" }}</span>
+              <button v-else-if="s.editable && s.type !== 'boolean'" class="btn btn-sm btn-outline" @click="edit(s)">Change</button>
+              <span v-else-if="!s.editable" class="text-xs text-muted">{{ s.locked ? "Locked" : "Read only" }}</span>
             </div>
           </li>
         </ul>
