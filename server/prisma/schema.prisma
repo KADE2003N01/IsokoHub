@@ -431,6 +431,10 @@ model Order {
   review           Review?
   support_cases    SupportCase[]
   schedule_events  OrderScheduleEvent[]
+  /// Order documents (migration y): relations only, no columns on Order. The code checks the
+  /// tables exist before using them (src/orders/documentData.js documentsReady()).
+  snapshot         OrderSnapshot?
+  payment_events   OrderPaymentEvent[]
 
   @@index([vendor_id, status])
   @@index([customer_id])
@@ -1587,4 +1591,62 @@ model PresenceDevice {
   end_reason         String?
 
   @@unique([user_id, device_hash])
+}
+
+/// Frozen copy of what the customer saw when ordering: shop details and product names
+/// (migration y_order_documents_foundation). One row per order, written once (at checkout, or by
+/// scripts/documents/backfill-snapshots.js) and never updated. Documents use it instead of live data.
+model OrderSnapshot {
+  order_id       Int            @id
+  order          Order          @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  /// CHECKOUT: captured when the order was placed. BACKFILL: recorded later, from the details as
+  /// they were on captured_at (documents say so).
+  source         SnapshotSource
+  captured_at    DateTime       @default(now())
+  schema_version Int            @default(1)
+  shop_name      String
+  /// The permanent public business ID, e.g. SHOP-000217.
+  business_code  String
+  shop_location  String
+  shop_phone     String
+  /// [{ menu_item_id, name, category, kind }]: one entry per order line. Keyed by menu_item_id, not
+  /// OrderItem.id: the offline importer recreates OrderItem rows, and checkout merges duplicates.
+  lines          Json
+}
+
+enum SnapshotSource {
+  CHECKOUT
+  BACKFILL
+}
+
+/// Every change of an order's payment status, append-only (migration y_order_documents_foundation).
+/// Orders paid before it have no event: their payment time is unknown and is never invented.
+model OrderPaymentEvent {
+  id          Int              @id @default(autoincrement())
+  order_id    Int
+  order       Order            @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  kind        PaymentEventKind
+  method      PaymentMethod
+  /// RWF, the order total at that moment.
+  amount      Int
+  evidence    PaymentEvidence
+  /// Who caused it: CUSTOMER (simulated pay, cancellation) or VENDOR (completion, cancellation).
+  actor_role  Role?
+  occurred_at DateTime         @default(now())
+
+  @@index([order_id, occurred_at])
+}
+
+enum PaymentEventKind {
+  PAID
+  REFUNDED
+}
+
+enum PaymentEvidence {
+  /// In-app mobile-money confirmation: no money moved (no payment provider is connected).
+  SIMULATED
+  /// Cash marked as received when the shop completed the order.
+  RECORDED_BY_SHOP
+  /// Reserved for a real payment provider's confirmation. Not used yet.
+  PROVIDER_CONFIRMED
 }

@@ -14,6 +14,8 @@ import * as staff from "../business/staff.js";
 import { businessCode } from "../utils/marketplace.js";
 import { attributed, userActor } from "../sync/actorContext.js";
 import * as schedule from "../orders/schedule.js";
+import { documentsReady, recordPaymentChange, getOrderDocument } from "../orders/documentData.js";
+import { parsePeriod, salesReport, salesReportCsv } from "../orders/reportData.js";
 import { demoAccountIds, demoEditsEnabled, DEMO_LOCKED_SHOP_FIELDS } from "../utils/demo.js";
 
 const router = Router();
@@ -417,6 +419,21 @@ router.get("/orders", allow("orders.view", "orders.manage"), async (req, res, ne
   }
 });
 
+// Order document data (Stage 1) for this shop's orders only: saved shop details and product names,
+// money, payment history, the customer's name (phone only while active, never the email).
+router.get("/orders/:id/document", allow("orders.view", "orders.manage"), async (req, res, next) => {
+  try {
+    const vendor = currentVendor(req);
+    const order = await prisma.order.findUnique({ where: { id: toInt(req.params.id) }, select: { vendor_id: true, customer_id: true } });
+    if (!order || order.vendor_id !== vendor.id) throw new AppError("Order not found", 404);
+    // A demo shop never sees a genuine customer (same rule as shapeOrders).
+    const demoHidden = !!req.business?.demo && !(await demoAccountIds()).has(order.customer_id);
+    res.json(await getOrderDocument(req.params.id, { kind: "VENDOR", vendorId: vendor.id, demoHidden }));
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.patch("/orders/:id/status", allow("orders.manage"), async (req, res, next) => {
   try {
     const vendor = currentVendor(req);
@@ -448,13 +465,18 @@ router.patch("/orders/:id/status", allow("orders.manage"), async (req, res, next
       if (order.payment_status === "PAID") data.payment_status = "REFUNDED";
     }
 
-    // Conditional write: fails if the customer cancelled/paid (or another tab moved it) since we read it
-    const changed = await prisma.order.updateMany({
-      where: { id: order.id, vendor_id: vendor.id, status: order.status, payment_status: order.payment_status },
-      data,
+    // Conditional write: fails if the customer cancelled/paid (or another tab moved it) since we read it.
+    // The payment event (cash recorded by the shop, or a refund) is written in the same transaction.
+    const docsReady = await documentsReady();
+    const updated = await prisma.$transaction(async (tx) => {
+      const changed = await tx.order.updateMany({
+        where: { id: order.id, vendor_id: vendor.id, status: order.status, payment_status: order.payment_status },
+        data,
+      });
+      if (changed.count !== 1) throw new AppError("This order just changed. The board has been refreshed.", 409);
+      await recordPaymentChange(tx, order, order.payment_status, data.payment_status ?? order.payment_status, "VENDOR", docsReady);
+      return tx.order.findUnique({ where: { id: order.id }, include: VENDOR_ORDER_INCLUDE });
     });
-    if (changed.count !== 1) throw new AppError("This order just changed. The board has been refreshed.", 409);
-    const updated = await prisma.order.findUnique({ where: { id: order.id }, include: VENDOR_ORDER_INCLUDE });
     notify([...new Set([order.customer_id, vendor.user_id, req.user.id])], "order.updated", orderEvent(updated));
     if (status === "READY") schedule.noticeReady(updated);
     res.json((await shapeOrders(req, [updated]))[0]);
@@ -515,6 +537,24 @@ function dayKey(d) {
   const x = new Date(d);
   return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
 }
+
+// Vendor Sales Report (order documents, Stage 2): this shop only, any period up to 366 Kigali days.
+// ?format=csv&file=orders|products downloads the same figures as CSV. Never a customer phone or email.
+router.get("/reports/sales", allow("stats.view"), async (req, res, next) => {
+  try {
+    const vendor = currentVendor(req);
+    const period = parsePeriod(req.query.from, req.query.to);
+    const demo = req.business?.demo ? await demoAccountIds() : null;
+    const report = await salesReport(vendor, period, { hideCustomer: (id) => !!demo && !demo.has(id) });
+    if (req.query.format !== "csv") return res.json(report);
+    const file = req.query.file === "products" ? "products" : "orders";
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="sales-report-${report.shop.businessCode}-${period.from}-to-${period.to}-${file}.csv"`);
+    res.send(salesReportCsv(report, file));
+  } catch (err) {
+    next(err);
+  }
+});
 
 router.get("/stats", allow("stats.view"), async (req, res, next) => {
   try {

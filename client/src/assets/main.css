@@ -613,3 +613,25 @@ h1.display {
 .dt-scroll table .dt-sel + td { text-align: left; }
 .dt-sel input { width: 1.1rem; height: 1.1rem; }
 @media (pointer: coarse) { .dt-sel input { width: 1.35rem; height: 1.35rem; } }
+
+/* ── Order documents (Stage 2): one layout for screen, A4 print and browser "Save as PDF" ──
+   DocumentSheet renders the document twice: on screen inside the page, and a print copy teleported
+   to <body>. While a document page is open (html.doc-mode), printing shows only that print copy,
+   so the site's header, menus and footer never reach the paper and the page count is right. */
+@page { size: A4; margin: 14mm 12mm; }
+.doc-print-root { display: none; }
+@media print {
+  html.doc-mode body > *:not(.doc-print-root) { display: none !important; }
+  html.doc-mode, html.doc-mode body { background: #fff !important; }
+  html.doc-mode .doc-print-root { display: block; color: #111; font-size: 11pt; }
+  .doc-print-root * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .doc-print-root tr, .doc-print-root .doc-keep { break-inside: avoid; }
+  .doc-print-root thead { display: table-header-group; }
+  .doc-print-root h2 { break-after: avoid; }
+  .doc-print-root .no-print { display: none !important; }
+}
+.doc-watermark {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none;
+  font: 800 clamp(3rem, 11vw, 6.5rem)/1 system-ui, sans-serif; letter-spacing: 0.08em; color: rgb(244 163 64 / 0.13);
+  transform: rotate(-24deg); user-select: none;
+}

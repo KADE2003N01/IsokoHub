@@ -10,7 +10,7 @@ import api, { errMsg } from "../composables/useApi.js";
 import Logo from "../components/ui/Logo.vue";
 import ThemeToggle from "../components/ui/ThemeToggle.vue";
 import OnOffSwitch from "../components/ui/OnOffSwitch.vue";
-import { Menu as MenuIcon, X, ExternalLink, LogOut, LayoutDashboard, ReceiptText, Package, Star, BadgePercent, Settings, Users, LifeBuoy, Volume2, UserRound } from "lucide-vue-next";
+import { Menu as MenuIcon, X, ExternalLink, LogOut, LayoutDashboard, ReceiptText, Package, Star, BadgePercent, Settings, Users, LifeBuoy, Volume2, UserRound, FileText } from "lucide-vue-next";
 import { migrateKey } from "../lib/storage.js";
 
 const auth = useAuthStore();
@@ -59,6 +59,7 @@ const nav = computed(() =>
   [
     { to: "/vendor", label: "Overview", icon: LayoutDashboard, exact: true, perm: ["stats.view"] },
     { to: "/vendor/orders", label: "Orders", icon: ReceiptText, badge: shop.newOrders, hot: true, perm: ["orders.view", "orders.manage"] },
+    { to: "/vendor/reports", label: "Reports", icon: FileText, perm: ["stats.view"] },
     { to: "/vendor/menu", label: "Items", icon: Package, perm: ["menu.manage"] },
     { to: "/vendor/reviews", label: "Reviews", icon: Star, badge: unreplied.value, perm: ["reviews.reply"] },
     { to: "/vendor/promotions", label: "Promotions", icon: BadgePercent, perm: ["promos.manage"] },

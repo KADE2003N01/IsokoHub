@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from "vue";
+import { computed, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { useAuthStore } from "../stores/auth.js";
 import { useCartStore } from "../stores/cart.js";
@@ -14,6 +14,7 @@ import { onMounted, onBeforeUnmount } from "vue";
 import { on } from "../composables/useRealtime.js";
 import { useToast } from "../composables/useToast.js";
 import api from "../composables/useApi.js";
+import { usePopover } from "../composables/usePopover.js";
 import { LogOut } from "lucide-vue-next";
 
 const toast = useToast();
@@ -50,17 +51,12 @@ const auth = useAuthStore();
 const cart = useCartStore();
 const route = useRoute();
 const router = useRouter();
-const menuOpen = ref(false);
-const accountMenu = ref(null); // the <details> account dropdown
+// Header menus: one open at a time, closed by a press outside, Esc or a page change (usePopover).
+const headerRoot = ref(null); // the ☰ menu panel sits inside the header, under the top bar
+const accountRoot = ref(null);
+const { open: menuOpen, toggle: toggleMenu } = usePopover(headerRoot);
+const { open: accountOpen } = usePopover(accountRoot);
 
-// The header stays on screen (sticky), so close its menus after every navigation.
-watch(
-  () => route.fullPath,
-  () => {
-    menuOpen.value = false;
-    if (accountMenu.value) accountMenu.value.open = false;
-  },
-);
 function logout() {
   auth.logout();
   cart.clear();
@@ -83,7 +79,7 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
 
 <template>
   <div class="flex min-h-screen flex-col">
-    <header class="sticky top-0 z-40 border-b border-line bg-card">
+    <header ref="headerRoot" class="sticky top-0 z-40 border-b border-line bg-card">
       <div class="mx-auto flex h-16 max-w-7xl items-center gap-4 px-4 sm:px-6">
         <RouterLink to="/" class="shrink-0" aria-label="IsokoHub home"><Logo /></RouterLink>
 
@@ -120,8 +116,8 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
             <span class="num">{{ cart.itemCount || "Cart" }}</span>
           </button>
 
-          <div v-if="auth.isAuthenticated" class="relative z-50 ml-1 hidden lg:block">
-            <details ref="accountMenu" class="group">
+          <div v-if="auth.isAuthenticated" ref="accountRoot" class="relative z-50 ml-1 hidden lg:block">
+            <details class="group" :open="accountOpen" @toggle="accountOpen = $event.target.open">
               <summary class="flex h-8 w-8 cursor-pointer list-none items-center justify-center overflow-hidden rounded-full bg-forest text-xs font-semibold text-white" aria-label="Account menu">
                 <img v-if="auth.user.avatar_url" :src="assetUrl(auth.user.avatar_url)" alt="" class="h-full w-full object-cover object-center" />
                 <template v-else>{{ auth.firstName.slice(0, 1) }}</template>
@@ -152,7 +148,7 @@ const isActive = (l) => (l.exact ? route.path === l.to : route.path.startsWith(l
             <RouterLink to="/register" class="btn btn-primary btn-sm hidden lg:inline-flex">Sign up</RouterLink>
           </template>
 
-          <button class="btn btn-ghost btn-sm px-2 lg:hidden" aria-label="Menu" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">
+          <button class="btn btn-ghost btn-sm px-2 lg:hidden" aria-label="Menu" :aria-expanded="menuOpen" @click="toggleMenu">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path v-if="!menuOpen" d="M4 7h16M4 12h16M4 17h16" /><path v-else d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </div>

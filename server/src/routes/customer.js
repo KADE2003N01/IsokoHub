@@ -12,6 +12,8 @@ import { VISIBLE_VENDOR } from "../utils/marketplace.js";
 import * as settings from "../platform/settings.js";
 import * as schedule from "../orders/schedule.js";
 import { isDemoShopOwner, isDemoUser } from "../utils/demo.js";
+import { documentsReady, captureSnapshot, recordPaymentChange, getOrderDocument } from "../orders/documentData.js";
+import { parsePeriod, purchaseStatement } from "../orders/reportData.js";
 
 const router = Router();
 router.use(authenticate, requireRole("CUSTOMER"));
@@ -123,6 +125,7 @@ router.post("/orders", async (req, res, next) => {
     // Serializable so two customers can't both take the last place in a slot.
     // Explicit limits: the default 5 s interactive-transaction timeout is too short when the
     // database is far away (several round trips), which surfaced as a 500 (Prisma P2028).
+    const docsReady = await documentsReady(); // order documents (Stage 1): off until migration y is applied
     const order = await prisma.$transaction(async (tx) => {
       if (pickup && (await slotLoad(vendor.id, pickup, tx)) >= vendor.slot_capacity) {
         throw new AppError("That pickup time just filled up. Please pick another slot.", 409);
@@ -157,6 +160,8 @@ router.post("/orders", async (req, res, next) => {
           items: { create: lines },
         },
       });
+      // Freeze the shop details and product names the customer saw (order documents use these).
+      await captureSnapshot(tx, created.id, vendor, menuItems, docsReady);
       // The customer's original request opens the arrangement's history.
       if (plan.schedule_status) await tx.orderScheduleEvent.create({ data: schedule.requestedEvent(created, req.user) });
       return tx.order.findUnique({ where: { id: created.id }, include: ORDER_INCLUDE });
@@ -186,11 +191,31 @@ router.get("/orders", async (req, res, next) => {
   }
 });
 
+// Customer Purchase Statement (order documents, Stage 2): own orders only, any period up to 366 days.
+router.get("/orders/statement", async (req, res, next) => {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: req.user.id }, select: { id: true, name: true } });
+    res.json(await purchaseStatement(user, parsePeriod(req.query.from, req.query.to)));
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get("/orders/:id", async (req, res, next) => {
   try {
     const order = await prisma.order.findUnique({ where: { id: toInt(req.params.id) }, include: ORDER_INCLUDE });
     if (!order || order.customer_id !== req.user.id) throw new AppError("Order not found", 404);
     res.json(order);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Order document data (Stage 1): saved shop details and product names, money, payment history.
+// Own orders only; anyone else's order is "not found".
+router.get("/orders/:id/document", async (req, res, next) => {
+  try {
+    res.json(await getOrderDocument(req.params.id, { kind: "CUSTOMER", userId: req.user.id }));
   } catch (err) {
     next(err);
   }
@@ -203,12 +228,17 @@ router.post("/orders/:id/pay", async (req, res, next) => {
     if (order.payment_method === "CASH") throw new AppError("This order is paid in cash at pickup", 400);
     if (order.status === "CANCELLED") throw new AppError("This order was cancelled", 400);
     if (order.payment_status === "PAID") throw new AppError("Already paid", 400);
-    const changed = await prisma.order.updateMany({
-      where: { id: order.id, payment_status: "PENDING", status: { not: "CANCELLED" } },
-      data: { payment_status: "PAID" },
+    const docsReady = await documentsReady();
+    const updated = await prisma.$transaction(async (tx) => {
+      const changed = await tx.order.updateMany({
+        where: { id: order.id, payment_status: "PENDING", status: { not: "CANCELLED" } },
+        data: { payment_status: "PAID" },
+      });
+      if (changed.count !== 1) throw new AppError("This order just changed. Refresh to see its latest status.", 409);
+      // Simulated: no payment provider is connected, and the record says so.
+      await recordPaymentChange(tx, order, "PENDING", "PAID", "CUSTOMER", docsReady);
+      return tx.order.findUnique({ where: { id: order.id }, include: ORDER_INCLUDE });
     });
-    if (changed.count !== 1) throw new AppError("This order just changed. Refresh to see its latest status.", 409);
-    const updated = await prisma.order.findUnique({ where: { id: order.id }, include: ORDER_INCLUDE });
     notify([req.user.id, await vendorOwner(order.vendor_id)], "order.updated", orderEvent(updated));
     res.json(updated);
   } catch (err) {
@@ -248,6 +278,7 @@ router.post("/orders/:id/cancel", async (req, res, next) => {
     if (order.status !== "SUBMITTED") {
       throw new AppError("The business has already accepted this order. Contact them to cancel it.", 400);
     }
+    const docsReady = await documentsReady();
     const updated = await prisma.$transaction(async (tx) => {
       // Only succeeds if nobody (vendor accept, a payment, a second click) changed the order meanwhile
       const changed = await tx.order.updateMany({
@@ -260,6 +291,7 @@ router.post("/orders/:id/cancel", async (req, res, next) => {
         },
       });
       if (changed.count !== 1) throw new AppError("This order just changed. Refresh to see its latest status.", 409);
+      await recordPaymentChange(tx, order, order.payment_status, order.payment_status === "PAID" ? "REFUNDED" : order.payment_status, "CUSTOMER", docsReady);
       if (order.promo_code) {
         await tx.promo.updateMany({
           where: { vendor_id: order.vendor_id, code: order.promo_code, used_count: { gt: 0 } },

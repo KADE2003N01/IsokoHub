@@ -44,7 +44,10 @@ onMounted(async () => {
   <div class="mx-auto max-w-5xl px-4 py-10 sm:px-6">
     <div class="flex flex-wrap items-end justify-between gap-3">
       <h1 class="display text-[2.2rem] font-semibold">Your orders</h1>
-      <p v-if="past.length" class="num text-sm text-muted">{{ past.length }} past orders · {{ rwf(spent) }} spent</p>
+      <div class="flex flex-wrap items-center gap-3">
+        <p v-if="past.length" class="num text-sm text-muted">{{ past.length }} past orders · {{ rwf(spent) }} spent</p>
+        <RouterLink to="/orders/statement" class="btn btn-outline btn-sm" data-test="statement-link">Purchase statement</RouterLink>
+      </div>
     </div>
 
     <div class="mt-6 flex gap-6 border-b border-line">

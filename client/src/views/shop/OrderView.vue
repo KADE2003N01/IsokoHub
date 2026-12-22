@@ -19,6 +19,7 @@ import ReviewForm from "../../components/shop/ReviewForm.vue";
 import { reorder } from "./reorder.js";
 import ScheduleSummary from "../../components/orders/ScheduleSummary.vue";
 import ScheduleAnswer from "../../components/shop/ScheduleAnswer.vue";
+import OrderRecord from "../../components/orders/OrderRecord.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -205,6 +206,9 @@ function reviewed(review) {
               <OrderTimeline :order="order" />
             </div>
           </section>
+
+          <!-- Order record (order documents, Stage 1): the saved details, read-only -->
+          <OrderRecord :order-id="order.id" audience="customer" :refresh-key="`${order.status}-${order.payment_status}`" />
 
           <!-- Review -->
           <section v-if="order.status === 'COMPLETED'" class="card p-6">

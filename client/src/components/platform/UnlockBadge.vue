@@ -9,10 +9,12 @@ import { usePlatformStore } from "../../stores/platform.js";
 import { useToast } from "../../composables/useToast.js";
 import { clock } from "../../lib/format.js";
 import { platformError } from "../../lib/platformActions.js";
+import { usePopover } from "../../composables/usePopover.js";
 
 const platform = usePlatformStore();
 const toast = useToast();
-const open = ref(false);
+const root = ref(null);
+const { open, toggle } = usePopover(root); // closes on a press outside, Esc, a page change, or when another menu opens
 const busy = ref(false);
 const now = ref(Date.now());
 let timer;
@@ -37,12 +39,12 @@ async function lockNow() {
 </script>
 
 <template>
-  <div v-if="active.length" class="relative">
+  <div v-if="active.length" ref="root" class="relative">
     <button
       type="button"
       class="inline-flex items-center gap-1.5 rounded-full border border-[#F4A340]/60 bg-[#F4A340]/15 px-3 py-1.5 text-xs font-semibold text-[#8a4d06] hover:bg-[#F4A340]/25"
       :aria-expanded="open"
-      @click="open = !open"
+      @click="toggle"
     >
       <LockOpen class="h-3.5 w-3.5" aria-hidden="true" />
       <span class="hidden sm:inline">Unlocked: {{ active.length }} · until {{ clock(soonest) }}</span>

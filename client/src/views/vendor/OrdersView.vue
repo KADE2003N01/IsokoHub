@@ -217,7 +217,8 @@ const itemsText = (o) => o.items.map((i) => `${i.quantity}× ${i.menu_item.name}
       <p class="mb-3 text-sm text-ink-2">
         <span class="num font-semibold">{{ totals.completed }}</span> completed ·
         <span class="num font-semibold">{{ totals.cancelled }}</span> cancelled ·
-        <span class="num font-semibold">{{ rwf(totals.revenue) }}</span> collected
+        <span class="num font-semibold">{{ rwf(totals.revenue) }}</span> in completed orders
+        <RouterLink to="/vendor/reports" class="ml-1 font-semibold underline underline-offset-2">Full sales report</RouterLink>
         <span v-if="totals.discount" class="text-muted">({{ num(totals.discount) }} RWF in promo discounts)</span>
       </p>
 
@@ -238,7 +239,7 @@ const itemsText = (o) => o.items.map((i) => `${i.quantity}× ${i.menu_item.name}
           </thead>
           <tbody class="divide-y divide-line">
             <tr v-for="o in history" :key="o.id" class="align-top hover:bg-paper/60">
-              <td class="whitespace-nowrap px-4 py-2.5 font-mono text-xs font-semibold">{{ o.code }}</td>
+              <td class="whitespace-nowrap px-4 py-2.5 font-mono text-xs font-semibold"><RouterLink :to="`/vendor/orders/${o.id}/record`" class="underline decoration-line-3 underline-offset-2 hover:text-forest" title="Open order record">{{ o.code }}</RouterLink></td>
               <td class="px-4 py-2.5">{{ o.customer?.name }}<span v-if="o.review" class="ml-1.5 text-xs text-honey">★{{ o.review.rating }}</span></td>
               <td class="max-w-[260px] px-4 py-2.5 text-ink-2">
                 <span class="line-clamp-2">{{ itemsText(o) }}</span>
@@ -254,7 +255,7 @@ const itemsText = (o) => o.items.map((i) => `${i.quantity}× ${i.menu_item.name}
         <ul class="divide-y divide-line md:hidden">
           <li v-for="o in history" :key="o.id" class="px-4 py-3 text-sm">
             <div class="flex items-center justify-between gap-2">
-              <span class="font-mono text-xs font-semibold">{{ o.code }}</span>
+              <RouterLink :to="`/vendor/orders/${o.id}/record`" class="font-mono text-xs font-semibold underline decoration-line-3 underline-offset-2">{{ o.code }}</RouterLink>
               <StatusPill :status="o.status" short />
             </div>
             <p class="mt-1 font-medium">{{ o.customer?.name }}</p>

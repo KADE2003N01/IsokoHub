@@ -14,6 +14,7 @@ import Logo from "../components/ui/Logo.vue";
 import PlatformActionHost from "../components/platform/PlatformActionHost.vue";
 import { PLATFORM_ACTION_DONE } from "../lib/platformActions.js";
 import UnlockBadge from "../components/platform/UnlockBadge.vue";
+import { usePopover } from "../composables/usePopover.js";
 import { usePlatformStore } from "../stores/platform.js";
 import { menuSections } from "../lib/platformNav.js";
 import { assetUrl } from "../lib/urls.js";
@@ -33,16 +34,17 @@ const workspace = computed(() => (platform.isOwner ? "Owner Control Room" : "Adm
 const initials = computed(() => (platform.me?.user?.name || "?").split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase());
 
 const drawer = ref(false);
-const bell = ref(false);
-const menu = ref(false);
+// Bell and account menu: one open at a time, closed by a press outside, Esc or a page change.
+const bellRoot = ref(null);
+const menuRoot = ref(null);
+const { open: bell, toggle: toggleBell } = usePopover(bellRoot, { onOpen: () => loadAttention({ ifOlderThan: 15_000 }) });
+const { open: menu, toggle: toggleMenu } = usePopover(menuRoot);
 const attentionItems = ref([]);
 const attentionError = ref("");
 const attentionLoading = ref(false);
 let attentionTimer;
 watch(() => route.fullPath, () => {
   drawer.value = false;
-  bell.value = false;
-  menu.value = false;
   backgroundCheck(60_000); // not on every page change: each check costs several database round trips
 });
 
@@ -75,11 +77,6 @@ async function loadAttention({ ifOlderThan = 0, quiet = false } = {}) {
   }
 }
 const backgroundCheck = (ifOlderThan = 0) => document.visibilityState === "visible" && loadAttention({ ifOlderThan, quiet: true });
-function toggleBell() {
-  bell.value = !bell.value;
-  menu.value = false;
-  if (bell.value) loadAttention({ ifOlderThan: 15_000 });
-}
 function openAttention(item) {
   bell.value = false;
   router.push(`${base.value}${item.to}`);
@@ -165,7 +162,7 @@ async function signOut() {
         <!-- Kinds of sensitive action unlocked by a two-factor check, with "Lock now" -->
         <UnlockBadge />
 
-        <div class="relative">
+        <div ref="bellRoot" class="relative">
           <button class="relative rounded-md p-2 text-ink-2 hover:bg-paper-2" :aria-expanded="bell" :aria-label="attentionItems.length ? `Needs attention, ${attentionItems.length} items` : 'Needs attention'" @click="toggleBell">
             <Bell class="h-5 w-5" />
             <span v-if="attentionItems.length" class="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-bold text-white">{{ attentionItems.length > 99 ? "99+" : attentionItems.length }}</span>
@@ -188,21 +185,21 @@ async function signOut() {
         </div>
 
         <!-- Identity + account menu -->
-        <div class="relative">
+        <div ref="menuRoot" class="relative">
           <!-- Photo only; the name and role are in the menu it opens (and in the tooltip). -->
           <button
             class="flex items-center rounded-full p-0.5 ring-offset-2 ring-offset-card hover:ring-2 hover:ring-[#159B83]/50"
             :aria-expanded="menu"
             :aria-label="`Account menu: ${platform.me?.user?.name || ''}, ${roleLabel}`"
             :title="`${platform.me?.user?.name || ''} · ${roleLabel}`"
-            @click="menu = !menu; bell = false"
+            @click="toggleMenu"
           >
             <span class="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-[#193B50] text-xs font-semibold text-white" aria-hidden="true">
               <img v-if="platform.me?.user?.avatarUrl" :src="assetUrl(platform.me.user.avatarUrl)" alt="" class="h-full w-full object-cover object-center" />
               <template v-else>{{ initials }}</template>
             </span>
           </button>
-          <div v-if="menu" class="absolute right-0 mt-2 w-64 rounded-lg border border-line bg-card p-2 text-sm shadow-lg">
+          <div v-if="menu" class="absolute right-0 z-30 mt-2 w-64 rounded-lg border border-line bg-card p-2 text-sm shadow-lg">
             <div class="px-3 py-2">
               <p class="truncate font-semibold">{{ platform.me?.user?.name }}</p>
               <p class="truncate text-xs text-muted">{{ platform.me?.user?.email }}</p>

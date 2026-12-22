@@ -47,7 +47,7 @@ const paid = computed(() => props.order.payment_status === "PAID");
   >
     <header class="flex items-start justify-between gap-2">
       <div class="min-w-0">
-        <p class="font-mono text-[0.8rem] font-semibold tracking-wide">{{ order.code }}</p>
+        <RouterLink :to="`/vendor/orders/${order.id}/record`" class="block font-mono text-[0.8rem] font-semibold tracking-wide underline decoration-line-3 underline-offset-2 hover:text-forest" title="Open order record">{{ order.code }}</RouterLink>
         <p class="truncate font-medium">{{ order.customer?.name }}</p>
         <a v-if="order.customer?.phone" :href="`tel:${order.customer.phone}`" class="num text-xs text-muted hover:text-ink">{{ order.customer.phone }}</a>
       </div>
