@@ -1,5 +1,9 @@
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  // One SQL query (JOINs) per findMany/findUnique with `include`, instead of one query per
+  // relation. Each query to Neon (us-east-2) is a full network round trip, so this is what
+  // makes pages with nested data (the vendor order board, order pages) load quickly.
+  previewFeatures = ["relationJoins"]
 }
 
 datasource db {
